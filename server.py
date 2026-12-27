@@ -1275,54 +1275,12 @@ class LaserTagServer:
                     np.setPos(x, y, z)
                 self._stuck_since[pid] = 0.0
 
-    def _after_physics_sync(self):
-        tick_dt = 1.0 / float(self.cfg["server"]["tick_hz"])
-
-        # Alive players: sync from character controller nodes and record velocity
-        for pid, p in self.gs.players.items():
-            np = self._char_np.get(pid)
-            if np is not None:
-                pos = np.getPos()
-                p.vx = (float(pos.x) - p.x) / tick_dt
-                p.vy = (float(pos.y) - p.y) / tick_dt
-                p.vz = (float(pos.z) - p.z) / tick_dt
-                p.x, p.y, p.z = float(pos.x), float(pos.y), float(pos.z)
-                try:
-                    p.on_ground = bool(self._char_node[pid].isOnGround())
-                except Exception:
-                    p.on_ground = p.z <= 0.01
-
-        # Dead players: sync from their ragdoll rigid body if present
-        for pid, p in self.gs.players.items():
-            if p.alive:
-                continue
-            np = self._corpse_np.get(pid)
-            if np is None:
-                continue
-            pos = np.getPos()
-            p.vx = (float(pos.x) - p.x) / tick_dt
-            p.vy = (float(pos.y) - p.y) / tick_dt
-            p.vz = (float(pos.z) - p.z) / tick_dt
-            p.x, p.y, p.z = float(pos.x), float(pos.y), float(pos.z)
-
-        # Lightweight player-player separation for KCCs
-        alive_pids = [pid for pid, pp in self.gs.players.items() if pp.alive]
-        r = float(self.cfg["gameplay"]["player_radius"])
-        min_d = 2.0 * r * 0.98
-        for i in range(len(alive_pids)):
-            for j in range(i + 1, len(alive_pids)):
-                pa = self.gs.players[alive_pids[i]]
-                pb = self.gs.players[alive_pids[j]]
-                dx = pb.x - pa.x
-                dy = pb.y - pa.y
-                d2 = dx * dx + dy * dy
-                if d2 < (min_d * min_d) and d2 > 1e-6:
-                    d = math.sqrt(d2)
-                    push = 0.5 * (min_d - d)
-                    ux, uy = dx / d, dy / d
-                    npa, npb = self._char_np[pa.pid], self._char_np[pb.pid]
-                    npa.setPos(npa.getX() - ux * push, npa.getY() - uy * push, npa.getZ())
-                    npb.setPos(npb.getX() + ux * push, npb.getY() + uy * push, npb.getZ())
+    def _sync_corpses(self) -> None:
+        """Copy ragdoll body positions into ECS so snapshots follow them."""
+        for pid, np in self._corpse_np.items():
+            pos = self.ecs.get_component(self.pid_to_entity.get(pid), Position)
+            if pos is not None:
+                pos.x, pos.y, pos.z = (float(v) for v in np.getPos())
 
     def _remove_corpse(self, pid: int):
         rb = self._corpse_node.pop(pid, None)
@@ -1623,6 +1581,7 @@ class LaserTagServer:
         # Post-physics systems
         for system in self._post_physics_systems:
             system.late_update(tick_dt)
+        self._sync_corpses()
 
         # Ensure legacy GameState reflects physics before event processing
         self._sync_ecs_to_gamestate()
