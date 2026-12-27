@@ -43,14 +43,11 @@ from panda3d.bullet import (
     BulletCapsuleShape,
     BulletCharacterControllerNode,
     BulletSphereShape,
-    BulletTriangleMesh,
-    BulletTriangleMeshShape,
     ZUp,
 )
-from engine.config import get as engine_config_get
 from world.map_adapter import load_map_to_voxels
+from world.box_merge import merge_voxels
 from world.chunks import ChunkIndex
-from render.chunk_mesher import ChunkMesher
 from world.voxel_query import build_voxel_query, VoxelQuery
 # ---------- Config ----------
 def load_config(path: str) -> Dict[str, Any]:
@@ -298,70 +295,6 @@ class LaserTagServer:
         self.ecs.add_component(entity, CollisionBody(node=node, nodepath=np, tag=tag))
         return np
 
-    def _attach_chunk_mesh(
-        self,
-        triangles: List[Tuple[Tuple[float, float, float], Tuple[float, float, float], Tuple[float, float, float]]],
-        key: Tuple[int, int, int],
-    ) -> Tuple[NodePath, int, int]:
-        mesh = BulletTriangleMesh()
-        min_v = [float("inf"), float("inf"), float("inf")]
-        max_v = [float("-inf"), float("-inf"), float("-inf")]
-        for tri in triangles:
-            v0, v1, v2 = tri
-            mesh.addTriangle(Point3(*v0), Point3(*v1), Point3(*v2))
-            for vx, vy, vz in tri:
-                if vx < min_v[0]:
-                    min_v[0] = vx
-                if vy < min_v[1]:
-                    min_v[1] = vy
-                if vz < min_v[2]:
-                    min_v[2] = vz
-                if vx > max_v[0]:
-                    max_v[0] = vx
-                if vy > max_v[1]:
-                    max_v[1] = vy
-                if vz > max_v[2]:
-                    max_v[2] = vz
-
-        shape = BulletTriangleMeshShape(mesh, dynamic=False)
-        tag = f"chunk_{key[0]}_{key[1]}_{key[2]}"
-        node = BulletRigidBodyNode(tag)
-        node.addShape(shape)
-        node.setMass(0.0)
-        node.setIntoCollideMask(MASK_SOLID)
-        np = self._root.attachNewNode(node)
-        self.world.attachRigidBody(node)
-        np.setPythonTag("kind", "static")
-        np.setPythonTag("chunk_key", key)
-        np.setPythonTag("tag", tag)
-        self._static_nodes.append(np)
-
-        entity = self.ecs.create_entity()
-        self.map_entities.append(entity)
-        center = (
-            (min_v[0] + max_v[0]) * 0.5,
-            (min_v[1] + max_v[1]) * 0.5,
-            (min_v[2] + max_v[2]) * 0.5,
-        )
-        self.ecs.add_component(entity, Position(x=center[0], y=center[1], z=center[2]))
-        self.ecs.add_component(entity, CollisionBody(node=node, nodepath=np, tag=tag))
-
-        faces = len(triangles) // 2
-        vertices = len(triangles) * 3
-        return np, faces, vertices
-
-    def _chunk_size_from_config(self) -> Tuple[int, int, int]:
-        cfg = engine_config_get("world.chunking.size", [16, 16, 16])
-        if not isinstance(cfg, (list, tuple)) or len(cfg) != 3:
-            return (16, 16, 16)
-        out: List[int] = []
-        for value in cfg:
-            try:
-                out.append(max(1, int(value)))
-            except Exception:
-                out.append(16)
-        return tuple(out[:3])
-
     def _voxel_origin_indices(self, cube_size: float) -> Tuple[int, int, int]:
         origin = [0, 0, 0]
         first = True
@@ -379,91 +312,38 @@ class LaserTagServer:
                         origin[axis] = indices[axis]
         return tuple(origin)
 
-    def _build_chunk_colliders(self) -> Tuple[int, int, int]:
+    def _build_static_world(self) -> None:
+        """Build solid box colliders and the voxel lookup from the map.
+
+        Boxes are merged across the whole map because characters catch on
+        edges inside flat surfaces, so fewer edges means fewer snags.
+        """
         try:
             grid, registry, self.nav_graph = load_map_to_voxels(self.map_file)
         except Exception as exc:
-            raise RuntimeError(f"[perf] chunk collider build failed to load voxels: {exc}") from exc
+            raise RuntimeError(f"[map] failed to load voxels: {exc}") from exc
 
-        chunk_size = self._chunk_size_from_config()
         cube_size = float(getattr(self.mapdata, "cube_size", 1.0) or 1.0)
-        origin_indices = self._voxel_origin_indices(cube_size)
-        chunk_index = ChunkIndex(grid, chunk_size=chunk_size)
-
-        greedy_cfg = engine_config_get("world.chunking.greedy", False)
-        if isinstance(greedy_cfg, str):
-            greedy_enabled = greedy_cfg.strip().lower() not in ("", "0", "false", "no")
-        else:
-            greedy_enabled = bool(greedy_cfg)
-
-        mesher = ChunkMesher(registry, use_atlas=False, cube_size=cube_size, greedy=greedy_enabled)
+        ox, oy, oz = self._voxel_origin_indices(cube_size)
 
         solid_voxels: Set[Tuple[int, int, int]] = set()
+        chunk_index = ChunkIndex(grid)
         for key in chunk_index.iter_chunk_keys():
             for x, y, z, block_id in chunk_index.iter_blocks_in_chunk(key):
-                wx = x + origin_indices[0]
-                wy = y + origin_indices[1]
-                wz = z + origin_indices[2]
-                if block_id != 0:
-                    block_def = registry.get(block_id)
-                    opaque = True if block_def is None else getattr(block_def, "opaque", True)
-                    if opaque:
-                        solid_voxels.add((wx, wy, wz))
+                if block_id != 0 and getattr(registry.get(block_id), "opaque", True):
+                    solid_voxels.add((x + ox, y + oy, z + oz))
+        if not solid_voxels:
+            raise RuntimeError("[map] map has no solid blocks")
 
-        voxel_query = build_voxel_query(solid_voxels, cube_size)
-        self._voxel_query = voxel_query
-        if voxel_query is not None:
-            setattr(self.mapdata, "voxel_lookup", voxel_query)
+        self._voxel_query = build_voxel_query(solid_voxels, cube_size)
+        setattr(self.mapdata, "voxel_lookup", self._voxel_query)
 
-        def is_solid(wx: int, wy: int, wz: int) -> bool:
-            return (wx, wy, wz) in solid_voxels
-
-        chunk_count = 0
-        total_faces = 0
-        total_vertices = 0
-
-        for key in chunk_index.iter_chunk_keys():
-            blocks: List[Tuple[int, int, int, int]] = []
-            for x, y, z, block_id in chunk_index.iter_blocks_in_chunk(key):
-                wx = x + origin_indices[0]
-                wy = y + origin_indices[1]
-                wz = z + origin_indices[2]
-                blocks.append((wx, wy, wz, block_id))
-            if not blocks:
-                continue
-
-            (start_x, start_y, start_z), _ = chunk_index.world_bounds_in_chunk(key)
-            chunk_origin = (
-                start_x + origin_indices[0],
-                start_y + origin_indices[1],
-                start_z + origin_indices[2],
-            )
-
-            triangles: List[Tuple[Tuple[float, float, float], Tuple[float, float, float], Tuple[float, float, float]]] = []
-            mesher.build_geomnode(
-                blocks,
-                chunk_origin,
-                chunk_size,
-                solid_lookup=is_solid,
-                triangles_out=triangles,
-            )
-            if not triangles:
-                continue
-
-            _, faces, verts = self._attach_chunk_mesh(triangles, (key.x, key.y, key.z))
-            chunk_count += 1
-            total_faces += faces
-            total_vertices += verts
-
-        if chunk_count == 0:
-            raise RuntimeError("[perf] chunk collider build produced zero chunks")
-
-        return (chunk_count, total_faces, total_vertices)
-
-    def _build_static_world(self):
-        chunk_summary = self._build_chunk_colliders()
-        chunks, faces, verts = chunk_summary
-        print(f"[perf] chunk colliders built chunks={chunks} faces={faces} vertices={verts}")
+        boxes = merge_voxels(solid_voxels)
+        for index, (low, high) in enumerate(boxes):
+            center = tuple(0.5 * (lo + hi) * cube_size for lo, hi in zip(low, high))
+            size = tuple((hi - lo) * cube_size for lo, hi in zip(low, high))
+            self._attach_static_box(center, size, f"box_{index}")
+        print(f"[perf] static colliders built boxes={len(boxes)} voxels={len(solid_voxels)}")
 
     def _create_character(self, entity: int, pid: int, pos: Tuple[float, float, float], yaw_rad: float):
         """Create a kinematic character collider based on the configured shape."""
