@@ -84,6 +84,7 @@ from tools import perf_dump
 from world.map_adapter import load_map_to_voxels, TacticalGraph
 from world.chunks import ChunkIndex, ChunkKey
 from world.chunk_manager import WorldChunkManager
+from render.block_textures import load_block_textures
 from render.chunk_mesher import ChunkMesher
 
 # ========== Cosmetics Manager ==========
@@ -1525,6 +1526,7 @@ class GameApp(ShowBase):
             atlas_meta=atlas_meta,
             atlas_texture=atlas_texture,
             greedy=greedy_enabled,
+            textures=None if use_atlas else load_block_textures(self.cfg),
         )
         chunk_root = self.render.attachNewNode("world_chunks")
 

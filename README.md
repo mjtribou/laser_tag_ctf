@@ -56,6 +56,7 @@ Key sections in `configs/defaults.json`:
 - `server`: ports, tick/snapshot rates, bot behaviour, victory conditions
 - `gameplay`: movement speeds, acceleration, spread/recoil, grenade tuning, respawn timers
 - `map`: select the arena layout JSON under `configs/maps/`
+- `cube_atlas`: which tile of the `models/cube.glb` texture atlas each block type (and side) shows, plus the red/blue team tint
 - `gameplay.character_collider`: choose `aabb` or `capsule` for player physics bodies
 - `colors`, `hud`, `audio`, `cosmetics`: team tinting, killfeed TTL, footsteps, nameplates
 - `ragdoll`, `laser_visual`: tweak knockback, beam rendering

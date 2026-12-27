@@ -1,15 +1,18 @@
 """Chunk meshing helpers to emit Panda3D geometry per chunk."""
 from __future__ import annotations
 
-from typing import Callable, Dict, Iterable, List, Optional, Tuple, Set, NamedTuple
+from typing import TYPE_CHECKING, Callable, Dict, Iterable, List, Optional, Tuple, Set, NamedTuple
 
 from panda3d.core import (
     Geom,
     GeomNode,
     GeomTriangles,
+    GeomEnums,
+    GeomVertexArrayFormat,
     GeomVertexData,
     GeomVertexFormat,
     GeomVertexWriter,
+    InternalName,
     NodePath,
     Texture,
     TextureStage,
@@ -22,6 +25,42 @@ from panda3d.core import (
 )
 
 from world.map_adapter import BlockDef
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from render.block_textures import BlockTextures
+
+# Outward normal -> (texture right, texture up), so side faces read upright and
+# unmirrored. In all cases right x up == normal.
+FACE_AXES = {
+    (1, 0, 0): ((0, 1, 0), (0, 0, 1)),
+    (-1, 0, 0): ((0, -1, 0), (0, 0, 1)),
+    (0, 1, 0): ((-1, 0, 0), (0, 0, 1)),
+    (0, -1, 0): ((1, 0, 0), (0, 0, 1)),
+    (0, 0, 1): ((1, 0, 0), (0, 1, 0)),
+    (0, 0, -1): ((1, 0, 0), (0, -1, 0)),
+}
+
+
+def _face_uvs(offsets, normal) -> Tuple[Tuple[float, float], ...]:
+    def coord(offset, axis) -> float:
+        value = sum(o * a for o, a in zip(offset, axis))
+        return float(value if sum(axis) > 0 else 1 + value)
+
+    right, up = FACE_AXES[normal]
+    return tuple((coord(o, right), coord(o, up)) for o in offsets)
+
+
+def _make_vertex_format() -> GeomVertexFormat:
+    array = GeomVertexArrayFormat()
+    array.addColumn(InternalName.getVertex(), 3, GeomEnums.NT_float32, GeomEnums.C_point)
+    array.addColumn(InternalName.getNormal(), 3, GeomEnums.NT_float32, GeomEnums.C_normal)
+    # simplepbr's normal mapping needs tangents; without them lighting is lost.
+    array.addColumn(InternalName.getTangent(), 4, GeomEnums.NT_float32, GeomEnums.C_other)
+    array.addColumn(InternalName.getColor(), 4, GeomEnums.NT_uint8, GeomEnums.C_color)
+    array.addColumn(InternalName.getTexcoord(), 2, GeomEnums.NT_float32, GeomEnums.C_texcoord)
+    fmt = GeomVertexFormat()
+    fmt.addArray(array)
+    return GeomVertexFormat.registerFormat(fmt)
 
 
 class _FaceConfig(NamedTuple):
@@ -55,6 +94,11 @@ class ChunkMesher:
         ((0, 0, -1), ((0, 0, 0), (0, 1, 0), (1, 1, 0), (1, 0, 0)), (0, 0, -1)),
     )
 
+    _uvs_by_normal = {}
+    for _dir, _offsets, _normal in _face_defs:
+        _uvs_by_normal[_normal] = _face_uvs(_offsets, _normal)
+    del _dir, _offsets, _normal
+
     _TEXTURE_STAGE = TextureStage("chunk_atlas")
     _TEXTURE_STAGE.setMode(TextureStage.M_modulate)
 
@@ -66,10 +110,12 @@ class ChunkMesher:
         atlas_meta: Dict[str, Tuple[float, float, float, float]] | None = None,
         atlas_texture: Texture | None = None,
         greedy: bool = False,
+        textures: Optional["BlockTextures"] = None,
     ) -> None:
         self.block_registry = block_registry
         self.use_atlas = bool(use_atlas)
-        self._format = GeomVertexFormat.getV3n3t2()
+        self._textures = textures
+        self._format = _make_vertex_format()
         self._scale = float(cube_size) if cube_size else 1.0
         self._atlas_meta = atlas_meta or {}
         self._atlas_texture = atlas_texture
@@ -152,8 +198,10 @@ class ChunkMesher:
         vdata = GeomVertexData("chunk", self._format, Geom.UHStatic)
         vwriter = GeomVertexWriter(vdata, "vertex")
         nwriter = GeomVertexWriter(vdata, "normal")
+        self._tangent_writer = GeomVertexWriter(vdata, "tangent")
+        self._color_writer = GeomVertexWriter(vdata, "color")
         twriter = GeomVertexWriter(vdata, "texcoord")
-        prim = GeomTriangles(Geom.UHStatic)
+        prims: Dict[Optional[int], GeomTriangles] = {}
 
         chunk_origin_world = (
             float(chunk_origin_xyz[0]) * self._scale,
@@ -170,7 +218,7 @@ class ChunkMesher:
                 vwriter,
                 nwriter,
                 twriter,
-                prim,
+                prims,
                 solid_lookup,
                 triangles_out,
             )
@@ -181,17 +229,21 @@ class ChunkMesher:
                 vwriter,
                 nwriter,
                 twriter,
-                prim,
+                prims,
                 solid_lookup,
                 triangles_out,
             )
 
-        if prim.getNumPrimitives() == 0:
+        if not prims:
             return NodePath(geom_node)
 
-        geom = Geom(vdata)
-        geom.addPrimitive(prim)
-        geom_node.addGeom(geom)
+        for tile, prim in prims.items():
+            geom = Geom(vdata)
+            geom.addPrimitive(prim)
+            if tile is None:
+                geom_node.addGeom(geom)
+            else:
+                geom_node.addGeom(geom, self._textures.states[tile])
         node = NodePath(geom_node)
         node.setState(self._render_state)
         node.setPos(*chunk_origin_world)
@@ -204,7 +256,7 @@ class ChunkMesher:
         vwriter: GeomVertexWriter,
         nwriter: GeomVertexWriter,
         twriter: GeomVertexWriter,
-        prim: GeomTriangles,
+        prims: Dict[Optional[int], GeomTriangles],
         solid_lookup: Optional[Callable[[int, int, int], bool]],
         triangles_out: Optional[List[Tuple[Tuple[float, float, float], Tuple[float, float, float], Tuple[float, float, float]]]],
     ) -> int:
@@ -212,7 +264,7 @@ class ChunkMesher:
         for (wx, wy, wz), block_id in block_map.items():
             if block_id == 0:
                 continue
-            uv_set = self._uvs_for_block(block_id)
+            tint = self._tint_for(wx)
             world_base = (
                 float(wx) * self._scale,
                 float(wy) * self._scale,
@@ -229,6 +281,7 @@ class ChunkMesher:
                 nz = wz + face_dir[2]
                 if self._has_solid_neighbor(nx, ny, nz, block_map, solid_lookup):
                     continue
+                uv_set = self._uvs_for_face(block_id, normal)
                 verts_local: List[Tuple[float, float, float]] = []
                 verts_world: List[Tuple[float, float, float]] = []
                 for (dx, dy, dz), uv in zip(offsets, uv_set):
@@ -247,9 +300,10 @@ class ChunkMesher:
                     vwriter,
                     nwriter,
                     twriter,
-                    prim,
+                    self._prim_for(prims, block_id, normal),
                     vertex_index,
                     triangles_out,
+                    tint,
                 )
         return vertex_index
 
@@ -260,7 +314,7 @@ class ChunkMesher:
         vwriter: GeomVertexWriter,
         nwriter: GeomVertexWriter,
         twriter: GeomVertexWriter,
-        prim: GeomTriangles,
+        prims: Dict[Optional[int], GeomTriangles],
         solid_lookup: Optional[Callable[[int, int, int], bool]],
         triangles_out: Optional[List[Tuple[Tuple[float, float, float], Tuple[float, float, float], Tuple[float, float, float]]]],
     ) -> int:
@@ -272,7 +326,7 @@ class ChunkMesher:
                 vwriter,
                 nwriter,
                 twriter,
-                prim,
+                prims,
                 solid_lookup,
                 triangles_out,
                 vertex_index,
@@ -287,13 +341,13 @@ class ChunkMesher:
         vwriter: GeomVertexWriter,
         nwriter: GeomVertexWriter,
         twriter: GeomVertexWriter,
-        prim: GeomTriangles,
+        prims: Dict[Optional[int], GeomTriangles],
         solid_lookup: Optional[Callable[[int, int, int], bool]],
         triangles_out: Optional[List[Tuple[Tuple[float, float, float], Tuple[float, float, float], Tuple[float, float, float]]]],
         vertex_index: int,
         config: _FaceConfig,
     ) -> int:
-        planes: Dict[int, Dict[Tuple[int, int], Tuple[int, Tuple[Tuple[float, float], ...]]]] = {}
+        planes: Dict[int, Dict[Tuple[int, int], Tuple[int, Tuple[float, ...]]]] = {}
         dir_vec = config.direction
         axis = config.axis
         u_axis = config.u_axis
@@ -309,8 +363,7 @@ class ChunkMesher:
             plane_coord = coords[axis] + (1 if config.positive else 0)
             u_coord = coords[u_axis]
             v_coord = coords[v_axis]
-            uv_set = self._uvs_for_block(block_id)
-            planes.setdefault(plane_coord, {})[(u_coord, v_coord)] = (block_id, uv_set)
+            planes.setdefault(plane_coord, {})[(u_coord, v_coord)] = (block_id, self._tint_for(coords[0]))
 
         step = self._scale
         for plane in sorted(planes.keys()):
@@ -319,12 +372,14 @@ class ChunkMesher:
             for (u, v) in sorted(grid.keys()):
                 if (u, v) in used:
                     continue
-                block_id, uv_base = grid[(u, v)]
+                base = grid[(u, v)]
+                block_id, tint = base
+                uv_base = self._uvs_for_face(block_id, config.normal)
                 width = 1
                 while True:
                     cell = (u + width, v)
                     data = grid.get(cell)
-                    if data is None or data[0] != block_id or data[1] != uv_base or cell in used:
+                    if data != base or cell in used:
                         break
                     width += 1
 
@@ -335,7 +390,7 @@ class ChunkMesher:
                     for du in range(width):
                         cell = (u + du, row_v)
                         data = grid.get(cell)
-                        if data is None or data[0] != block_id or data[1] != uv_base or cell in used:
+                        if data != base or cell in used:
                             row_ok = False
                             break
                     if not row_ok:
@@ -393,9 +448,10 @@ class ChunkMesher:
                     vwriter,
                     nwriter,
                     twriter,
-                    prim,
+                    self._prim_for(prims, block_id, config.normal),
                     vertex_index,
                     triangles_out,
+                    tint,
                 )
 
         return vertex_index
@@ -441,10 +497,14 @@ class ChunkMesher:
         prim: GeomTriangles,
         vertex_index: int,
         triangles_out: Optional[List[Tuple[Tuple[float, float, float], Tuple[float, float, float], Tuple[float, float, float]]]],
+        tint: Tuple[float, float, float, float],
     ) -> int:
+        tangent = FACE_AXES[normal][0]
         for (vx, vy, vz), uv in zip(verts_local, uv_set):
             vwriter.addData3(vx, vy, vz)
             nwriter.addData3(*normal)
+            self._tangent_writer.addData4(*tangent, 1.0)
+            self._color_writer.addData4(*tint)
             twriter.addData2(*uv)
         prim.addVertices(vertex_index, vertex_index + 1, vertex_index + 2)
         prim.closePrimitive()
@@ -455,20 +515,26 @@ class ChunkMesher:
             triangles_out.append((verts_world[0], verts_world[2], verts_world[3]))
         return vertex_index + 4
 
-        geom = Geom(vdata)
-        geom.addPrimitive(prim)
-        geom_node.addGeom(geom)
-        node = NodePath(geom_node)
-        if self.use_atlas and self._atlas_texture is not None:
-            node.setTexture(self._TEXTURE_STAGE, self._atlas_texture, 1)
-            if self._material is not None:
-                node.setMaterial(self._material, 1)
-        node.setPos(*chunk_origin_world)
-        return node
+    def _tint_for(self, wx: int) -> Tuple[float, float, float, float]:
+        if self._textures is None:
+            return (1.0, 1.0, 1.0, 1.0)
+        return self._textures.tint_at((wx + 0.5) * self._scale)
 
-    def _uvs_for_block(self, block_id: int) -> Tuple[Tuple[float, float], ...]:
+    def _prim_for(
+        self, prims: Dict[Optional[int], GeomTriangles], block_id: int, normal: Tuple[int, int, int]
+    ) -> GeomTriangles:
+        """Return the primitive for the tile on this face, one per texture."""
+        tile = None
+        if self._textures is not None:
+            block = self.block_registry.get(block_id)
+            tile = self._textures.tile_for(getattr(block, "box_type", 0), normal)
+        if tile not in prims:
+            prims[tile] = GeomTriangles(Geom.UHStatic)
+        return prims[tile]
+
+    def _uvs_for_face(self, block_id: int, normal: Tuple[int, int, int]) -> Tuple[Tuple[float, float], ...]:
         if not self.use_atlas:
-            return self._uvs
+            return self._uvs_by_normal[normal]
         if block_id in self._uv_cache:
             return self._uv_cache[block_id]
         tile_name = None
