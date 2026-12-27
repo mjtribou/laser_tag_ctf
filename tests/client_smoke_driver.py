@@ -1,0 +1,94 @@
+"""Runs the real client against a server and prints what it observed as JSON.
+
+Started by test_client_smoke.py inside a virtual display; not a test itself.
+Usage: client_smoke_driver.py PORT CONFIG
+"""
+import json
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+os.chdir(ROOT)
+
+from panda3d.core import KeyboardButton, MouseButton, PNMImage, getModelPath, loadPrcFileData
+
+loadPrcFileData("", "win-size 640 360\naudio-library-name null\nsync-video false")
+getModelPath().appendDirectory(str(ROOT))
+import client
+
+port, config = int(sys.argv[1]), sys.argv[2]
+app = client.GameApp(
+    client.load_config(config), host="127.0.0.1", port=port, name="Smoke",
+    interp_delay=0.0, settings={}, manual_host=True,
+)
+out = {}
+
+
+def run_until(condition, seconds=15.0):
+    clock = client.ClockObject.getGlobalClock()
+    end = clock.getRealTime() + seconds
+    while clock.getRealTime() < end:
+        app.taskMgr.step()
+        if condition():
+            return True
+    return False
+
+
+def me():
+    players = (app.client.state or {}).get("players", [])
+    return next((p for p in players if p["pid"] == app.client.pid), None)
+
+
+def render_view(pos, hpr):
+    """Return sampled pixels from a fixed viewpoint, without the HUD."""
+    app.camera.setPos(*pos)
+    app.camera.setHpr(*hpr)
+    app.chunk_manager.update(pos, force=True)
+    app.aspect2d.hide()
+    app.graphicsEngine.renderFrame()
+    app.graphicsEngine.renderFrame()
+    image = PNMImage()
+    app.win.getScreenshot(image)
+    app.aspect2d.show()
+    w, h = image.getXSize(), image.getYSize()
+    pixels = [[image.getXel(x, y)[i] for i in range(3)] for x in range(0, w, 8) for y in range(0, h, 8)]
+    return pixels
+
+
+out["connected"] = run_until(lambda: me() is not None)
+out["banner"] = app.match_banner.getText() if run_until(lambda: app.match_banner.getText()) else ""
+
+keyboard = app.win.getInputDevice(0)
+w_key = KeyboardButton.asciiKey("w")
+start = me()
+keyboard.buttonDown(KeyboardButton.shift())
+run_until(lambda: "shift" in app.keys, 3)
+keyboard.buttonDown(w_key)
+out["moved_while_walking"] = run_until(
+    lambda: abs(me()["x"] - start["x"]) + abs(me()["y"] - start["y"]) > 1.0
+)
+keyboard.buttonUp(w_key)
+keyboard.buttonUp(KeyboardButton.shift())
+
+shots = me()["shots"]
+keyboard.buttonDown(MouseButton.one())
+out["fired"] = run_until(lambda: me()["shots"] < shots)
+keyboard.buttonUp(MouseButton.one())
+
+keyboard.buttonDown(KeyboardButton.tab())
+run_until(lambda: app.scoreboard.nodes, 3)
+out["scoreboard"] = [n.getText() for n in app.scoreboard.nodes]
+keyboard.buttonUp(KeyboardButton.tab())
+run_until(lambda: not app.scoreboard.nodes, 3)
+out["scoreboard_hides"] = not app.scoreboard.nodes
+
+app.taskMgr.remove("update")
+out["chunks"] = app.chunk_manager.total_chunks
+out["red_floor"] = render_view((-60, 0, 6), (0, -89, 0))
+out["blue_floor"] = render_view((60, 0, 6), (0, -89, 0))
+out["block_wall"] = render_view((-32, -20, 2.5), (0, 0, 0))
+
+print("RESULT " + json.dumps(out), flush=True)
+os._exit(0)

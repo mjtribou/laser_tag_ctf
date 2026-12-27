@@ -1,0 +1,63 @@
+"""Bots playing full matches, simulated faster than real time."""
+import math
+import random
+import statistics
+import time
+
+import pytest
+
+from conftest import TICK_DT
+
+pytestmark = pytest.mark.slow
+real_clock = time.perf_counter
+
+
+@pytest.mark.parametrize(
+    "map_name",
+    [
+        "ai_test",
+        pytest.param(
+            "csg_showcase",
+            marks=pytest.mark.xfail(strict=True, reason="bots get stuck at ledges (#36)"),
+        ),
+    ],
+)
+def test_bots_play_without_errors(make_server, run_ticks, capsys, map_name):
+    random.seed(7)
+    server = make_server(
+        bots=4, map_file=f"configs/maps/{map_name}.json", server={"captures_to_win": 100}
+    )
+    bounds = [0.5 * b + 5.0 for b in server.mapdata.bounds]
+    travelled = {}
+
+    def check():
+        for pid, p in server.gs.players.items():
+            assert all(math.isfinite(v) for v in (p.x, p.y, p.z, p.vx, p.vy, p.vz))
+            if p.alive:
+                assert abs(p.x) < bounds[0] and abs(p.y) < bounds[1], f"{p.name} left the map"
+                travelled[pid] = travelled.get(pid, 0.0) + math.hypot(p.vx, p.vy) * TICK_DT
+
+    run_ticks(server, 60.0, check)
+    players = list(server.gs.players.values())
+    assert "error" not in capsys.readouterr().out.lower()
+    assert len(players) == 8
+    assert min(travelled.values()) > 50.0
+    assert sum(p.tags for p in players) > 5
+
+
+def test_tick_time_leaves_headroom(make_server, run_ticks):
+    random.seed(7)
+    server = make_server(bots=5)
+    run_ticks(server, 2.0)
+    times = []
+    tick = server.tick
+
+    def timed(t0, dt):
+        start = real_clock()
+        tick(t0, dt)
+        times.append(real_clock() - start)
+
+    server.tick = timed
+    run_ticks(server, 10.0)
+    # Typical is about 2 ms. The bound is loose so a busy machine still passes.
+    assert statistics.median(times) < 0.5 * TICK_DT
