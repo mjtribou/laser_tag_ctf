@@ -72,6 +72,31 @@ def aabb_contains(x: float, y: float, z: float, center: Tuple[float,float,float]
     hx, hy, hz = sx * 0.5 - margin, sy * 0.5 - margin, sz * 0.5 - margin
     return (abs(x - cx) <= hx) and (abs(y - cy) <= hy) and (abs(z - cz) <= hz)
 
+# Accepted client input fields and the range each number is clamped to.
+INPUT_RANGES = {
+    "mx": (-1.0, 1.0),
+    "mz": (-1.0, 1.0),
+    "yaw": (-1e6, 1e6),
+    "pitch": (-90.0, 90.0),
+    "grenade": (0.0, 60.0),
+    "fire_t": (0.0, 1e12),
+}
+INPUT_FLAGS = ("fire", "jump", "crouch", "walk", "interact")
+
+def sanitize_input(data: Any) -> Dict[str, Any]:
+    """Return only the valid fields of an untrusted client input payload."""
+    if not isinstance(data, dict):
+        return {}
+    clean: Dict[str, Any] = {key: bool(data[key]) for key in INPUT_FLAGS if key in data}
+    for key, (low, high) in INPUT_RANGES.items():
+        try:
+            value = float(data[key])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(value):
+            clean[key] = max(low, min(high, value))
+    return clean
+
 # ---------- Server ----------
 class LaserTagServer:
     def __init__(self, cfg: Dict[str, Any]):
@@ -942,7 +967,7 @@ class LaserTagServer:
         of being merged; otherwise the next message would overwrite them.
         """
         current = self.inputs.setdefault(pid, {})
-        current.update(data)
+        current.update(sanitize_input(data))
         fire = bool(current.pop("fire", False))
         fire_t = current.pop("fire_t", None)
         entity = self.pid_to_entity.get(pid)
@@ -1392,14 +1417,18 @@ class LaserTagServer:
     # ---------- Networking ----------
     async def handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         addr = writer.get_extra_info("peername")
-        hello = await read_json(reader)
-        if hello.get("type") != "hello":
+        try:
+            hello = await read_json(reader)
+        except Exception as e:
+            print(f"[client] {addr} bad hello: {e}")
+            hello = {}
+        if not isinstance(hello, dict) or hello.get("type") != "hello":
             writer.close()
             await writer.wait_closed()
             return
 
         spectator = bool(hello.get("spectator"))
-        name = hello.get("name", "Player")
+        name = str(hello.get("name") or "Player")[:32]
 
         if spectator:
             self.spectator_clients.append(writer)
@@ -1451,7 +1480,8 @@ class LaserTagServer:
         while True:
             s = self.build_snapshot()
             dead = []
-            for pid, w in self.clients.items():
+            # Copy: players can join or leave while a send is awaited.
+            for pid, w in list(self.clients.items()):
                 try:
                     await send_json(w, s)
                 except Exception:
