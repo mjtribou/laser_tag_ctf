@@ -145,6 +145,7 @@ class LaserTagServer:
         self.match_over: bool = False
         self.winner: Optional[int] = None
         self.start_time: float = now()
+        self._match_restart_at: Optional[float] = None
 
         # networking / gameplay
         self.clients: Dict[int, asyncio.StreamWriter] = {}
@@ -1369,6 +1370,8 @@ class LaserTagServer:
             teams_state=self.game_mode.team_snapshot(),
             hud=self.game_mode.hud_snapshot(now_t),
         )
+        if self._match_restart_at is not None:
+            snapshot["match_restart_in"] = max(0.0, self._match_restart_at - now_t)
 
         return snapshot
 
@@ -1623,6 +1626,24 @@ class LaserTagServer:
 
         # Win condition
         self._check_captures()
+        self._update_match_restart()
+
+    def _update_match_restart(self) -> None:
+        """Start a new match a configurable delay after the last one ended."""
+        if not self.match_over:
+            self._match_restart_at = None
+            return
+        if self._match_restart_at is None:
+            delay = float(self.cfg["server"].get("match_restart_seconds", 10.0))
+            self._match_restart_at = now() + max(0.0, delay)
+        if now() < self._match_restart_at:
+            return
+        self.match_over = False
+        self.winner = None
+        self._match_restart_at = None
+        self.game_mode.reset_match()
+        self.messagefeed.append({"t": now(), "event": "match_start"})
+        print("[match] new match started")
 
     async def run(self):
         self._ensure_bot_fill()

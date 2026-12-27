@@ -171,6 +171,11 @@ class RoundNeutralFlagGameMode(NeutralFlagGameMode):
             }
         }
 
+    def reset_match(self) -> None:
+        super().reset_match()
+        self.round_index = 0
+        self._schedule_intermission(self.setup_seconds)
+
     def _schedule_intermission(self, delay: float) -> None:
         self.round_phase = "intermission"
         self.round_defender = None

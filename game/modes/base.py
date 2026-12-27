@@ -298,6 +298,21 @@ class GameMode:
                 health.alive = True
                 health.respawn_at = 0.0
 
+    # --- Match lifecycle ---------------------------------------------
+    def reset_match(self) -> None:
+        """Clear scores, stats and flags, and respawn everyone for a new match."""
+
+        for team in self.server.team_captures:
+            self.server.team_captures[team] = 0
+        for flag in self.server.gs.flags.values():
+            flag.carried_by = None
+            flag.at_base = True
+            flag.x, flag.y, flag.z = self.server._flag_home_pos(flag)
+            flag.dropped_at_time = 0.0
+        for pid, player in list(self.server.gs.players.items()):
+            player.tags = player.outs = player.captures = player.defences = 0
+            self.respawn_player(pid)
+
     # --- Per-frame hooks ---------------------------------------------
     def pre_tick(self, now_t: float) -> None:
         """Called at the start of each simulation tick."""
