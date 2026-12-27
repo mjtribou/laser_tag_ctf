@@ -61,6 +61,20 @@
   "map": {
     "file": "configs/maps/ai_test.json"
   },
+  "cube_atlas": {
+    "grid": [2, 2],
+    "types": {
+      "0": { "all": 0 },
+      "1": { "all": 1, "top": 3 },
+      "2": { "all": 2 },
+      "3": { "all": 3 }
+    },
+    "team_tint": {
+      "enabled": true,
+      "intensity": 0.4,
+      "blend_width_m": 8.0
+    }
+  },
   "colors": {
     "team_red": [
       0.85,

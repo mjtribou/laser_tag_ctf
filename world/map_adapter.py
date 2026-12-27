@@ -14,6 +14,7 @@ class BlockDef:
     material: str
     atlas_tile: str
     opaque: bool = True
+    box_type: int = 0
 
 
 BlockRegistry = Dict[int, BlockDef]
@@ -73,13 +74,16 @@ def load_map_to_voxels(json_path: str) -> Tuple[VoxelGrid, BlockRegistry, Tactic
     size_z = max_bounds[2] - min_bounds[2] + 1
 
     grid = VoxelGrid((size_x, size_y, size_z))
-    block_id = 1
+    # Id 0 is air, so each block type used by the map gets an id from 1 up.
+    box_types = sorted({int(block.box_type) for block in mapdata.blocks})
+    block_ids = {box_type: i for i, box_type in enumerate(box_types, start=1)}
 
-    for (ix, iy, iz) in indices:
-        grid.set(ix - min_bounds[0], iy - min_bounds[1], iz - min_bounds[2], block_id)
+    for (ix, iy, iz), block in zip(indices, mapdata.blocks):
+        grid.set(ix - min_bounds[0], iy - min_bounds[1], iz - min_bounds[2], block_ids[int(block.box_type)])
 
     registry: BlockRegistry = {
-        block_id: BlockDef(material="stone", atlas_tile="stone", opaque=True)
+        block_id: BlockDef(material="stone", atlas_tile="stone", opaque=True, box_type=box_type)
+        for box_type, block_id in block_ids.items()
     }
 
     # Sanity: ensure counts align with authored cube total.
