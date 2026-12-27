@@ -1539,75 +1539,77 @@ class LaserTagServer:
                         pass
 
 
+    def tick(self, t0: float, tick_dt: float) -> None:
+        """Advance the simulation by one tick."""
+        self.game_mode.pre_tick(t0)
+
+        # Bots
+        self._update_bots()
+
+        # Sync raw inputs into ECS components
+        self._sync_inputs_to_ecs()
+
+        # Run ECS systems prior to physics integration
+        for system in self._pre_physics_systems:
+            system.update(tick_dt)
+
+        # Step Bullet world, split into a few substeps for robust contacts
+        substeps = 4
+        self.world.doPhysics(tick_dt, substeps, tick_dt / substeps)
+
+        # Post-physics systems
+        for system in self._post_physics_systems:
+            system.late_update(tick_dt)
+
+        # Ensure legacy GameState reflects physics before event processing
+        self._sync_ecs_to_gamestate()
+
+        # Resolve movement/combat events (beams, deaths, grenades)
+        self._process_system_events()
+        self._sync_ecs_to_gamestate()
+
+        # Flags housekeeping
+        self._carry_flags_update()
+        self._dropped_flags_auto_return()
+        self._sync_flags_to_components()
+
+        # Grenades and unsticking use the updated game state
+        self._update_grenades()
+        self._auto_unstick(tick_dt)
+        self._record_history()
+
+        # Interactions
+        for pid, p in self.gs.players.items():
+            if not p.alive:
+                continue
+            # Auto-pickup/return flags when close; no keypress required
+            self._pickup_try(p)
+
+        self.game_mode.after_flag_interactions(tick_dt)
+
+        # Respawns
+        if not self.game_mode.respawns_locked():
+            for pid, p in list(self.gs.players.items()):
+                if (not p.alive) and now() >= p.respawn_at:
+                    self.respawn_player(pid)
+
+        # Safety kill-plane: if anyone somehow gets below the world, respawn them
+        kill_z = -10.0
+        for pid, p in list(self.gs.players.items()):
+            if p.alive and p.z < kill_z:
+                self.respawn_player(pid)
+
+        # Win condition
+        self._check_captures()
+
     async def run(self):
         self._ensure_bot_fill()
 
         tick_dt = 1.0 / float(self.cfg["server"]["tick_hz"])
-        # Physics stepping: split into a few substeps for robust contacts
-        substeps = 4
-        fixed_dt = tick_dt / substeps
 
         while True:
             t0 = now()
-            self.game_mode.pre_tick(t0)
-
-            # Bots
-            self._update_bots()
-
-            # Sync raw inputs into ECS components
-            self._sync_inputs_to_ecs()
-
-            # Run ECS systems prior to physics integration
-            for system in self._pre_physics_systems:
-                system.update(tick_dt)
-
-            # Step Bullet world with substeps
-            self.world.doPhysics(tick_dt, substeps, fixed_dt)
-
-            # Post-physics systems
-            for system in self._post_physics_systems:
-                system.late_update(tick_dt)
-
-            # Ensure legacy GameState reflects physics before event processing
-            self._sync_ecs_to_gamestate()
-
-            # Resolve movement/combat events (beams, deaths, grenades)
-            self._process_system_events()
-            self._sync_ecs_to_gamestate()
-
-            # Flags housekeeping
-            self._carry_flags_update()
-            self._dropped_flags_auto_return()
-            self._sync_flags_to_components()
-
-            # Grenades and unsticking use the updated game state
-            self._update_grenades()
-            self._auto_unstick(tick_dt)
-            self._record_history()
-
-            # Interactions
-            for pid, p in self.gs.players.items():
-                if not p.alive:
-                    continue
-                # Auto-pickup/return flags when close; no keypress required
-                self._pickup_try(p)
-
-            self.game_mode.after_flag_interactions(tick_dt)
-
-            # Respawns
-            if not self.game_mode.respawns_locked():
-                for pid, p in list(self.gs.players.items()):
-                    if (not p.alive) and now() >= p.respawn_at:
-                        self.respawn_player(pid)
-
-            # Safety kill-plane: if anyone somehow gets below the world, respawn them
-            kill_z = -10.0
-            for pid, p in list(self.gs.players.items()):
-                if p.alive and p.z < kill_z:
-                    self.respawn_player(pid)
-
-            # Win condition
-            self._check_captures()
+            self.tick(t0, tick_dt)
 
             # Tick pacing
             await asyncio.sleep(max(0, tick_dt - (now() - t0)))
