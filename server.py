@@ -551,6 +551,12 @@ class LaserTagServer:
         return self.game_mode.add_player(name, is_bot=is_bot)
 
     def remove_player(self, pid: int):
+        player = self.player_views.get(pid)
+        if player is not None:
+            for team_flag, flag in self.gs.flags.items():
+                if flag.carried_by == pid:
+                    self._drop_flag(team_flag, player.x, player.y, player.z)
+        self._remove_corpse(pid)
         if pid in self.clients:
             del self.clients[pid]
         if pid in self.inputs:
