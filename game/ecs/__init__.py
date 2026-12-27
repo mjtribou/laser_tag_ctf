@@ -12,6 +12,7 @@ from .components import (
     PlayerStats,
     Position,
     Projectile,
+    QueuedShot,
     Weapon,
 )
 from .systems import CombatSystem, CollisionSystem, MovementSystem, GrenadeRequest, HitEvent
@@ -32,6 +33,7 @@ __all__ = [
     "PlayerStats",
     "Position",
     "Projectile",
+    "QueuedShot",
     "Weapon",
     "MovementSystem",
     "CombatSystem",

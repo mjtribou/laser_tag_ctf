@@ -279,6 +279,7 @@ class GameMode:
                 inputs.jump = False
                 inputs.walk = False
                 inputs.crouch = False
+                inputs.shots.clear()
 
             body = self.server.ecs.get_component(entity, CharacterBody)
             if body is None or getattr(body, "nodepath", None) is None:

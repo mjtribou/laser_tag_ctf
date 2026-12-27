@@ -27,6 +27,7 @@ from game.ecs import (
     PlayerInput as ECSPlayerInput,
     Position,
     Projectile,
+    QueuedShot,
     Weapon,
 )
 from game.ecs.replication import SnapshotBuilder
@@ -924,7 +925,36 @@ class LaserTagServer:
             if entity is not None:
                 self.ecs.remove_entity(entity)
             del self._grenades[gid]
-# ---------- Input & per-tick ----------
+
+    # ---------- Input & per-tick ----------
+    MAX_QUEUED_SHOTS = 4
+
+    def apply_client_input(self, pid: int, data: Dict[str, Any]) -> None:
+        """Merge a client input message into the player's current input.
+
+        Several messages can arrive between ticks, so shots are queued instead
+        of being merged; otherwise the next message would overwrite them.
+        """
+        current = self.inputs.setdefault(pid, {})
+        current.update(data)
+        fire = bool(current.pop("fire", False))
+        fire_t = current.pop("fire_t", None)
+        entity = self.pid_to_entity.get(pid)
+        if not fire or entity is None:
+            return
+        comp = self.ecs.get_component(entity, ECSPlayerInput)
+        if comp is None or len(comp.shots) >= self.MAX_QUEUED_SHOTS:
+            return
+        received_at = now()
+        comp.shots.append(
+            QueuedShot(
+                yaw=float(current.get("yaw", comp.yaw)),
+                pitch=float(current.get("pitch", comp.pitch)),
+                fire_timestamp=float(received_at if fire_t is None else fire_t),
+                received_at=received_at,
+            )
+        )
+
     def _sync_inputs_to_ecs(self):
         now_t = now()
         for pid, entity in list(self.pid_to_entity.items()):
@@ -1395,10 +1425,7 @@ class LaserTagServer:
                 if not msg:
                     break
                 if msg.get("type") == "input":
-                    data = msg.get("data", {})
-                    current = self.inputs.get(pid, {})
-                    current.update(data)
-                    self.inputs[pid] = current
+                    self.apply_client_input(pid, msg.get("data", {}))
                     p = self.gs.players.get(pid)
                     t = msg.get("time")
                     if p is not None and t is not None:

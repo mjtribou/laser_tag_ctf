@@ -39,7 +39,7 @@ def make_server(clock, monkeypatch):
 
     def _make(server=None, gameplay=None, bots=0):
         cfg = copy.deepcopy(base)
-        cfg["map"]["file"] = "configs/maps/arena_demo.json"
+        cfg["map"]["file"] = "configs/maps/ai_test.json"
         cfg["server"]["bot"].update(fill=bots > 0, per_team_target=bots)
         cfg["server"].update(server or {})
         cfg["gameplay"].update(gameplay or {})
