@@ -573,8 +573,8 @@ class LaserTagServer:
     def assign_spawn(self, team: int) -> Tuple[float, float, float, float]:
         return self.game_mode.spawn_location(team)
 
-    def add_player(self, name: str, is_bot: bool = False) -> int:
-        return self.game_mode.add_player(name, is_bot=is_bot)
+    def add_player(self, name: str, is_bot: bool = False, team: Optional[int] = None) -> int:
+        return self.game_mode.add_player(name, is_bot=is_bot, team=team)
 
     def remove_player(self, pid: int):
         player = self.player_views.get(pid)
@@ -1470,14 +1470,21 @@ class LaserTagServer:
         if not bool(bot_cfg.get("fill", True)):
             return
         per_team = int(bot_cfg.get("per_team_target", 5))
-        rc = sum(1 for p in self.gs.players.values() if p.team == TEAM_RED and p.pid not in self.clients)
-        bc = sum(1 for p in self.gs.players.values() if p.team == TEAM_BLUE and p.pid not in self.clients)
-        while rc < per_team:
-            self.add_player(name=f"BotR{rc+1}", is_bot=True)
-            rc += 1
-        while bc < per_team:
-            self.add_player(name=f"BotB{bc+1}", is_bot=True)
-            bc += 1
+        for team, prefix in ((TEAM_RED, "BotR"), (TEAM_BLUE, "BotB")):
+            members = [p for p in self.gs.players.values() if p.team == team]
+            bots = [p for p in members if p.is_bot]
+            excess = min(len(bots), len(members) - per_team)
+            if excess > 0:
+                # Prefer bots that are dead or not carrying the flag, newest first.
+                bots.sort(key=lambda p: (p.alive, p.carrying_flag is not None, -p.pid))
+                for bot in bots[:excess]:
+                    self.remove_player(bot.pid)
+            elif len(members) < per_team and self.game_mode.allows_bot_join():
+                used = {p.name for p in bots}
+                names = (f"{prefix}{i}" for i in range(1, per_team + len(bots) + 1))
+                free = [name for name in names if name not in used]
+                for name in free[:per_team - len(members)]:
+                    self.add_player(name=name, is_bot=True, team=team)
 
     def _update_bots(self):
         THINK_HZ = 10.0
@@ -1565,6 +1572,7 @@ class LaserTagServer:
 
     def tick(self, t0: float, tick_dt: float) -> None:
         """Advance the simulation by one tick."""
+        self._ensure_bot_fill()
         self.game_mode.pre_tick(t0)
 
         # Bots
@@ -1646,8 +1654,6 @@ class LaserTagServer:
         print("[match] new match started")
 
     async def run(self):
-        self._ensure_bot_fill()
-
         tick_dt = 1.0 / float(self.cfg["server"]["tick_hz"])
 
         while True:

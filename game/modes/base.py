@@ -95,11 +95,16 @@ class GameMode:
 
     # --- Player lifecycle ------------------------------------------
     def select_team(self) -> int:
-        """Choose the team for a newly joining player."""
+        """Choose the team for a newly joining player.
 
-        red_ct = sum(1 for p in self.server.player_views.values() if p.team == TEAM_RED)
-        blue_ct = sum(1 for p in self.server.player_views.values() if p.team == TEAM_BLUE)
-        return TEAM_RED if red_ct <= blue_ct else TEAM_BLUE
+        Humans are balanced first, since bots make room for them.
+        """
+
+        def load(team: int) -> Tuple[int, int]:
+            members = [p for p in self.server.player_views.values() if p.team == team]
+            return sum(1 for p in members if not p.is_bot), len(members)
+
+        return TEAM_RED if load(TEAM_RED) <= load(TEAM_BLUE) else TEAM_BLUE
 
     def spawn_location(self, team: int) -> Tuple[float, float, float, float]:
         """Return (x, y, z, yaw_rad) for the given team."""
@@ -134,10 +139,16 @@ class GameMode:
     def create_flag_carrier(self) -> FlagCarrier:
         return FlagCarrier(flag_team=None)
 
-    def add_player(self, name: str, is_bot: bool = False) -> int:
+    def allows_bot_join(self) -> bool:
+        """Return True if bots may be added right now."""
+
+        return True
+
+    def add_player(self, name: str, is_bot: bool = False, team: Optional[int] = None) -> int:
         """Create a new player controlled by a client or bot."""
 
-        team = self.select_team()
+        if team is None:
+            team = self.select_team()
         pid = self.server.next_pid
         self.server.next_pid += 1
 

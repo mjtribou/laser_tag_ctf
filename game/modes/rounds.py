@@ -85,6 +85,10 @@ class RoundNeutralFlagGameMode(NeutralFlagGameMode):
             return True
         return False
 
+    def allows_bot_join(self) -> bool:
+        # A bot joining mid-round would be a free reinforcement.
+        return self.round_phase not in {"neutral", "secured"}
+
     def respawns_locked(self) -> bool:
         return self.round_phase in {"neutral", "secured", "intermission"}
 
