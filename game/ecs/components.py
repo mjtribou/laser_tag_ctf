@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 
 @dataclass
@@ -53,6 +53,15 @@ class Weapon:
 
 
 @dataclass
+class QueuedShot:
+    """A client shot waiting to be fired, with the aim it was sent with."""
+    yaw: float  # degrees
+    pitch: float  # degrees
+    fire_timestamp: float
+    received_at: float
+
+
+@dataclass
 class PlayerInput:
     """Immediate input intent gathered from clients/bots."""
     mx: float = 0.0
@@ -65,6 +74,7 @@ class PlayerInput:
     crouch: bool = False
     walk: bool = False
     grenade_charge: float = 0.0
+    shots: List[QueuedShot] = field(default_factory=list)
 
 
 @dataclass

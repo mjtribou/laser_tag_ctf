@@ -13,7 +13,7 @@ from direct.gui.DirectGui import (
     DirectScrolledFrame,
 )
 from direct.gui import DirectGuiGlobals as DGG
-from panda3d.core import Vec3, Point3, DirectionalLight, AmbientLight, LVector3f, KeyboardButton, WindowProperties, ClockObject
+from panda3d.core import Vec3, Point3, DirectionalLight, AmbientLight, LVector3f, KeyboardButton, ModifierButtons, WindowProperties, ClockObject
 from panda3d.core import LColor, MouseButton, LineSegs, TextNode
 from panda3d.core import TextNode, TransparencyAttrib, NodePath, LVecBase4f, CullFaceAttrib
 from panda3d.core import TextProperties, TextPropertiesManager
@@ -1341,6 +1341,15 @@ class GameApp(ShowBase):
             scale=0.045,
             mayChange=True,
         )
+        self.match_banner = OnscreenText(
+            text="",
+            pos=(0.0, 0.4),
+            fg=(1, 1, 1, 1),
+            shadow=(0, 0, 0, 0.8),
+            align=TextNode.ACenter,
+            scale=0.12,
+            mayChange=True,
+        )
         self._round_timer_warn_color = (1.0, 0.35, 0.35, 1.0)
         self._round_timer_base_color = (1.0, 1.0, 1.0, 1.0)
         # Message feed (top-left) — similar policy to killfeed
@@ -1405,6 +1414,11 @@ class GameApp(ShowBase):
         self._bot_debug_paths: Dict[int, NodePath] = {}
         self._bot_role_markers: Dict[int, NodePath] = {}
         self.accept("f9", self._toggle_bot_debug_overlay)
+
+        # Without this, holding Shift/Ctrl turns "w" into "shift-w"/"control-w"
+        # and movement keys pressed after the modifier are missed.
+        for thrower in self.buttonThrowers or []:
+            thrower.node().setModifierButtons(ModifierButtons())
 
         # key state
         self.keys = set()
@@ -2341,6 +2355,20 @@ class GameApp(ShowBase):
 
         self.round_phase_text.setText(phase_text)
 
+    def _update_match_banner(self, snapshot: Optional[Dict[str, Any]]) -> None:
+        """Show the winner and restart countdown while the match is over."""
+        if not snapshot or not snapshot.get("match_over"):
+            self.match_banner.setText("")
+            return
+        winner = self._coerce_team_value(snapshot.get("winner"))
+        text = {TEAM_RED: "RED TEAM WINS", TEAM_BLUE: "BLUE TEAM WINS"}.get(winner, "MATCH OVER")
+        key = {TEAM_RED: "team_red", TEAM_BLUE: "team_blue"}.get(winner)
+        self.match_banner.setFg(tuple(self.cfg.get("colors", {}).get(key, (1, 1, 1, 1))))
+        restart_in = snapshot.get("match_restart_in")
+        if restart_in is not None:
+            text += f"\nNext match in {math.ceil(float(restart_in))}"
+        self.match_banner.setText(text)
+
     def _apply_recoil(self):
         # Accumulate recoil into aim offsets (do not move the camera)
         # Apply a fixed vertical kick per shot. No yaw jitter by default.
@@ -3064,6 +3092,8 @@ class GameApp(ShowBase):
                         parts = ["Team ", (label, team_id), " secured the flag"]
                     else:
                         parts = ["Flag secured"]
+                elif evt == 'match_start':
+                    parts = ["New match started"]
                 elif evt == 'round_start':
                     round_no = ev.get('round')
                     try:
@@ -3100,6 +3130,7 @@ class GameApp(ShowBase):
                 self.msg_feed.add_parts(norm)
 
         self._update_round_hud(latest)
+        self._update_match_banner(latest)
 
         # expire old killfeed entries (no fade, simple TTL)
         nowt = time.time()

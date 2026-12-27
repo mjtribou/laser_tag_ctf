@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 import random
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Dict, List, Optional, Tuple
 
 from panda3d.core import LPoint3, Vec3, NodePath
@@ -167,6 +167,9 @@ class MovementSystem(System):
 class CombatSystem(System):
     """Handles weapon firing, recoil, and combat resolution."""
 
+    # Queued client shots older than this are dropped rather than fired late.
+    MAX_SHOT_AGE = 0.25
+
     def __init__(
         self,
         world: World,
@@ -195,12 +198,13 @@ class CombatSystem(System):
         rof = float(self.gameplay_cfg.get("rapid_fire_rate_hz", 8.0))
         min_dt = 1.0 / max(1e-6, rof)
         reload_sec = float(self.gameplay_cfg.get("reload_seconds", 1.5))
-        recoil_per_shot = float(self.gameplay_cfg.get("recoil_per_shot_deg", 0.18))
+        # The sign only sets the client's kick direction; spread always grows.
+        recoil_per_shot = abs(float(self.gameplay_cfg.get("recoil_per_shot_deg", 0.18)))
         decay_hz = float(self.gameplay_cfg.get("recoil_decay_hz", 7.5))
         move_factor = float(self.gameplay_cfg.get("spread_move_factor", 2.0))
         crouch_bonus = float(self.gameplay_cfg.get("spread_crouch_bonus", -1.0))
         base_spread = float(self.gameplay_cfg.get("base_spread_deg", 1.0))
-        friendly_fire = bool(self.gameplay_cfg.get("friendly_fire", False))
+        friendly_fire = bool(self.server_cfg.get("friendly_fire", False))
         player_radius = float(self.gameplay_cfg.get("player_radius", 0.5))
         player_height = float(self.gameplay_cfg.get("player_height", 1.8))
         max_range = float(self.gameplay_cfg.get("laser_range_m", 80.0))
@@ -216,6 +220,7 @@ class CombatSystem(System):
                 weapon.shots_remaining = weapon.shots_per_mag
 
             if not health.alive:
+                inputs.shots.clear()
                 if inputs.grenade_charge and inputs.grenade_charge > 0.0:
                     inputs.grenade_charge = 0.0
                 # Decay recoil even while dead so it resets when respawning.
@@ -239,18 +244,28 @@ class CombatSystem(System):
             spread_deg = base_spread + move_factor * intent_mag + (crouch_bonus if crouch else 0.0) + weapon.recoil_accum
             weapon.spread_deg = spread_deg
 
-            fire_pressed = bool(inputs.fire)
-            fire_time = float(inputs.fire_timestamp or now_t)
+            # Bots hold ``fire``; clients queue individual shots.
+            while inputs.shots and now_t - inputs.shots[0].received_at > self.MAX_SHOT_AGE:
+                inputs.shots.pop(0)
+            fire_pressed = bool(inputs.fire) or bool(inputs.shots)
 
             if fire_pressed and weapon.shots_remaining > 0 and now_t >= weapon.reload_end:
-                if now_t - weapon.last_fire_time >= min_dt:
-                    weapon.last_fire_time = now_t
+                if now_t - weapon.last_fire_time >= min_dt - 1e-6:
+                    # Carry over up to half an interval so tick rounding does not
+                    # lower the average fire rate.
+                    weapon.last_fire_time = max(weapon.last_fire_time + min_dt, now_t - 0.5 * min_dt)
+                    aim = pos
+                    fire_time = float(inputs.fire_timestamp or now_t)
+                    if inputs.shots:
+                        shot = inputs.shots.pop(0)
+                        fire_time = shot.fire_timestamp
+                        aim = replace(pos, yaw=deg_to_rad(shot.yaw), pitch=deg_to_rad(shot.pitch))
                     weapon.shots_remaining = max(0, weapon.shots_remaining - 1)
 
                     spread_rad = math.radians(max(0.0, spread_deg))
                     hit_entity, hit_point, direction = self._apply_hitscan(
                         entity,
-                        pos,
+                        aim,
                         spread_rad,
                         fire_time,
                         max_range,

@@ -27,6 +27,7 @@ from game.ecs import (
     PlayerInput as ECSPlayerInput,
     Position,
     Projectile,
+    QueuedShot,
     Weapon,
 )
 from game.ecs.replication import SnapshotBuilder
@@ -42,14 +43,11 @@ from panda3d.bullet import (
     BulletCapsuleShape,
     BulletCharacterControllerNode,
     BulletSphereShape,
-    BulletTriangleMesh,
-    BulletTriangleMeshShape,
     ZUp,
 )
-from engine.config import get as engine_config_get
 from world.map_adapter import load_map_to_voxels
+from world.box_merge import merge_voxels
 from world.chunks import ChunkIndex
-from render.chunk_mesher import ChunkMesher
 from world.voxel_query import build_voxel_query, VoxelQuery
 # ---------- Config ----------
 def load_config(path: str) -> Dict[str, Any]:
@@ -70,6 +68,31 @@ def aabb_contains(x: float, y: float, z: float, center: Tuple[float,float,float]
     sx, sy, sz = size
     hx, hy, hz = sx * 0.5 - margin, sy * 0.5 - margin, sz * 0.5 - margin
     return (abs(x - cx) <= hx) and (abs(y - cy) <= hy) and (abs(z - cz) <= hz)
+
+# Accepted client input fields and the range each number is clamped to.
+INPUT_RANGES = {
+    "mx": (-1.0, 1.0),
+    "mz": (-1.0, 1.0),
+    "yaw": (-1e6, 1e6),
+    "pitch": (-90.0, 90.0),
+    "grenade": (0.0, 60.0),
+    "fire_t": (0.0, 1e12),
+}
+INPUT_FLAGS = ("fire", "jump", "crouch", "walk", "interact")
+
+def sanitize_input(data: Any) -> Dict[str, Any]:
+    """Return only the valid fields of an untrusted client input payload."""
+    if not isinstance(data, dict):
+        return {}
+    clean: Dict[str, Any] = {key: bool(data[key]) for key in INPUT_FLAGS if key in data}
+    for key, (low, high) in INPUT_RANGES.items():
+        try:
+            value = float(data[key])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(value):
+            clean[key] = max(low, min(high, value))
+    return clean
 
 # ---------- Server ----------
 class LaserTagServer:
@@ -119,6 +142,7 @@ class LaserTagServer:
         self.match_over: bool = False
         self.winner: Optional[int] = None
         self.start_time: float = now()
+        self._match_restart_at: Optional[float] = None
 
         # networking / gameplay
         self.clients: Dict[int, asyncio.StreamWriter] = {}
@@ -271,70 +295,6 @@ class LaserTagServer:
         self.ecs.add_component(entity, CollisionBody(node=node, nodepath=np, tag=tag))
         return np
 
-    def _attach_chunk_mesh(
-        self,
-        triangles: List[Tuple[Tuple[float, float, float], Tuple[float, float, float], Tuple[float, float, float]]],
-        key: Tuple[int, int, int],
-    ) -> Tuple[NodePath, int, int]:
-        mesh = BulletTriangleMesh()
-        min_v = [float("inf"), float("inf"), float("inf")]
-        max_v = [float("-inf"), float("-inf"), float("-inf")]
-        for tri in triangles:
-            v0, v1, v2 = tri
-            mesh.addTriangle(Point3(*v0), Point3(*v1), Point3(*v2))
-            for vx, vy, vz in tri:
-                if vx < min_v[0]:
-                    min_v[0] = vx
-                if vy < min_v[1]:
-                    min_v[1] = vy
-                if vz < min_v[2]:
-                    min_v[2] = vz
-                if vx > max_v[0]:
-                    max_v[0] = vx
-                if vy > max_v[1]:
-                    max_v[1] = vy
-                if vz > max_v[2]:
-                    max_v[2] = vz
-
-        shape = BulletTriangleMeshShape(mesh, dynamic=False)
-        tag = f"chunk_{key[0]}_{key[1]}_{key[2]}"
-        node = BulletRigidBodyNode(tag)
-        node.addShape(shape)
-        node.setMass(0.0)
-        node.setIntoCollideMask(MASK_SOLID)
-        np = self._root.attachNewNode(node)
-        self.world.attachRigidBody(node)
-        np.setPythonTag("kind", "static")
-        np.setPythonTag("chunk_key", key)
-        np.setPythonTag("tag", tag)
-        self._static_nodes.append(np)
-
-        entity = self.ecs.create_entity()
-        self.map_entities.append(entity)
-        center = (
-            (min_v[0] + max_v[0]) * 0.5,
-            (min_v[1] + max_v[1]) * 0.5,
-            (min_v[2] + max_v[2]) * 0.5,
-        )
-        self.ecs.add_component(entity, Position(x=center[0], y=center[1], z=center[2]))
-        self.ecs.add_component(entity, CollisionBody(node=node, nodepath=np, tag=tag))
-
-        faces = len(triangles) // 2
-        vertices = len(triangles) * 3
-        return np, faces, vertices
-
-    def _chunk_size_from_config(self) -> Tuple[int, int, int]:
-        cfg = engine_config_get("world.chunking.size", [16, 16, 16])
-        if not isinstance(cfg, (list, tuple)) or len(cfg) != 3:
-            return (16, 16, 16)
-        out: List[int] = []
-        for value in cfg:
-            try:
-                out.append(max(1, int(value)))
-            except Exception:
-                out.append(16)
-        return tuple(out[:3])
-
     def _voxel_origin_indices(self, cube_size: float) -> Tuple[int, int, int]:
         origin = [0, 0, 0]
         first = True
@@ -352,91 +312,38 @@ class LaserTagServer:
                         origin[axis] = indices[axis]
         return tuple(origin)
 
-    def _build_chunk_colliders(self) -> Tuple[int, int, int]:
+    def _build_static_world(self) -> None:
+        """Build solid box colliders and the voxel lookup from the map.
+
+        Boxes are merged across the whole map because characters catch on
+        edges inside flat surfaces, so fewer edges means fewer snags.
+        """
         try:
             grid, registry, self.nav_graph = load_map_to_voxels(self.map_file)
         except Exception as exc:
-            raise RuntimeError(f"[perf] chunk collider build failed to load voxels: {exc}") from exc
+            raise RuntimeError(f"[map] failed to load voxels: {exc}") from exc
 
-        chunk_size = self._chunk_size_from_config()
         cube_size = float(getattr(self.mapdata, "cube_size", 1.0) or 1.0)
-        origin_indices = self._voxel_origin_indices(cube_size)
-        chunk_index = ChunkIndex(grid, chunk_size=chunk_size)
-
-        greedy_cfg = engine_config_get("world.chunking.greedy", False)
-        if isinstance(greedy_cfg, str):
-            greedy_enabled = greedy_cfg.strip().lower() not in ("", "0", "false", "no")
-        else:
-            greedy_enabled = bool(greedy_cfg)
-
-        mesher = ChunkMesher(registry, use_atlas=False, cube_size=cube_size, greedy=greedy_enabled)
+        ox, oy, oz = self._voxel_origin_indices(cube_size)
 
         solid_voxels: Set[Tuple[int, int, int]] = set()
+        chunk_index = ChunkIndex(grid)
         for key in chunk_index.iter_chunk_keys():
             for x, y, z, block_id in chunk_index.iter_blocks_in_chunk(key):
-                wx = x + origin_indices[0]
-                wy = y + origin_indices[1]
-                wz = z + origin_indices[2]
-                if block_id != 0:
-                    block_def = registry.get(block_id)
-                    opaque = True if block_def is None else getattr(block_def, "opaque", True)
-                    if opaque:
-                        solid_voxels.add((wx, wy, wz))
+                if block_id != 0 and getattr(registry.get(block_id), "opaque", True):
+                    solid_voxels.add((x + ox, y + oy, z + oz))
+        if not solid_voxels:
+            raise RuntimeError("[map] map has no solid blocks")
 
-        voxel_query = build_voxel_query(solid_voxels, cube_size)
-        self._voxel_query = voxel_query
-        if voxel_query is not None:
-            setattr(self.mapdata, "voxel_lookup", voxel_query)
+        self._voxel_query = build_voxel_query(solid_voxels, cube_size)
+        setattr(self.mapdata, "voxel_lookup", self._voxel_query)
 
-        def is_solid(wx: int, wy: int, wz: int) -> bool:
-            return (wx, wy, wz) in solid_voxels
-
-        chunk_count = 0
-        total_faces = 0
-        total_vertices = 0
-
-        for key in chunk_index.iter_chunk_keys():
-            blocks: List[Tuple[int, int, int, int]] = []
-            for x, y, z, block_id in chunk_index.iter_blocks_in_chunk(key):
-                wx = x + origin_indices[0]
-                wy = y + origin_indices[1]
-                wz = z + origin_indices[2]
-                blocks.append((wx, wy, wz, block_id))
-            if not blocks:
-                continue
-
-            (start_x, start_y, start_z), _ = chunk_index.world_bounds_in_chunk(key)
-            chunk_origin = (
-                start_x + origin_indices[0],
-                start_y + origin_indices[1],
-                start_z + origin_indices[2],
-            )
-
-            triangles: List[Tuple[Tuple[float, float, float], Tuple[float, float, float], Tuple[float, float, float]]] = []
-            mesher.build_geomnode(
-                blocks,
-                chunk_origin,
-                chunk_size,
-                solid_lookup=is_solid,
-                triangles_out=triangles,
-            )
-            if not triangles:
-                continue
-
-            _, faces, verts = self._attach_chunk_mesh(triangles, (key.x, key.y, key.z))
-            chunk_count += 1
-            total_faces += faces
-            total_vertices += verts
-
-        if chunk_count == 0:
-            raise RuntimeError("[perf] chunk collider build produced zero chunks")
-
-        return (chunk_count, total_faces, total_vertices)
-
-    def _build_static_world(self):
-        chunk_summary = self._build_chunk_colliders()
-        chunks, faces, verts = chunk_summary
-        print(f"[perf] chunk colliders built chunks={chunks} faces={faces} vertices={verts}")
+        boxes = merge_voxels(solid_voxels)
+        for index, (low, high) in enumerate(boxes):
+            center = tuple(0.5 * (lo + hi) * cube_size for lo, hi in zip(low, high))
+            size = tuple((hi - lo) * cube_size for lo, hi in zip(low, high))
+            self._attach_static_box(center, size, f"box_{index}")
+        print(f"[perf] static colliders built boxes={len(boxes)} voxels={len(solid_voxels)}")
 
     def _create_character(self, entity: int, pid: int, pos: Tuple[float, float, float], yaw_rad: float):
         """Create a kinematic character collider based on the configured shape."""
@@ -546,10 +453,16 @@ class LaserTagServer:
     def assign_spawn(self, team: int) -> Tuple[float, float, float, float]:
         return self.game_mode.spawn_location(team)
 
-    def add_player(self, name: str, is_bot: bool = False) -> int:
-        return self.game_mode.add_player(name, is_bot=is_bot)
+    def add_player(self, name: str, is_bot: bool = False, team: Optional[int] = None) -> int:
+        return self.game_mode.add_player(name, is_bot=is_bot, team=team)
 
     def remove_player(self, pid: int):
+        player = self.player_views.get(pid)
+        if player is not None:
+            for team_flag, flag in self.gs.flags.items():
+                if flag.carried_by == pid:
+                    self._drop_flag(team_flag, player.x, player.y, player.z)
+        self._remove_corpse(pid)
         if pid in self.clients:
             del self.clients[pid]
         if pid in self.inputs:
@@ -924,7 +837,36 @@ class LaserTagServer:
             if entity is not None:
                 self.ecs.remove_entity(entity)
             del self._grenades[gid]
-# ---------- Input & per-tick ----------
+
+    # ---------- Input & per-tick ----------
+    MAX_QUEUED_SHOTS = 4
+
+    def apply_client_input(self, pid: int, data: Dict[str, Any]) -> None:
+        """Merge a client input message into the player's current input.
+
+        Several messages can arrive between ticks, so shots are queued instead
+        of being merged; otherwise the next message would overwrite them.
+        """
+        current = self.inputs.setdefault(pid, {})
+        current.update(sanitize_input(data))
+        fire = bool(current.pop("fire", False))
+        fire_t = current.pop("fire_t", None)
+        entity = self.pid_to_entity.get(pid)
+        if not fire or entity is None:
+            return
+        comp = self.ecs.get_component(entity, ECSPlayerInput)
+        if comp is None or len(comp.shots) >= self.MAX_QUEUED_SHOTS:
+            return
+        received_at = now()
+        comp.shots.append(
+            QueuedShot(
+                yaw=float(current.get("yaw", comp.yaw)),
+                pitch=float(current.get("pitch", comp.pitch)),
+                fire_timestamp=float(received_at if fire_t is None else fire_t),
+                received_at=received_at,
+            )
+        )
+
     def _sync_inputs_to_ecs(self):
         now_t = now()
         for pid, entity in list(self.pid_to_entity.items()):
@@ -1214,54 +1156,12 @@ class LaserTagServer:
                     np.setPos(x, y, z)
                 self._stuck_since[pid] = 0.0
 
-    def _after_physics_sync(self):
-        tick_dt = 1.0 / float(self.cfg["server"]["tick_hz"])
-
-        # Alive players: sync from character controller nodes and record velocity
-        for pid, p in self.gs.players.items():
-            np = self._char_np.get(pid)
-            if np is not None:
-                pos = np.getPos()
-                p.vx = (float(pos.x) - p.x) / tick_dt
-                p.vy = (float(pos.y) - p.y) / tick_dt
-                p.vz = (float(pos.z) - p.z) / tick_dt
-                p.x, p.y, p.z = float(pos.x), float(pos.y), float(pos.z)
-                try:
-                    p.on_ground = bool(self._char_node[pid].isOnGround())
-                except Exception:
-                    p.on_ground = p.z <= 0.01
-
-        # Dead players: sync from their ragdoll rigid body if present
-        for pid, p in self.gs.players.items():
-            if p.alive:
-                continue
-            np = self._corpse_np.get(pid)
-            if np is None:
-                continue
-            pos = np.getPos()
-            p.vx = (float(pos.x) - p.x) / tick_dt
-            p.vy = (float(pos.y) - p.y) / tick_dt
-            p.vz = (float(pos.z) - p.z) / tick_dt
-            p.x, p.y, p.z = float(pos.x), float(pos.y), float(pos.z)
-
-        # Lightweight player-player separation for KCCs
-        alive_pids = [pid for pid, pp in self.gs.players.items() if pp.alive]
-        r = float(self.cfg["gameplay"]["player_radius"])
-        min_d = 2.0 * r * 0.98
-        for i in range(len(alive_pids)):
-            for j in range(i + 1, len(alive_pids)):
-                pa = self.gs.players[alive_pids[i]]
-                pb = self.gs.players[alive_pids[j]]
-                dx = pb.x - pa.x
-                dy = pb.y - pa.y
-                d2 = dx * dx + dy * dy
-                if d2 < (min_d * min_d) and d2 > 1e-6:
-                    d = math.sqrt(d2)
-                    push = 0.5 * (min_d - d)
-                    ux, uy = dx / d, dy / d
-                    npa, npb = self._char_np[pa.pid], self._char_np[pb.pid]
-                    npa.setPos(npa.getX() - ux * push, npa.getY() - uy * push, npa.getZ())
-                    npb.setPos(npb.getX() + ux * push, npb.getY() + uy * push, npb.getZ())
+    def _sync_corpses(self) -> None:
+        """Copy ragdoll body positions into ECS so snapshots follow them."""
+        for pid, np in self._corpse_np.items():
+            pos = self.ecs.get_component(self.pid_to_entity.get(pid), Position)
+            if pos is not None:
+                pos.x, pos.y, pos.z = (float(v) for v in np.getPos())
 
     def _remove_corpse(self, pid: int):
         rb = self._corpse_node.pop(pid, None)
@@ -1350,20 +1250,26 @@ class LaserTagServer:
             teams_state=self.game_mode.team_snapshot(),
             hud=self.game_mode.hud_snapshot(now_t),
         )
+        if self._match_restart_at is not None:
+            snapshot["match_restart_in"] = max(0.0, self._match_restart_at - now_t)
 
         return snapshot
 
     # ---------- Networking ----------
     async def handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         addr = writer.get_extra_info("peername")
-        hello = await read_json(reader)
-        if hello.get("type") != "hello":
+        try:
+            hello = await read_json(reader)
+        except Exception as e:
+            print(f"[client] {addr} bad hello: {e}")
+            hello = {}
+        if not isinstance(hello, dict) or hello.get("type") != "hello":
             writer.close()
             await writer.wait_closed()
             return
 
         spectator = bool(hello.get("spectator"))
-        name = hello.get("name", "Player")
+        name = str(hello.get("name") or "Player")[:32]
 
         if spectator:
             self.spectator_clients.append(writer)
@@ -1395,10 +1301,7 @@ class LaserTagServer:
                 if not msg:
                     break
                 if msg.get("type") == "input":
-                    data = msg.get("data", {})
-                    current = self.inputs.get(pid, {})
-                    current.update(data)
-                    self.inputs[pid] = current
+                    self.apply_client_input(pid, msg.get("data", {}))
                     p = self.gs.players.get(pid)
                     t = msg.get("time")
                     if p is not None and t is not None:
@@ -1418,7 +1321,8 @@ class LaserTagServer:
         while True:
             s = self.build_snapshot()
             dead = []
-            for pid, w in self.clients.items():
+            # Copy: players can join or leave while a send is awaited.
+            for pid, w in list(self.clients.items()):
                 try:
                     await send_json(w, s)
                 except Exception:
@@ -1446,14 +1350,21 @@ class LaserTagServer:
         if not bool(bot_cfg.get("fill", True)):
             return
         per_team = int(bot_cfg.get("per_team_target", 5))
-        rc = sum(1 for p in self.gs.players.values() if p.team == TEAM_RED and p.pid not in self.clients)
-        bc = sum(1 for p in self.gs.players.values() if p.team == TEAM_BLUE and p.pid not in self.clients)
-        while rc < per_team:
-            self.add_player(name=f"BotR{rc+1}", is_bot=True)
-            rc += 1
-        while bc < per_team:
-            self.add_player(name=f"BotB{bc+1}", is_bot=True)
-            bc += 1
+        for team, prefix in ((TEAM_RED, "BotR"), (TEAM_BLUE, "BotB")):
+            members = [p for p in self.gs.players.values() if p.team == team]
+            bots = [p for p in members if p.is_bot]
+            excess = min(len(bots), len(members) - per_team)
+            if excess > 0:
+                # Prefer bots that are dead or not carrying the flag, newest first.
+                bots.sort(key=lambda p: (p.alive, p.carrying_flag is not None, -p.pid))
+                for bot in bots[:excess]:
+                    self.remove_player(bot.pid)
+            elif len(members) < per_team and self.game_mode.allows_bot_join():
+                used = {p.name for p in bots}
+                names = (f"{prefix}{i}" for i in range(1, per_team + len(bots) + 1))
+                free = [name for name in names if name not in used]
+                for name in free[:per_team - len(members)]:
+                    self.add_player(name=name, is_bot=True, team=team)
 
     def _update_bots(self):
         THINK_HZ = 10.0
@@ -1539,75 +1450,95 @@ class LaserTagServer:
                         pass
 
 
-    async def run(self):
+    def tick(self, t0: float, tick_dt: float) -> None:
+        """Advance the simulation by one tick."""
         self._ensure_bot_fill()
+        self.game_mode.pre_tick(t0)
 
-        tick_dt = 1.0 / float(self.cfg["server"]["tick_hz"])
-        # Physics stepping: split into a few substeps for robust contacts
+        # Bots
+        self._update_bots()
+
+        # Sync raw inputs into ECS components
+        self._sync_inputs_to_ecs()
+
+        # Run ECS systems prior to physics integration
+        for system in self._pre_physics_systems:
+            system.update(tick_dt)
+
+        # Step Bullet world, split into a few substeps for robust contacts
         substeps = 4
-        fixed_dt = tick_dt / substeps
+        self.world.doPhysics(tick_dt, substeps, tick_dt / substeps)
+
+        # Post-physics systems
+        for system in self._post_physics_systems:
+            system.late_update(tick_dt)
+        self._sync_corpses()
+
+        # Ensure legacy GameState reflects physics before event processing
+        self._sync_ecs_to_gamestate()
+
+        # Resolve movement/combat events (beams, deaths, grenades)
+        self._process_system_events()
+        self._sync_ecs_to_gamestate()
+
+        # Flags housekeeping
+        self._carry_flags_update()
+        self._dropped_flags_auto_return()
+        self._sync_flags_to_components()
+
+        # Grenades and unsticking use the updated game state
+        self._update_grenades()
+        self._auto_unstick(tick_dt)
+        self._record_history()
+
+        # Interactions
+        for pid, p in self.gs.players.items():
+            if not p.alive:
+                continue
+            # Auto-pickup/return flags when close; no keypress required
+            self._pickup_try(p)
+
+        self.game_mode.after_flag_interactions(tick_dt)
+
+        # Respawns
+        if not self.game_mode.respawns_locked():
+            for pid, p in list(self.gs.players.items()):
+                if (not p.alive) and now() >= p.respawn_at:
+                    self.respawn_player(pid)
+
+        # Safety kill-plane: if anyone somehow gets below the world, respawn them
+        kill_z = -10.0
+        for pid, p in list(self.gs.players.items()):
+            if p.alive and p.z < kill_z:
+                self.respawn_player(pid)
+
+        # Win condition
+        self._check_captures()
+        self._update_match_restart()
+
+    def _update_match_restart(self) -> None:
+        """Start a new match a configurable delay after the last one ended."""
+        if not self.match_over:
+            self._match_restart_at = None
+            return
+        if self._match_restart_at is None:
+            delay = float(self.cfg["server"].get("match_restart_seconds", 10.0))
+            self._match_restart_at = now() + max(0.0, delay)
+        if now() < self._match_restart_at:
+            return
+        self.match_over = False
+        self.winner = None
+        self._match_restart_at = None
+        self.game_mode.reset_match()
+        self.messagefeed.append({"t": now(), "event": "match_start"})
+        print("[match] new match started")
+
+    async def run(self):
+        tick_dt = 1.0 / float(self.cfg["server"]["tick_hz"])
 
         while True:
             t0 = now()
-            self.game_mode.pre_tick(t0)
-
-            # Bots
-            self._update_bots()
-
-            # Sync raw inputs into ECS components
-            self._sync_inputs_to_ecs()
-
-            # Run ECS systems prior to physics integration
-            for system in self._pre_physics_systems:
-                system.update(tick_dt)
-
-            # Step Bullet world with substeps
-            self.world.doPhysics(tick_dt, substeps, fixed_dt)
-
-            # Post-physics systems
-            for system in self._post_physics_systems:
-                system.late_update(tick_dt)
-
-            # Ensure legacy GameState reflects physics before event processing
-            self._sync_ecs_to_gamestate()
-
-            # Resolve movement/combat events (beams, deaths, grenades)
-            self._process_system_events()
-            self._sync_ecs_to_gamestate()
-
-            # Flags housekeeping
-            self._carry_flags_update()
-            self._dropped_flags_auto_return()
-            self._sync_flags_to_components()
-
-            # Grenades and unsticking use the updated game state
-            self._update_grenades()
-            self._auto_unstick(tick_dt)
-            self._record_history()
-
-            # Interactions
-            for pid, p in self.gs.players.items():
-                if not p.alive:
-                    continue
-                # Auto-pickup/return flags when close; no keypress required
-                self._pickup_try(p)
-
-            self.game_mode.after_flag_interactions(tick_dt)
-
-            # Respawns
-            if not self.game_mode.respawns_locked():
-                for pid, p in list(self.gs.players.items()):
-                    if (not p.alive) and now() >= p.respawn_at:
-                        self.respawn_player(pid)
-
-            # Safety kill-plane: if anyone somehow gets below the world, respawn them
-            kill_z = -10.0
-            for pid, p in list(self.gs.players.items()):
-                if p.alive and p.z < kill_z:
-                    self.respawn_player(pid)
-
-            # Win condition
-            self._check_captures()
+            self.tick(t0, tick_dt)
 
             # Tick pacing
             await asyncio.sleep(max(0, tick_dt - (now() - t0)))
