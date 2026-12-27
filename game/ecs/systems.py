@@ -198,7 +198,8 @@ class CombatSystem(System):
         rof = float(self.gameplay_cfg.get("rapid_fire_rate_hz", 8.0))
         min_dt = 1.0 / max(1e-6, rof)
         reload_sec = float(self.gameplay_cfg.get("reload_seconds", 1.5))
-        recoil_per_shot = float(self.gameplay_cfg.get("recoil_per_shot_deg", 0.18))
+        # The sign only sets the client's kick direction; spread always grows.
+        recoil_per_shot = abs(float(self.gameplay_cfg.get("recoil_per_shot_deg", 0.18)))
         decay_hz = float(self.gameplay_cfg.get("recoil_decay_hz", 7.5))
         move_factor = float(self.gameplay_cfg.get("spread_move_factor", 2.0))
         crouch_bonus = float(self.gameplay_cfg.get("spread_crouch_bonus", -1.0))
