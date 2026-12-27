@@ -13,7 +13,7 @@ from direct.gui.DirectGui import (
     DirectScrolledFrame,
 )
 from direct.gui import DirectGuiGlobals as DGG
-from panda3d.core import Vec3, Point3, DirectionalLight, AmbientLight, LVector3f, KeyboardButton, WindowProperties, ClockObject
+from panda3d.core import Vec3, Point3, DirectionalLight, AmbientLight, LVector3f, KeyboardButton, ModifierButtons, WindowProperties, ClockObject
 from panda3d.core import LColor, MouseButton, LineSegs, TextNode
 from panda3d.core import TextNode, TransparencyAttrib, NodePath, LVecBase4f, CullFaceAttrib
 from panda3d.core import TextProperties, TextPropertiesManager
@@ -1414,6 +1414,11 @@ class GameApp(ShowBase):
         self._bot_debug_paths: Dict[int, NodePath] = {}
         self._bot_role_markers: Dict[int, NodePath] = {}
         self.accept("f9", self._toggle_bot_debug_overlay)
+
+        # Without this, holding Shift/Ctrl turns "w" into "shift-w"/"control-w"
+        # and movement keys pressed after the modifier are missed.
+        for thrower in self.buttonThrowers or []:
+            thrower.node().setModifierButtons(ModifierButtons())
 
         # key state
         self.keys = set()
