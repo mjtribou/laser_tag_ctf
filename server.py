@@ -1570,6 +1570,8 @@ async def main_async(args):
     run_task   = asyncio.create_task(server.run(), name="game_loop")
 
     def _report_done(t: asyncio.Task):
+        if t.cancelled():  # normal shutdown
+            return
         exc = t.exception()
         if exc:
             print(f"[task:{t.get_name()}] crashed: {exc!r}")

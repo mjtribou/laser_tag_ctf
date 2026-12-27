@@ -37,9 +37,9 @@ def make_server(clock, monkeypatch):
 
     base = json.loads((ROOT / "configs" / "defaults.json").read_text())
 
-    def _make(server=None, gameplay=None, bots=0):
+    def _make(server=None, gameplay=None, bots=0, map_file="configs/maps/ai_test.json"):
         cfg = copy.deepcopy(base)
-        cfg["map"]["file"] = "configs/maps/ai_test.json"
+        cfg["map"]["file"] = map_file
         cfg["server"]["bot"].update(fill=bots > 0, per_team_target=bots)
         cfg["server"].update(server or {})
         cfg["gameplay"].update(gameplay or {})
@@ -58,3 +58,19 @@ def run_ticks(clock):
             clock.t += TICK_DT
 
     return _run
+
+
+@pytest.fixture
+def place(run_ticks):
+    """Put a player at (x, y) on the ai_test floor, facing ``yaw`` degrees, and let them settle."""
+
+    def _place(server, pid, x, y, yaw=0.0, settle=0.1):
+        player = server.gs.players[pid]
+        server._char_np[pid].setPos(x, y, 1.9)
+        player.x, player.y, player.z = x, y, 1.9
+        player.vx = player.vy = player.vz = 0.0
+        server.inputs[pid] = {"yaw": yaw}
+        run_ticks(server, settle)
+        return player
+
+    return _place

@@ -1,3 +1,10 @@
 [build-system]
 requires = ["setuptools>=68", "wheel", "panda3d==1.10.*", "panda3d-tools"]
 build-backend = "setuptools.build_meta"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+timeout = 90
+markers = [
+    "slow: integration tests that take several seconds each (skip with -m 'not slow')",
+]

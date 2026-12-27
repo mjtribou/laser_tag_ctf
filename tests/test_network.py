@@ -1,0 +1,225 @@
+"""The real server loop talking to real TCP clients."""
+import asyncio
+import json
+import signal
+import socket
+import subprocess
+import sys
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import pytest
+
+from common.net import lan_discovery_query, lan_discovery_server, read_json, send_json
+
+pytestmark = pytest.mark.slow
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _free_port(kind=socket.SOCK_STREAM):
+    with socket.socket(socket.AF_INET, kind) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def _config(**server):
+    cfg = json.loads((ROOT / "configs" / "defaults.json").read_text())
+    cfg["server"]["bot"]["fill"] = False
+    cfg["server"].update(server)
+    return cfg
+
+
+@asynccontextmanager
+async def running_server(**server):
+    """Run a server on a free port and check its loops are alive at the end."""
+    from server import LaserTagServer
+
+    game = LaserTagServer(_config(**server))
+    listener = await asyncio.start_server(game.handle_client, "127.0.0.1", 0)
+    loops = [asyncio.create_task(game.run()), asyncio.create_task(game._broadcast_loop())]
+    try:
+        yield game, listener.sockets[0].getsockname()[1]
+        for task in loops:
+            assert not task.done(), f"server loop stopped: {task.exception()!r}"
+    finally:
+        for task in loops:
+            task.cancel()
+        await asyncio.gather(*loops, return_exceptions=True)
+        listener.close()
+
+
+class Client:
+    def __init__(self, reader, writer, welcome):
+        self.reader, self.writer, self.welcome = reader, writer, welcome
+        self.pid = welcome.get("pid")
+
+    @classmethod
+    async def join(cls, port, name="Tester", **hello):
+        reader, writer = await asyncio.open_connection("127.0.0.1", port, limit=2 ** 20)
+        await send_json(writer, {"type": "hello", "name": name, **hello})
+        return cls(reader, writer, await asyncio.wait_for(read_json(reader), 5))
+
+    async def send(self, **data):
+        await send_json(self.writer, {"type": "input", "time": time.time(), "data": data})
+
+    async def state_where(self, condition, timeout=5.0):
+        """Return the first snapshot that satisfies ``condition``."""
+
+        async def _wait():
+            while True:
+                snap = await read_json(self.reader)
+                assert snap, "server closed the connection"
+                if condition(snap):
+                    return snap
+
+        return await asyncio.wait_for(_wait(), timeout)
+
+    def me(self, snap):
+        return next(p for p in snap["players"] if p["pid"] == self.pid)
+
+    async def leave(self):
+        self.writer.close()
+        await self.writer.wait_closed()
+
+
+def test_join_move_shoot_and_leave():
+    async def scenario():
+        async with running_server() as (game, port):
+            a, b = await Client.join(port, "Ann"), await Client.join(port, "Bob")
+            assert {a.welcome["team"], b.welcome["team"]} == {0, 1}
+
+            start = a.me(await a.state_where(lambda s: len(s["players"]) == 2))
+            await a.send(yaw=0.0, mz=1.0)
+            await a.state_where(lambda s: a.me(s)["y"] > start["y"] + 2.0)
+            await a.send(yaw=0.0, mz=0.0)
+
+            # The shot and its release arrive together; it must still fire.
+            await a.send(yaw=0.0, pitch=0.0, fire=True)
+            await a.send(yaw=0.0, pitch=0.0, fire=False)
+            seen = await b.state_where(lambda s: any(x["owner"] == a.pid for x in s["beams"]))
+            assert a.me(seen)["name"] == "Ann"
+
+            await a.leave()
+            await b.state_where(lambda s: [p["pid"] for p in s["players"]] == [b.pid])
+            await b.leave()
+
+    asyncio.run(scenario())
+
+
+def test_spectator_sees_the_game_without_joining():
+    async def scenario():
+        async with running_server() as (game, port):
+            player = await Client.join(port, "Ann")
+            spectator = await Client.join(port, "Watcher", spectator=True)
+            assert spectator.pid is None
+            snap = await spectator.state_where(lambda s: True)
+            assert [p["name"] for p in snap["players"]] == ["Ann"]
+            await spectator.leave()
+            await player.leave()
+
+    asyncio.run(scenario())
+
+
+def test_clients_churning_does_not_disturb_a_player():
+    async def visitor(port, i):
+        for _ in range(4):
+            client = await Client.join(port, f"V{i}")
+            await client.send(yaw=float(i), mz=1.0, fire=True)
+            await asyncio.sleep(0.03 * (i % 4))
+            if i % 2:
+                client.writer.transport.abort()  # vanish without a goodbye
+            else:
+                await client.leave()
+
+    async def scenario():
+        async with running_server() as (game, port):
+            stayer = await Client.join(port, "Stayer")
+            await asyncio.gather(*(visitor(port, i) for i in range(8)))
+            await stayer.state_where(lambda s: [p["name"] for p in s["players"]] == ["Stayer"])
+            assert list(game.gs.players) == [stayer.pid]
+            await stayer.leave()
+
+    asyncio.run(scenario())
+
+
+BAD_MESSAGES = [
+    b"not json\n",
+    b"[]\n",
+    b"{}\n",
+    b"\xff\xfe\n",
+    b'{"type": "input"}\n',
+    b'{"type": "input", "data": "x", "time": "x"}\n',
+    b'{"type": "input", "data": {"yaw": NaN, "mx": "left"}}\n',
+    b'{"type": "hello", "name": {"a": 1}}\n',
+    b"x" * 200_000,
+]
+
+
+def test_malformed_messages_do_not_affect_others():
+    async def send_raw(port, payload, hello_first):
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        if hello_first:
+            await send_json(writer, {"type": "hello", "name": "Bad"})
+            await read_json(reader)
+        writer.write(payload)
+        await asyncio.sleep(0.1)
+        writer.transport.abort()
+
+    async def scenario():
+        async with running_server() as (game, port):
+            good = await Client.join(port, "Good")
+            await asyncio.gather(
+                *(send_raw(port, raw, first) for raw in BAD_MESSAGES for first in (False, True))
+            )
+            snap = await good.state_where(lambda s: len(s["players"]) == 1)
+            assert good.me(snap)["alive"]
+            await good.leave()
+
+    asyncio.run(scenario())
+
+
+def test_lan_discovery_reports_live_stats():
+    async def scenario():
+        udp = _free_port(socket.SOCK_DGRAM)
+        async with running_server() as (game, port):
+            player = await Client.join(port, "Ann")
+            task = asyncio.create_task(lan_discovery_server("Test Arena", port, udp, game.get_public_stats))
+            await asyncio.sleep(0.05)
+            info = await lan_discovery_query("127.0.0.1", udp, timeout=2.0)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            await player.leave()
+            return port, info
+
+    port, info = asyncio.run(scenario())
+    assert info["name"] == "Test Arena" and info["tcp_port"] == port
+    assert info["stats"]["players"]["humans"] == 1
+
+
+def test_server_program_starts_serves_and_stops_cleanly(tmp_path):
+    port, udp = _free_port(), _free_port(socket.SOCK_DGRAM)
+    config = tmp_path / "server.json"
+    config.write_text(json.dumps(_config(port=port, lan_discovery_port=udp)))
+    proc = subprocess.Popen(
+        [sys.executable, "server.py", "--config", str(config)],
+        cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )
+    try:
+        async def join():
+            for _ in range(100):
+                try:
+                    client = await Client.join(port)
+                    break
+                except ConnectionRefusedError:
+                    await asyncio.sleep(0.1)
+            await client.state_where(lambda s: s["players"])
+            await client.leave()
+
+        asyncio.run(asyncio.wait_for(join(), 20))
+        proc.send_signal(signal.SIGTERM)
+        output, _ = proc.communicate(timeout=10)
+    finally:
+        proc.kill()
+    assert proc.returncode == 0, output
+    assert "Traceback" not in output, output

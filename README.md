@@ -119,6 +119,7 @@ laser_tag_ctf/
     constants.py         # Shared gameplay constants/enums
     transform.py         # Math helpers (angles, movement deltas)
     nav_grid.py          # Grid-building & pathfinding helpers for bots
+  tests/                 # Unit and integration tests
   tools/                 # Development scripts/utilities
   requirements.txt
   README.md
@@ -132,6 +133,17 @@ laser_tag_ctf/
 - 🚧 Authentication/persistence is absent; server trusts LAN clients
 - 🚧 Audio set includes placeholders; richer SFX/music still planned
 - 🚧 Additional game modes (multi-flag, king-of-the-hill) can be layered by adding systems/components
+
+## Testing
+Run the whole suite before merging a change into `feature/ai_plus`:
+```bash
+python -m pytest -n 6
+```
+For a quicker check while working, skip the slower integration tests:
+```bash
+python -m pytest -n 6 -m "not slow"
+```
+The client test runs in a virtual display and is skipped if `xvfb-run` is missing (`sudo apt install xvfb`). Tests marked `xfail` cover known bugs and name their GitHub issue; remove the marker when the bug is fixed.
 
 ## Troubleshooting
 - **No server found via LAN**: ensure UDP broadcast is allowed on port 50000 or join via `--host`.
