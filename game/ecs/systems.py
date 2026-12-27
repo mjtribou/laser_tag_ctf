@@ -204,7 +204,7 @@ class CombatSystem(System):
         move_factor = float(self.gameplay_cfg.get("spread_move_factor", 2.0))
         crouch_bonus = float(self.gameplay_cfg.get("spread_crouch_bonus", -1.0))
         base_spread = float(self.gameplay_cfg.get("base_spread_deg", 1.0))
-        friendly_fire = bool(self.gameplay_cfg.get("friendly_fire", False))
+        friendly_fire = bool(self.server_cfg.get("friendly_fire", False))
         player_radius = float(self.gameplay_cfg.get("player_radius", 0.5))
         player_height = float(self.gameplay_cfg.get("player_height", 1.8))
         max_range = float(self.gameplay_cfg.get("laser_range_m", 80.0))
