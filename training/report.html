@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Commander training</title>
+<style>
+:root { color-scheme:light; --page:#f6f6f5; --card:#fff; --ink:#191919; --soft:#666; --grid:#e4e4e2; --mid:#efefef;
+  --s1:#257de0; --s2:#f47230; --s3:#00b894; --s4:#f2a600; --other:#8a8a8a; --low:236,70,71; --high:37,125,224; }
+@media (prefers-color-scheme:dark) { :root { color-scheme:dark; --page:#111; --card:#191919; --ink:#efefef; --soft:#9c9c9c; --grid:#303030; --mid:#383838;
+  --s1:#338ced; --s2:#e76624; --s3:#00a888; --s4:#d28e05; --other:#8a8a8a; --low:235,98,99; --high:51,140,237; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--page); color:var(--ink); font:15px/1.5 system-ui,sans-serif; }
+main { max-width:1080px; margin:0 auto; padding:28px 16px 60px; display:grid; gap:16px; grid-template-columns:minmax(0,1fr); }
+h1 { font-size:26px; margin:0; } h2 { font-size:17px; margin:0 0 2px; } p { margin:0; color:var(--soft); max-width:72ch; }
+.tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:12px; }
+.card { background:var(--card); border-radius:10px; padding:16px; min-width:0; }
+.tile b { display:block; font-size:24px; line-height:1.2; } .tile span { color:var(--soft); font-size:13px; }
+.plot { margin-top:12px; } svg { display:block; width:100%; height:auto; overflow:visible; } svg text { fill:var(--soft); font-size:12px; } svg text.name { fill:var(--ink); font-size:13px; }
+.small { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:20px; } .small h3 { font-size:14px; margin:8px 0 0; } .small p { font-size:13px; }
+.legend { display:flex; flex-wrap:wrap; gap:4px 16px; margin-top:10px; font-size:13px; } .legend i { display:inline-block; width:16px; height:0; border-top:3px solid; margin-right:6px; vertical-align:middle; }
+.scroll { overflow-x:auto; margin-top:12px; } table { border-collapse:separate; border-spacing:2px; font-size:13px; font-variant-numeric:tabular-nums; }
+th { font-weight:500; color:var(--soft); text-align:left; padding:3px 6px; white-space:nowrap; } th.me { color:var(--ink); position:sticky; left:0; background:var(--card); }
+td { text-align:center; min-width:46px; padding:4px 6px; border-radius:3px; }
+#tip { position:fixed; pointer-events:none; background:var(--ink); color:var(--page); padding:6px 9px; border-radius:6px; font-size:13px; opacity:0; z-index:9; white-space:pre-line; max-width:260px; }
+</style>
+</head>
+<body>
+<main id="main"></main>
+<div id="tip" role="status"></div>
+<script>
+const D = /*DATA*/null;
+const NS = 'http://www.w3.org/2000/svg', main = document.getElementById('main'), tip = document.getElementById('tip');
+const SLOT = {}; Object.keys(D.styles).forEach((n, i) => SLOT[n] = `var(--s${i + 1})`);
+const color = n => SLOT[n] || 'var(--other)', pct = v => `${Math.round(100 * v)}%`, sign = v => (v > 0 ? '+' : '') + Math.round(v);
+function el(tag, props = {}, ...kids) { const e = document.createElement(tag); Object.assign(e, props); e.append(...kids); return e; }
+function svg(tag, attrs = {}, text) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e; }
+function card(title, about, ...kids) { const c = el('section', {className:'card'}, el('h2', {textContent:title}), el('p', {textContent:about}), ...kids); main.append(c); return c; }
+function say(e, text) {
+  const show = ev => { tip.textContent = text; tip.style.opacity = 1; const r = e.getBoundingClientRect(), x = ev.clientX ?? r.x, y = ev.clientY ?? r.y;
+    tip.style.left = Math.min(x + 12, innerWidth - tip.offsetWidth - 8) + 'px'; tip.style.top = Math.max(8, y - tip.offsetHeight - 10) + 'px'; };
+  e.addEventListener('pointermove', show); e.addEventListener('focus', show); for (const o of ['pointerleave', 'blur']) e.addEventListener(o, () => tip.style.opacity = 0);
+}
+// ---------- Top ----------
+main.append(el('header', {}, el('h1', {textContent:'Commander training'}), el('p', {textContent:`Run “${D.name}”, as of ${D.made}`})));
+const tiles = el('div', {className:'tiles'}); main.append(tiles);
+for (const [v, what] of [[D.hours.toFixed(1), 'hours of training'], [D.matches.toLocaleString(), 'matches'], [D.rounds, 'rounds'], [(D.decisions / 1000).toFixed(0) + 'k', 'team decisions'], [D.captures, 'captures a match']])
+  tiles.append(el('div', {className:'card tile'}, el('b', {textContent:v}), el('span', {textContent:what})));
+// ---------- Ratings ----------
+{
+  const rows = D.ratings, H = 24, W = 860, L = 120, R = 60, lo = Math.min(-50, ...rows.map(r => r.rating - r.unsure)), hi = Math.max(50, ...rows.map(r => r.rating + r.unsure));
+  const x = v => L + (v - lo) / (hi - lo) * (W - L - R), s = svg('svg', {viewBox:`0 0 ${W} ${rows.length * H + 26}`, role:'img', 'aria-label':'Ratings'});
+  const step = [50, 100, 200, 400].find(t => (hi - lo) / t < 9) || 800;
+  for (let t = Math.ceil(lo / step) * step; t <= hi; t += step) { s.append(svg('line', {x1:x(t), x2:x(t), y1:0, y2:rows.length * H, stroke:'var(--grid)'}), svg('text', {x:x(t), y:rows.length * H + 18, 'text-anchor':'middle'}, sign(t))); }
+  rows.forEach((r, i) => {
+    const y = i * H + H / 2, g = svg('g', {tabindex:0}); g.append(svg('rect', {x:0, y:y - H / 2, width:W, height:H, fill:'transparent'}),
+      svg('text', {x:L - 14, y:y + 4, 'text-anchor':'end', class:'name'}, r.name), svg('line', {x1:x(r.rating - r.unsure), x2:x(r.rating + r.unsure), y1:y, y2:y, stroke:color(r.name), 'stroke-width':2}),
+      svg('circle', {cx:x(r.rating), cy:y, r:5, fill:r.kind === 'scripted' ? 'var(--card)' : color(r.name), stroke:color(r.name), 'stroke-width':2}),
+      svg('text', {x:x(r.rating + r.unsure) + 8, y:y + 4}, sign(r.rating)));
+    say(g, `${sign(r.rating)} ± ${Math.round(r.unsure)}\n${r.name}, ${{scripted:'scripted', learner:'still learning', past:'a frozen copy'}[r.kind]}\n${r.matches} matches`); s.append(g);
+  });
+  card('Ratings', `From the last ${D.recent.toLocaleString()} matches. The scripted commanders average 0, and 200 more means winning three times out of four. Bars show how sure that is; hollow dots are scripted, grey ones frozen copies.`, el('div', {className:'plot'}, s));
+}
+// ---------- Lines ----------
+function lines(key, format, mark) {
+  const names = Object.keys(D.lines), W = 430, H = 190, L = 40, B = 22, all = names.flatMap(n => D.lines[n].filter(p => p[key] != null)); if (!all.length) return el('div');
+  const smooth = pts => { let v = null; return pts.map(p => ({...p, v: v = v == null ? p[key] : v + 0.25 * (p[key] - v)})); };
+  const series = names.map(n => [n, smooth(D.lines[n].filter(p => p[key] != null))]), vals = series.flatMap(([, p]) => p.map(q => q.v)); if (mark != null) vals.push(mark);
+  let lo = Math.min(...vals), hi = Math.max(...vals); const pad = (hi - lo || 0.1) * 0.08; lo -= pad; hi += pad; const end = Math.max(0.1, ...all.map(p => p.hours));
+  const x = h => L + h / end * (W - L - 8), y = v => (H - B) - (v - lo) / (hi - lo) * (H - B - 6), s = svg('svg', {viewBox:`0 0 ${W} ${H}`});
+  for (let i = 0; i <= 3; i++) { const v = lo + pad + (hi - lo - 2 * pad) * i / 3; s.append(svg('line', {x1:L, x2:W - 8, y1:y(v), y2:y(v), stroke:'var(--grid)'}), svg('text', {x:L - 6, y:y(v) + 4, 'text-anchor':'end'}, format(v))); }
+  if (mark != null) s.append(svg('line', {x1:L, x2:W - 8, y1:y(mark), y2:y(mark), stroke:'var(--soft)', 'stroke-dasharray':'4 4'}));
+  for (const t of [0, end / 2, end]) s.append(svg('text', {x:x(t), y:H - 4, 'text-anchor':t === end ? 'end' : t ? 'middle' : 'start'}, `${t.toFixed(1)} h`));
+  for (const [n, p] of series) s.append(svg('polyline', {points:p.map(q => `${x(q.hours).toFixed(1)},${y(q.v).toFixed(1)}`).join(' '), fill:'none', stroke:color(n), 'stroke-width':2, 'stroke-linejoin':'round'}));
+  const hair = svg('line', {y1:0, y2:H - B, stroke:'var(--soft)', opacity:0}), hit = svg('rect', {x:L, y:0, width:W - L, height:H - B, fill:'transparent'}); s.append(hair, hit);
+  hit.addEventListener('pointermove', ev => { const b = s.getBoundingClientRect(), h = ((ev.clientX - b.x) / b.width * W - L) / (W - L - 8) * end; hair.setAttribute('x1', x(h)); hair.setAttribute('x2', x(h)); hair.setAttribute('opacity', .5);
+    const near = series.filter(([, p]) => p.length && h >= p[0].hours - .1 && h <= p[p.length - 1].hours + .1).map(([n, p]) => { const q = p.reduce((a, c) => Math.abs(c.hours - h) < Math.abs(a.hours - h) ? c : a); return `${format(q.v)}  ${n}`; });
+    tip.textContent = [`${Math.max(0, h).toFixed(1)} h`, ...near].join('\n'); tip.style.opacity = 1; tip.style.left = Math.min(ev.clientX + 14, innerWidth - tip.offsetWidth - 8) + 'px'; tip.style.top = Math.max(8, ev.clientY - tip.offsetHeight - 10) + 'px'; });
+  hit.addEventListener('pointerleave', () => { hair.setAttribute('opacity', 0); tip.style.opacity = 0; });
+  return s;
+}
+{
+  const box = el('div', {className:'small'}), two = v => v.toFixed(2);
+  for (const [key, title, about, f, mark] of [
+    ['scripted', 'Score against the scripted commanders', '50% is even. Averaged over all seven.', pct, 0.5], ['last_copy', 'Score against their own last copy', 'Above 50% means still getting better.', pct, 0.5],
+    ['reward', 'Reward for playing well', 'Captures, winning, carrying the flag and tags. 0 is even.', two, 0], ['style', 'Reward for style', 'Kept apart, so it cannot pass for winning.', two, null],
+    ['openness', 'Open-mindedness', 'How varied the orders are. It should fall slowly.', two, null], ['explained', 'Foresight', 'How well they can tell how a match will go. 1 is perfectly.', two, null]])
+    box.append(el('div', {}, el('h3', {textContent:title}), el('p', {textContent:about}), lines(key, f, mark)));
+  const legend = el('div', {className:'legend'}); for (const n of Object.keys(D.lines)) { const i = el('i'); i.style.borderColor = color(n); legend.append(el('span', {}, i, D.styles[n] ? `${n}: ${D.styles[n].toLowerCase()}` : `${n}: at school, no style yet`)); }
+  card('Progress', 'Smoothed a little.', legend, box);
+}
+// ---------- Tables ----------
+function heat(rows, cols, cell, paint) {
+  const t = el('table'), head = el('tr', {}, el('th')); cols.forEach(c => head.append(el('th', {textContent:c}))); t.append(head);
+  for (const r of rows) { const tr = el('tr', {}, el('th', {className:'me', textContent:r})); for (const c of cols) { const v = cell(r, c), td = el('td'); if (v) { td.textContent = v.text; td.style.background = paint(v.value); say(td, v.tip); } tr.append(td); } t.append(tr); }
+  return el('div', {className:'scroll'}, t);
+}
+const split = v => v == null ? '' : `color-mix(in srgb, rgb(var(${v < .5 ? '--low' : '--high'})) ${Math.round(Math.min(1, Math.abs(v - .5) * 2) * 70)}%, var(--mid))`;
+const ranked = D.ratings.map(r => r.name), latest = ranked.filter(n => D.lines[n]);
+const lately = new Set(D.ratings.filter(r => r.kind === 'past').slice(0, 8).map(r => r.name)), shown = D.ratings.filter(r => r.kind !== 'past' || lately.has(r.name)).map(r => r.name);
+card('Who beats whom', 'Score of each row against each column, in %. Blue is winning, red is losing. Of the frozen copies, only the best eight are shown.',
+  heat(shown, shown, (a, b) => { const s = a !== b && D.scores[a]?.[b]; return s && {text:Math.round(100 * s[0]), value:s[0], tip:`${pct(s[0])}\n${a} against ${b}\n${s[1]} matches`}; }, split));
+const arenas = [...new Set(Object.values(D.arenas).flatMap(Object.keys))].sort();
+if (latest.length) card('Arena by arena', 'Score of those still learning against the scripted commanders, in %.',
+  heat(latest, arenas, (a, b) => { const s = D.arenas[a]?.[b]; return s && {text:Math.round(100 * s[0]), value:s[0], tip:`${pct(s[0])}\n${a} on ${b}\n${s[1]} matches`}; }, split));
+const ABOUT = {rush:'orders to keep moving', ambush:'orders to lie in wait', together:'how close together they are', sides:'orders to use a side lane', forward:'robots past the middle', guard:'orders to guard their own half', escort:'orders to escort', hunt:'orders to hunt', steadfast:'orders that stay the same'};
+const habits = Object.keys(ABOUT);
+card('How they play', 'In %, over all their matches. Darker is more.', heat(shown, habits, (a, h) => { const v = D.habits[a]?.[h]; return v != null && {text:Math.round(100 * v), value:v, tip:`${pct(v)}\n${a}: ${ABOUT[h]}`}; }, v => `color-mix(in srgb, rgb(var(--high)) ${Math.round(v * 60)}%, var(--card))`));
+</script>
+</body>
+</html>

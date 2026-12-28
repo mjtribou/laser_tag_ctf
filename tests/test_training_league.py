@@ -149,3 +149,15 @@ def test_a_copy_is_kept_when_it_beats_the_last_one(league):
         league._note("Viper", "Viper-1", 1.0)
     league._teach(viper, [trace], [])
     assert viper.frozen == 2 and State.read  # and now it is
+
+
+def test_the_report_is_one_page_with_everything_in_it(league):
+    from training import report
+
+    league.round(HereAndNow(4.0))
+    league.graduate()
+    league.round(HereAndNow(4.0))
+    page = report.write(league.folder, league.folder / "report.html").read_text()
+    data = report.collect(league.folder)
+    assert "/*DATA*/null" not in page and "http" not in page.replace("http://www.w3.org/2000/svg", "")
+    assert data["matches"] == 8 and set(data["lines"]) == {"Rookie", *STYLES} and data["rounds"] == 2
