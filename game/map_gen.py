@@ -25,6 +25,24 @@ class MapData:
     agent_radius: float = 0.5    # new: used by navgrid if present
     nav_nodes: List["TacticalNode"] = field(default_factory=list)
     nav_links: List["TacticalLink"] = field(default_factory=list)
+    name: str = ""
+    about: str = ""
+    pads: List["LaunchPad"] = field(default_factory=list)
+    portals: List["Portal"] = field(default_factory=list)
+
+
+@dataclass
+class LaunchPad:
+    """Throws players who step on it upwards. ``pos`` is on the floor."""
+    pos: Tuple[float, float, float]
+    speed: float = 10.0
+
+
+@dataclass
+class Portal:
+    """Two floor spots that lead to each other."""
+    a: Tuple[float, float, float]
+    b: Tuple[float, float, float]
 
 
 @dataclass
@@ -94,6 +112,16 @@ def mapdata_to_dict(mapdata: MapData) -> Dict[str, Any]:
             for block in mapdata.blocks
         ],
     }
+    if mapdata.name:
+        payload = {"name": mapdata.name, "about": mapdata.about, **payload}
+    if mapdata.pads:
+        payload["pads"] = [
+            {"pos": [_encode_number(v) for v in pad.pos], "speed": _encode_number(pad.speed)} for pad in mapdata.pads
+        ]
+    if mapdata.portals:
+        payload["portals"] = [
+            {end: [_encode_number(v) for v in getattr(portal, end)] for end in ("a", "b")} for portal in mapdata.portals
+        ]
     nav_blob = _nav_to_dict(mapdata.nav_nodes, mapdata.nav_links)
     if nav_blob is not None:
         payload["nav"] = nav_blob
@@ -269,6 +297,16 @@ def mapdata_from_dict(data: Dict[str, Any]) -> MapData:
         agent_radius=agent_radius,
         nav_nodes=nav_nodes,
         nav_links=nav_links,
+        name=str(data.get("name", "")),
+        about=str(data.get("about", "")),
+        pads=[
+            LaunchPad(_to_tuple(p.get("pos"), 3, f"pads[{i}].pos"), float(p.get("speed", 10.0)))
+            for i, p in enumerate(data.get("pads", ()))
+        ],
+        portals=[
+            Portal(_to_tuple(p.get("a"), 3, f"portals[{i}].a"), _to_tuple(p.get("b"), 3, f"portals[{i}].b"))
+            for i, p in enumerate(data.get("portals", ()))
+        ],
     )
 
 

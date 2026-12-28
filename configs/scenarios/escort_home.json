@@ -1,13 +1,13 @@
 {
   "about": "Red has the flag at midfield. R2 and R3 should stay behind the carrier, and blue should chase.",
-  "map": "ai_test",
+  "map": "pinball",
   "seconds": 20,
   "players": [
-    { "name": "R1", "team": "red", "x": -12, "y": 0 },
-    { "name": "R2", "team": "red", "x": -20, "y": 6 },
-    { "name": "R3", "team": "red", "x": -20, "y": -6 },
-    { "name": "B1", "team": "blue", "x": 30, "y": 0 },
-    { "name": "B2", "team": "blue", "x": 45, "y": 10 }
+    { "name": "R1", "team": "red", "x": -7, "y": 1 },
+    { "name": "R2", "team": "red", "x": -22, "y": 3 },
+    { "name": "R3", "team": "red", "x": -22, "y": -3 },
+    { "name": "B1", "team": "blue", "x": 20, "y": -1 },
+    { "name": "B2", "team": "blue", "x": 30, "y": -2 }
   ],
   "flag": { "carrier": "R1" }
 }

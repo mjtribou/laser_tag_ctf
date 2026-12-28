@@ -103,6 +103,9 @@ function draw() {
   g.imageSmoothingEnabled = false; g.drawImage(ground, ox, oy, wide * scale, tall * scale);
   const size = Math.max(5, 0.55 * scale), now = at / R.fps, whole = Math.floor(at);
   if ($('nodes').checked) { g.fillStyle = 'rgba(150,230,170,.6)'; for (const [x, y] of R.nav) g.fillRect(X(x) - 1.5, Y(y) - 1.5, 3, 3); }
+  g.lineWidth = 2; g.strokeStyle = '#8f3';
+  for (const [x, y] of M.pads) for (const r of [0.3, 0.7]) { g.beginPath(); g.arc(X(x), Y(y), r * scale, 0, 7); g.stroke(); }
+  M.portals.forEach((ends, i) => { g.strokeStyle = g.fillStyle = ['#a4f', '#2f9', '#f4b', '#ddf'][i % 4]; for (const [x, y] of ends) { g.globalAlpha = 0.35; g.beginPath(); g.arc(X(x), Y(y), 0.8 * scale, 0, 7); g.fill(); g.globalAlpha = 1; g.stroke(); } });
   M.bases.forEach(([x, y], t) => { g.strokeStyle = COLORS[t]; g.lineWidth = 2; g.beginPath(); g.arc(X(x), Y(y), Math.max(4, 2 * scale), 0, 7); g.stroke(); });
 
   for (const [t, team, sx, sy, ex, ey] of R.shots) {

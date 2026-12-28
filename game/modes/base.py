@@ -110,7 +110,7 @@ class GameMode:
         """Return (x, y, z, yaw_rad) for the given team."""
 
         base = self.server.mapdata.red_base if team == TEAM_RED else self.server.mapdata.blue_base
-        x, y, z = self.server._find_safe_spawn_near((base[0], base[1]))
+        x, y, z = self.server._find_safe_spawn_near(base)
         yaw_rad = 0.0 if team == TEAM_RED else math.pi
         return x, y, z, yaw_rad
 
@@ -277,6 +277,9 @@ class GameMode:
         player.recoil_accum = float(weapon_state["recoil_accum"])
 
         self.server._last_safe_pos[pid] = (x, y, z)
+        mover = getattr(self.server.bot_brains.get(pid), "mover", None)
+        if mover is not None:
+            mover.new_life()
 
         entity = self.server.pid_to_entity.get(pid)
         if entity is not None:

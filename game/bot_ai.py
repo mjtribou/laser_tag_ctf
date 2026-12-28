@@ -1,5 +1,4 @@
 # game/bot_ai.py
-import heapq
 import math
 import random
 import time
@@ -9,7 +8,8 @@ from typing import Any, Dict, Tuple, List, Optional, NamedTuple, Iterable, Seque
 
 from .constants import TEAM_RED, TEAM_BLUE, TEAM_NEUTRAL, PLAYER_HEIGHT
 from .bot_coordination import SquadRole
-from . import nav_grid as ng
+from .bot_movement import RouteFollower
+from .surface_nav import SurfaceNav
 from world.map_adapter import TacticalGraph, TacticalNode, TacticalLink
 
 def _wrap_pi(a: float) -> float:
@@ -79,8 +79,6 @@ class SimpleBotBrain:
 
 
 # --- Shared nav-cache across all brains (one grid per map/settings) ---
-_FIELD_CACHE = {}  # key: (nav_key, red_xy, blue_xy) -> {"red": (dist,parent), "blue": (dist,parent)}
-_NAV_CACHE: Dict[Tuple, ng.NavGrid] = {}
 _ENEMY_MEMORY: Dict[int, Dict[int, Tuple[Tuple[float, float, float], float]]] = defaultdict(dict)
 _ENEMY_MEMORY_TTL = 12.0
 
@@ -341,15 +339,6 @@ class BotDecision:
     metadata: Optional[Dict[str, Any]] = None
 
 
-def _nav_key(mapdata, cell, agent_radius):
-    return (
-        id(mapdata),
-        len(getattr(mapdata, "blocks", [])),
-        getattr(mapdata, "bounds", None),
-        round(float(cell), 3),
-        round(float(agent_radius), 3),
-    )
-
 class AStarBotBrain:
     """Utility-driven tactical bot with grid navigation."""
 
@@ -376,19 +365,12 @@ class AStarBotBrain:
             self.nav_index = NavGraphIndex.from_graph(nav_graph)
 
         # Navigation state
-        self._nav: Optional[ng.NavGrid] = None
-        self._fields = None
-        self._path: List[Tuple[float, float]] = []
-        self._path_i: int = 0
-        self._last_goal_xy: Optional[Tuple[float, float]] = None
-        self._next_plan_t: float = 0.0
-        self._last_progress_t: float = 0.0
-        self._last_progress_dist: float = float("inf")
+        self.mover = RouteFollower()
+        self._last_inputs: Dict[str, Any] = {}
         self.last_decision: Optional[BotDecision] = None
         self.last_candidates: List[Tuple[str, float]] = []  # every option considered, best first
         self.last_visible: Tuple[Any, ...] = ()
         self._voxel_lookup = None
-        self._debug_plan: Dict[str, Any] = {}
         self._squad_role: Optional[SquadRole] = None
         self._squad_target_pos: Optional[Tuple[float, float, float]] = None
         idle_deg = max(30.0, float(idle_turn_rate_deg))
@@ -445,33 +427,6 @@ class AStarBotBrain:
         return 1.0 if self.enemy_base[0] >= self.base_pos[0] else -1.0
 
     # --- Nav helpers -----------------------------------------------------
-    def _ensure_nav(self, mapdata):
-        if self._nav is None:
-            cell = getattr(mapdata, "cube_size", 1.0)
-            radius = getattr(mapdata, "agent_radius", 0.5)
-            key = _nav_key(mapdata, cell, radius)
-            nav = _NAV_CACHE.get(key)
-            if nav is None:
-                nav = ng.build_navgrid(mapdata, cell=cell, agent_radius=radius)
-                _NAV_CACHE[key] = nav
-            self._nav = nav
-
-    def _ensure_fields(self, mapdata):
-        self._ensure_nav(mapdata)
-        cell = getattr(mapdata, "cube_size", 1.0)
-        radius = getattr(mapdata, "agent_radius", 0.5)
-        key_nav = _nav_key(mapdata, cell, radius)
-        red_xy = (round(mapdata.red_base[0], 3), round(mapdata.red_base[1], 3))
-        blue_xy = (round(mapdata.blue_base[0], 3), round(mapdata.blue_base[1], 3))
-        fkey = (key_nav, red_xy, blue_xy)
-        fields = _FIELD_CACHE.get(fkey)
-        if fields is None:
-            red = ng.dijkstra_field(self._nav, [red_xy])
-            blue = ng.dijkstra_field(self._nav, [blue_xy])
-            fields = {"red": red, "blue": blue}
-            _FIELD_CACHE[fkey] = fields
-        self._fields = fields
-
     def _ensure_los_blocks(self, mapdata) -> None:
         voxel_lookup = getattr(mapdata, "voxel_lookup", None)
         if voxel_lookup is not None:
@@ -608,162 +563,6 @@ class AStarBotBrain:
             if self._segment_hits_box(start, end, bounds, eps=EPS) is not None:
                 return False
         return True
-
-    def _need_replan(self, me_xy: Tuple[float, float], goal_xy: Tuple[float, float]) -> bool:
-        if not self._path or self._last_goal_xy is None:
-            return True
-        gx, gy = goal_xy
-        lgx, lgy = self._last_goal_xy
-        # A distant moving goal, such as a flag carrier, does not need a new path every metre.
-        slack = max(1.0, 0.15 * math.hypot(gx - me_xy[0], gy - me_xy[1]))
-        if (abs(gx - lgx) + abs(gy - lgy)) > slack:
-            return True
-        return time.time() >= self._next_plan_t
-
-    def _plan(self, mapdata, me_xy: Tuple[float, float], goal_xy: Tuple[float, float]):
-        now_t = time.time()
-        self._last_goal_xy = goal_xy
-
-        self._ensure_nav_index(mapdata, self.nav_graph)
-        graph_path = None
-        if self.nav_index is not None:
-            graph_path = self._plan_nav_graph_path(mapdata, me_xy, goal_xy)
-
-        if graph_path:
-            self._path = graph_path
-        else:
-            self._ensure_nav(mapdata)
-            sxy = ng.nearest_passable_xy(self._nav, me_xy[0], me_xy[1], max_radius=8)
-            gxy = ng.nearest_passable_xy(self._nav, goal_xy[0], goal_xy[1], max_radius=12)
-            self._path = ng.astar_bounded(self._nav, sxy, gxy, w=1.25, pad=12, max_iter=20000)
-
-        if not self._path:
-            self._path = [goal_xy]
-
-        self._path_i = 0
-        self._last_progress_t = now_t
-        self._last_progress_dist = float("inf")
-        self._next_plan_t = now_t + random.uniform(1.0, 2.0)
-        self._debug_plan = {
-            "goal": (round(goal_xy[0], 3), round(goal_xy[1], 3)),
-            "path": [(round(px, 3), round(py, 3)) for px, py in self._path],
-            "used_graph": bool(graph_path),
-            "decision": getattr(self.last_decision, "name", None),
-        }
-
-    def _plan_nav_graph_path(self, mapdata, me_xy: Tuple[float, float], goal_xy: Tuple[float, float]) -> List[Tuple[float, float]]:
-        index = self.nav_index
-        if index is None or not index.nodes:
-            return []
-
-        start_node = index.closest((me_xy[0], me_xy[1], 0.0))
-        goal_node = index.closest((goal_xy[0], goal_xy[1], 0.0))
-        if start_node is None or goal_node is None:
-            return []
-
-        if start_node.node_id == goal_node.node_id:
-            return [(goal_xy[0], goal_xy[1])]
-
-        def exposure_penalty(node: TacticalNode) -> float:
-            tags = getattr(node, "tags", ()) or ()
-            return 0.0 if ("cover" in tags or "peek" in tags) else 0.5
-
-        open_heap: List[Tuple[float, str]] = []
-        g_score: Dict[str, float] = {start_node.node_id: 0.0}
-        f_score_start = self._graph_heuristic(start_node, goal_node)
-        heapq.heappush(open_heap, (f_score_start, start_node.node_id))
-        came_from: Dict[str, str] = {}
-
-        while open_heap:
-            _, current_id = heapq.heappop(open_heap)
-            if current_id == goal_node.node_id:
-                return self._reconstruct_nav_path(came_from, current_id, start_node.node_id, goal_xy)
-
-            current_node = index.nodes[current_id]
-            current_g = g_score[current_id]
-            for neighbor_node, weight in index.neighbors_of(current_id):
-                penalty = exposure_penalty(neighbor_node)
-                tentative_g = current_g + weight * (1.0 + penalty)
-                neighbor_id = neighbor_node.node_id
-                if tentative_g >= g_score.get(neighbor_id, float("inf")):
-                    continue
-                came_from[neighbor_id] = current_id
-                g_score[neighbor_id] = tentative_g
-                f_score = tentative_g + self._graph_heuristic(neighbor_node, goal_node) + penalty
-                heapq.heappush(open_heap, (f_score, neighbor_id))
-
-        return []
-
-    @staticmethod
-    def _graph_heuristic(node: TacticalNode, goal: TacticalNode) -> float:
-        nx, ny, nz = node.pos
-        gx, gy, gz = goal.pos
-        return math.sqrt((nx - gx) ** 2 + (ny - gy) ** 2 + (nz - gz) ** 2)
-
-    def _reconstruct_nav_path(
-        self,
-        came_from: Dict[str, str],
-        current_id: str,
-        start_id: str,
-        goal_xy: Tuple[float, float],
-    ) -> List[Tuple[float, float]]:
-        index = self.nav_index
-        if index is None:
-            return [goal_xy]
-        path_nodes = [current_id]
-        while current_id != start_id:
-            current_id = came_from[current_id]
-            path_nodes.append(current_id)
-        path_nodes.reverse()
-        coords = [(index.nodes[node_id].pos[0], index.nodes[node_id].pos[1]) for node_id in path_nodes]
-        if math.hypot(coords[-1][0] - goal_xy[0], coords[-1][1] - goal_xy[1]) > 0.5:
-            coords.append(goal_xy)
-        return coords
-
-    def _advance_waypoint_if_close(self, me_xy: Tuple[float, float], threshold: float = 0.6):
-        if not self._path or self._path_i >= len(self._path):
-            return
-        tx, ty = self._path[self._path_i]
-        if math.hypot(me_xy[0] - tx, me_xy[1] - ty) <= threshold:
-            self._path_i += 1
-            self._last_progress_t = time.time()
-
-    def _current_target(self) -> Optional[Tuple[float, float]]:
-        if not self._path or self._path_i >= len(self._path):
-            return None
-        return self._path[self._path_i]
-
-    def _skip_passed_waypoints(self, me_xy: Tuple[float, float]) -> None:
-        """Drop waypoints that would mean turning back before going on.
-
-        Paths start at the nearest nav node, which is often behind the bot.
-        """
-        look_ahead = 4
-        i = self._path_i
-        while i < len(self._path):
-            to_next = (self._path[i][0] - me_xy[0], self._path[i][1] - me_xy[1])
-            for j in range(i + 1, min(i + 1 + look_ahead, len(self._path))):
-                x, y = self._path[j]
-                behind = to_next[0] * (x - me_xy[0]) + to_next[1] * (y - me_xy[1]) < 0.0
-                if behind and ng.clear_line(self._nav, me_xy, (x, y)):
-                    i = j
-                    break
-            else:
-                break
-        self._path_i = i
-
-    def _stalled(self, me_xy: Tuple[float, float]) -> bool:
-        tgt = self._current_target()
-        if tgt is None:
-            return False
-        dist = math.hypot(me_xy[0] - tgt[0], me_xy[1] - tgt[1])
-        improved = dist < (self._last_progress_dist - 0.2)
-        now_t = time.time()
-        if improved:
-            self._last_progress_dist = dist
-            self._last_progress_t = now_t
-            return False
-        return (now_t - self._last_progress_t) > 1.7 and dist > 0.9
 
     def _flag_interact_needed(self, me, gs) -> bool:
         for flag in gs.flags.values():
@@ -936,9 +735,7 @@ class AStarBotBrain:
             # Shield the carrier's back: the carrier runs home, away from the enemy.
             behind = self._shifted(spot, ctx.enemy_base, ESCORT_GAP)
             return self._flag_job(ctx, "escort_carrier", 85.0, spot, behind, FLAG_ESCORTS, exclude=carrier.pid)
-        meet = self._intercept_point(ctx.me, spot, ctx.enemy_base)
-        if self._nav is not None:  # the straight way home may cross a wall
-            meet = (*ng.nearest_passable_xy(self._nav, meet[0], meet[1]), meet[2])
+        meet = self._intercept_point(ctx.me, spot, ctx.enemy_base, self.mover.nav)
         return self._flag_job(ctx, "chase_carrier", 88.0, spot, meet, FLAG_CHASERS)
 
     @staticmethod
@@ -969,19 +766,27 @@ class AStarBotBrain:
 
     @staticmethod
     def _intercept_point(
-        me, carrier: Tuple[float, float, float], home: Tuple[float, float, float]
+        me,
+        carrier: Tuple[float, float, float],
+        home: Tuple[float, float, float],
+        nav: Optional[SurfaceNav] = None,
     ) -> Tuple[float, float, float]:
         """Return the first spot on the carrier's way home that ``me`` can reach in time.
 
         Falls back to the carrier itself, to keep it in sight and under fire.
         """
-        steps = 20
-        run = math.hypot(home[0] - carrier[0], home[1] - carrier[1])
-        for i in range(1, steps + 1):
-            t = i / steps
-            x, y = carrier[0] + (home[0] - carrier[0]) * t, carrier[1] + (home[1] - carrier[1]) * t
-            if math.hypot(me.x - x, me.y - y) <= run * t:
-                return (x, y, carrier[2])
+        route = [step.pos for step in nav.route(carrier, home)] if nav is not None else []
+        here, run = carrier, 0.0
+        for corner in route or [home]:
+            leg = math.dist(here, corner)
+            pieces = max(1, int(leg / 3.0))
+            for i in range(1, pieces + 1):
+                t = i / pieces
+                x, y, z = (a + (b - a) * t for a, b in zip(here, corner))
+                # Allow for the way there not being straight.
+                if 1.2 * math.dist((me.x, me.y), (x, y)) <= run + leg * t:
+                    return (x, y, z)
+            here, run = corner, run + leg
         return carrier
 
     def _beh_defend_base(self, ctx: BotContext) -> Optional[BotDecision]:
@@ -1265,9 +1070,7 @@ class AStarBotBrain:
     # --- Main decision ---------------------------------------------------
 
     def decide(self, me, gs, mapdata) -> Dict:
-        self._ensure_nav(mapdata)
-        self._ensure_fields(mapdata)
-
+        self.mover.nav = getattr(mapdata, "surface_nav", None)
         now = time.time()
         self._forget_stale_enemies(now)
         visible = self._update_visible_enemies(me, gs, mapdata, now)
@@ -1299,24 +1102,10 @@ class AStarBotBrain:
             "pitch": math.degrees(getattr(me, "pitch_rad", 0.0)),
         }
 
-        goal_xy = (decision.target[0], decision.target[1])
-        me_xy = (me.x, me.y)
-        if self._need_replan(me_xy, goal_xy):
-            self._plan(mapdata, me_xy, goal_xy)
-        if self._stalled(me_xy):
-            self._plan(mapdata, me_xy, goal_xy)
-        self._advance_waypoint_if_close(me_xy)
-        self._skip_passed_waypoints(me_xy)
-
-        seek = self._current_target()
-        if seek is None:
-            seek = goal_xy
-
-        move_vec = (seek[0] - me.x, seek[1] - me.y)
-        move_dist = math.hypot(move_vec[0], move_vec[1])
-        move_dir = (0.0, 0.0)
-        if move_dist > 1e-4:
-            move_dir = (move_vec[0] / move_dist, move_vec[1] / move_dist)
+        self.mover.set_goal(me, decision.target, now)
+        # Crouching is slow, so only do it on arrival.
+        if math.dist((me.x, me.y), decision.target[:2]) > 2.0:
+            inputs["crouch"] = False
 
         enemy = None
         if ctx.visible_enemies:
@@ -1335,52 +1124,52 @@ class AStarBotBrain:
         if enemy is not None:
             dist = math.hypot(enemy.x - me.x, enemy.y - me.y)
             inputs["fire"] = dist <= self._engagement_range
-            aim_point = (enemy.x, enemy.y)
+            aim_point = (enemy.x, enemy.y, enemy.z)
             turn_rate = self._turn_rate_engaged
         elif self._micro_state == "peek" and self._micro_target:
             inputs["crouch"] = False
-            aim_point = (self._micro_target[0], self._micro_target[1])
+            aim_point = (self._micro_target[0], self._micro_target[1], me.z)
             turn_rate = self._turn_rate_engaged
         if aim_point is None and decision.focus is not None:
             fx, fy, _ = decision.focus
-            aim_point = (fx, fy)
-        if aim_point is None and move_dist > 1e-4:
-            aim_point = seek
+            aim_point = (fx, fy, me.z)
+        if aim_point is None:
+            dx, dy, _ = self.mover.steer(me, now)
+            if dx or dy:
+                aim_point = (me.x + dx, me.y + dy, me.z)
 
-        curr_yaw = getattr(me, "yaw_rad", 0.0)
+        pitch = getattr(me, "pitch_rad", 0.0)
         if aim_point is not None:
-            desired_yaw = math.atan2(-(aim_point[0] - me.x), aim_point[1] - me.y)
-            me.yaw_rad = _turn_toward(curr_yaw, desired_yaw, rate_rad_per_s=turn_rate, dt=0.016)
+            away = math.hypot(aim_point[0] - me.x, aim_point[1] - me.y)
+            if away > 1e-6:
+                yaw = math.atan2(-(aim_point[0] - me.x), aim_point[1] - me.y)
+                me.yaw_rad = _turn_toward(getattr(me, "yaw_rad", 0.0), yaw, rate_rad_per_s=turn_rate, dt=0.016)
+            me.pitch_rad = _turn_toward(pitch, math.atan2(aim_point[2] - me.z, away), rate_rad_per_s=turn_rate, dt=0.016)
         inputs["yaw"] = math.degrees(getattr(me, "yaw_rad", 0.0))
-
-        yaw = getattr(me, "yaw_rad", 0.0)
-        sin_yaw = math.sin(yaw)
-        cos_yaw = math.cos(yaw)
-        forward = (-sin_yaw, cos_yaw)
-        right = (cos_yaw, sin_yaw)
-
-        if move_dist > 1e-4:
-            mz = forward[0] * move_dir[0] + forward[1] * move_dir[1]
-            mx = right[0] * move_dir[0] + right[1] * move_dir[1]
-            inputs["mx"] = max(-1.0, min(1.0, mx))
-            inputs["mz"] = max(-1.0, min(1.0, mz))
-        else:
-            inputs["mx"] = 0.0
-            inputs["mz"] = 0.0
-
-        if self._flag_interact_needed(me, gs):
-            inputs["interact"] = True
-
-        if self._micro_state == "peek":
-            inputs["mx"] = 0.0
-            inputs["mz"] = 0.0
-        elif self._micro_state == "retreat" and self._micro_retreat_vec is not None:
-            rx, ry = self._micro_retreat_vec
-            inputs["mx"] = max(-1.0, min(1.0, rx))
-            inputs["mz"] = max(-1.0, min(1.0, ry))
+        inputs["pitch"] = math.degrees(getattr(me, "pitch_rad", 0.0))
+        inputs["interact"] = self._flag_interact_needed(me, gs)
+        if self._micro_state == "retreat" and self._micro_retreat_vec is not None:
             inputs["crouch"] = True
             inputs["fire"] = False
 
+        self._last_inputs = inputs
+        return self.steer(me)
+
+    def steer(self, me) -> Dict[str, Any]:
+        """Update only the movement part of the last decision. Cheap enough to run every tick."""
+        inputs = self._last_inputs
+        dx, dy, inputs["jump"] = self.mover.steer(me, time.time())
+        if getattr(me, "on_ground", True):
+            if self._micro_state == "peek":
+                dx = dy = 0.0
+            elif self._micro_state == "retreat" and self._micro_retreat_vec is not None:
+                dx, dy = self._micro_retreat_vec
+                if not self.mover.floor_ahead(me, dx, dy):
+                    dx = dy = 0.0  # do not back off a ledge
+        yaw = getattr(me, "yaw_rad", 0.0)
+        sin_yaw, cos_yaw = math.sin(yaw), math.cos(yaw)
+        inputs["mx"] = cos_yaw * dx + sin_yaw * dy
+        inputs["mz"] = -sin_yaw * dx + cos_yaw * dy
         return inputs
 
     def debug_payload(self, me, now: float) -> Dict[str, Any]:
@@ -1390,7 +1179,7 @@ class AStarBotBrain:
             "time": now,
             "position": (round(me.x, 2), round(me.y, 2), round(me.z, 2)),
             "carrying_flag": getattr(me, "carrying_flag", None),
-            "path_remaining": max(0, len(self._path) - self._path_i) if self._path else 0,
+            "path_remaining": len(self.mover.path),
         }
         if self.last_decision is not None:
             payload.update(
@@ -1402,21 +1191,14 @@ class AStarBotBrain:
             )
             if self.last_decision.metadata:
                 payload["decision_meta"] = self.last_decision.metadata
-        remaining_path: List[Tuple[float, float]] = []
-        if self._path and self._path_i < len(self._path):
-            tail = self._path[self._path_i : self._path_i + 6]
-            remaining_path = [(round(px, 2), round(py, 2)) for px, py in tail]
-        if remaining_path:
-            payload["path_nodes"] = remaining_path
-        current_target = self._current_target()
-        if current_target is not None:
-            payload["current_target"] = (round(current_target[0], 2), round(current_target[1], 2))
-        if self._debug_plan:
+        path = [[round(x, 2), round(y, 2)] for x, y in self.mover.path]
+        if path:
+            payload["path_nodes"] = path[:6]
+            payload["current_target"] = path[0]
             payload["plan"] = {
-                "goal": list(self._debug_plan.get("goal", ())),
-                "path": [list(p) for p in self._debug_plan.get("path", [])],
-                "used_graph": bool(self._debug_plan.get("used_graph", False)),
-                "decision": self._debug_plan.get("decision"),
+                "goal": [round(v, 3) for v in self.mover.goal[:2]] if self.mover.goal else [],
+                "path": path,
+                "decision": getattr(self.last_decision, "name", None),
             }
         if self._squad_role is not None:
             role_payload = {

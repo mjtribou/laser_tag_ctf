@@ -11,6 +11,7 @@ if str(ROOT) not in sys.path:
 from game.bot_ai import AStarBotBrain, BotContext, BotDecision
 from game.bot_coordination import SquadRole
 from game.constants import TEAM_RED, TEAM_BLUE
+from game.surface_nav import Step
 from world.map_adapter import TacticalGraph, TacticalLink, TacticalNode
 
 
@@ -163,14 +164,7 @@ def test_debug_payload_includes_plan_and_metadata():
     brain, _mapdata = _build_brain_with_graph(nodes, links)
 
     brain.last_decision = BotDecision("flank_enemy", 60.0, (5.0, 0.0, 0.0), metadata={"tactic": "flank"})
-    brain._path = [(0.0, 0.0), (5.0, 0.0)]
-    brain._path_i = 0
-    brain._debug_plan = {
-        "goal": (5.0, 0.0),
-        "path": brain._path.copy(),
-        "used_graph": True,
-        "decision": "flank_enemy",
-    }
+    brain.mover.steps = [Step((0.0, 0.0, 0.0), "walk"), Step((5.0, 0.0, 0.0), "walk")]
 
     me = SimpleNamespace(pid=4, x=0.0, y=0.0, z=0.0, carrying_flag=None)
     payload = brain.debug_payload(me, now=0.0)

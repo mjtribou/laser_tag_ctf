@@ -3,14 +3,17 @@
 import asyncio, json, math, time, random, argparse, signal, importlib
 from typing import Dict, Any, List, Tuple, Optional, Set, Type
 from bisect import bisect_right
+from pathlib import Path
 
 from common.net import read_json, send_json, lan_discovery_server
 from game.constants import (
     TEAM_RED, TEAM_BLUE, TEAM_NEUTRAL, MAX_PLAYERS,
     PLAYER_HEIGHT, PLAYER_RADIUS,
-    FLAG_PICKUP_RADIUS, FLAG_RETURN_RADIUS, BASE_CAPTURE_RADIUS,
+    FLAG_PICKUP_RADIUS, FLAG_RETURN_RADIUS, OBJECTIVE_REACH_Z,
 )
+from game.arena_features import ArenaFeatures
 from game.map_gen import load_from_file as load_map_from_file
+from game.surface_nav import SurfaceNav
 from game.transform import wrap_pi, deg_to_rad, rad_to_deg, forward_vector, local_move_delta, heading_forward_xy
 from game.bot_ai import SimpleBotBrain, forget_all_enemies
 from game.bot_coordination import SquadCoordinator
@@ -68,6 +71,10 @@ def aabb_contains(x: float, y: float, z: float, center: Tuple[float,float,float]
     sx, sy, sz = size
     hx, hy, hz = sx * 0.5 - margin, sy * 0.5 - margin, sz * 0.5 - margin
     return (abs(x - cx) <= hx) and (abs(y - cy) <= hy) and (abs(z - cz) <= hz)
+
+MAX_FALL_SPEED = 55.0  # Bullet's own default, metres a second
+LANDING_TOLERANCE = 0.05  # metres between feet and floor
+SPAWN_RADIUS = 4  # players start within this many metres of their base
 
 # Accepted client input fields and the range each number is clamped to.
 INPUT_RANGES = {
@@ -188,6 +195,8 @@ class LaserTagServer:
         self._grenades: Dict[int, Dict[str, Any]] = {}  # gid -> {owner, np, node, explode_at}
         self._next_gid: int = 1
         self._recent_explosions: List[Tuple[float,float,float]] = []
+        self._recent_effects: List[Dict[str, Any]] = []
+        self._landing: Set[int] = set()  # players whose jump is being ended
 
         # Unstick state
         self._last_pos: Dict[int, Tuple[float,float,float]] = {}
@@ -202,6 +211,7 @@ class LaserTagServer:
         self._post_physics_systems = [sys for sys in systems.post_physics if sys is not None]
 
         self._build_static_world()
+        self.arena_features = ArenaFeatures(self)
         if self.combat_system is not None:
             self.combat_system.voxel_query = self._voxel_query
         self._init_flag_entities()
@@ -271,9 +281,7 @@ class LaserTagServer:
                 'to_win': int(rounds_info.get('to_win', captures_to_win)),
                 'phase': rounds_info.get('phase'),
             }
-        arena_size = self.cfg.get('gameplay', {}).get('arena_size_m')
-        if isinstance(arena_size, (list, tuple)):
-            stats['map'] = {'arena_size': [float(v) for v in arena_size[:2]]}
+        stats['map'] = {'name': self.mapdata.name or Path(self.map_file).stem, 'arena_size': list(self.mapdata.bounds)}
         return stats
 
     # ---------- Physics world ----------
@@ -338,6 +346,20 @@ class LaserTagServer:
 
         self._voxel_query = build_voxel_query(solid_voxels, cube_size)
         setattr(self.mapdata, "voxel_lookup", self._voxel_query)
+
+        # Floors, and the ways between them, for spawns, dropped flags and bots.
+        gameplay = self.cfg["gameplay"]
+        self.nav = SurfaceNav(
+            solid_voxels,
+            cube_size,
+            self.mapdata.pads,
+            self.mapdata.portals,
+            gravity=float(gameplay["gravity"]),
+            run_speed=float(gameplay.get("run_speed", 7.0)),
+        )
+        self.nav.limit_to((self.mapdata.red_base, self.mapdata.blue_base))
+        self.mapdata.surface_nav = self.nav
+        self._kill_z = min(z for _, _, z in solid_voxels) * cube_size - 8.0
 
         boxes = merge_voxels(solid_voxels)
         for index, (low, high) in enumerate(boxes):
@@ -418,8 +440,18 @@ class LaserTagServer:
                 return True
         return False
 
-    def _find_safe_spawn_near(self, base_xy: Tuple[float,float], tries: int = 30) -> Tuple[float,float,float]:
-        bx, by = base_xy
+    def _find_safe_spawn_near(self, base: Tuple[float, float, float], tries: int = 30) -> Tuple[float, float, float]:
+        bx, by, bz = base
+        spots = []
+        for x in range(-SPAWN_RADIUS, SPAWN_RADIUS + 1):
+            for y in range(-SPAWN_RADIUS, SPAWN_RADIUS + 1):
+                if x * x + y * y > SPAWN_RADIUS**2:
+                    continue
+                cell = self.nav.cell_at((bx + x, by + y, bz))
+                spots.extend((cell[0], cell[1], z) for z in (cell[2], cell[2] + 1) if self.nav.is_open_floor(cell[:2], z))
+        if spots:
+            x, y, z = self.nav.point(random.choice(spots))
+            return (x, y, z + 0.5 * float(self.cfg["gameplay"]["player_height"]) + 0.05)
         for r in [0.0, 2.5, 4.0, 5.5, 7.0]:
             for _ in range(max(1, tries // 5)):
                 ang = random.uniform(0, 2*math.pi)
@@ -504,16 +536,64 @@ class LaserTagServer:
     def _drop_flag(self, team_flag: int, x: float, y: float, z: float):
         fl = self.gs.flags[team_flag]
         fl.carried_by = None
+        floor = self.nav.floor_below(x, y, z)
+        if floor is None:  # lost over a drop
+            fl.at_base, fl.dropped_at_time = True, 0.0
+            fl.x, fl.y, fl.z = self._flag_home_pos(fl)
+            return
         fl.at_base = False
-        fl.x, fl.y, fl.z = x, y, max(0.0, z)
+        fl.x, fl.y, fl.z = x, y, floor
         fl.dropped_at_time = now()
+
+    def within_reach(self, p: PlayerView, spot: Tuple[float, float, float], radius: float) -> bool:
+        """Return True if a player is close enough to a flag or base, on the same level."""
+        feet = p.z - 0.5 * float(self.cfg["gameplay"]["player_height"])
+        return math.hypot(p.x - spot[0], p.y - spot[1]) <= radius and abs(feet - spot[2]) <= OBJECTIVE_REACH_Z
+
+    def move_player(self, pid: int, x: float, y: float, z: float) -> None:
+        """Place a player somewhere else at once, keeping their speed."""
+        p = self.gs.players[pid]
+        p.x, p.y, p.z = x, y, z
+        self._char_np[pid].setPos(x, y, z)
+        self._last_pos[pid] = self._last_safe_pos[pid] = (x, y, z)
+
+    def _finish_landings(self) -> None:
+        """Count players as landed as soon as they touch a floor.
+
+        After a jump, Bullet only does so once they would have fallen back to the
+        height they jumped from. Until then a player on a higher floor slides about
+        and cannot jump. Limiting the fall speed to nothing for one tick ends that.
+        """
+        for pid in self._landing:
+            if pid in self._char_node:
+                self._char_node[pid].setFallSpeed(MAX_FALL_SPEED)
+        self._landing.clear()
+        half_height = 0.5 * float(self.cfg["gameplay"]["player_height"])
+        for pid, p in self.gs.players.items():
+            if p.alive and not p.on_ground and p.vz <= 0.0 and self._touching_floor(p.x, p.y, p.z - half_height):
+                self._char_node[pid].setFallSpeed(0.0)
+                self._landing.add(pid)
+
+    def _touching_floor(self, x: float, y: float, feet: float) -> bool:
+        cube = self.nav.cube
+        level = round(feet / cube)
+        if abs(feet - level * cube) > LANDING_TOLERANCE:
+            return False
+        return any(
+            (math.floor((x + dx) / cube), math.floor((y + dy) / cube), level - 1) in self.nav.solid
+            for dx in (-0.25, 0.25)
+            for dy in (-0.25, 0.25)
+        )
+
+    def add_effect(self, kind: str, pos: Tuple[float, float, float]) -> None:
+        """Tell clients to show a launch or portal flash."""
+        self._recent_effects.append({"kind": kind, "x": pos[0], "y": pos[1], "z": pos[2]})
 
     def _pickup_try(self, p: PlayerView):
         for team_flag, fl in self.gs.flags.items():
             # Returning own flag (legacy two-flag CTF) — not applicable for neutral flag
             if team_flag in (TEAM_RED, TEAM_BLUE) and team_flag == p.team:
-                d = math.hypot(p.x - fl.x, p.y - fl.y)
-                if (not fl.at_base) and fl.carried_by is None and d <= FLAG_RETURN_RADIUS:
+                if (not fl.at_base) and fl.carried_by is None and self.within_reach(p, (fl.x, fl.y, fl.z), FLAG_RETURN_RADIUS):
                     fl.at_base = True
                     fx, fy, fz = self._flag_home_pos(fl)
                     fl.x, fl.y, fl.z = fx, fy, fz
@@ -529,8 +609,7 @@ class LaserTagServer:
                 fx, fy, fz = self._flag_home_pos(fl)
             else:
                 fx, fy, fz = fl.x, fl.y, fl.z
-            d = math.hypot(p.x - fx, p.y - fy)
-            if d <= FLAG_PICKUP_RADIUS:
+            if self.within_reach(p, (fx, fy, fz), FLAG_PICKUP_RADIUS):
                 fl.carried_by = p.pid
                 fl.at_base = False
                 fl.x, fl.y, fl.z = p.x, p.y, p.z + 0.8
@@ -1263,6 +1342,8 @@ class LaserTagServer:
         )
         if self._match_restart_at is not None:
             snapshot["match_restart_in"] = max(0.0, self._match_restart_at - now_t)
+        snapshot["effects"] = self._recent_effects
+        self._recent_effects = []
 
         return snapshot
 
@@ -1274,6 +1355,8 @@ class LaserTagServer:
         except Exception as e:
             print(f"[client] {addr} bad hello: {e}")
             hello = {}
+        if isinstance(hello, dict) and hello.get("type") == "info":
+            await send_json(writer, {"type": "info", "map": Path(self.map_file).stem})
         if not isinstance(hello, dict) or hello.get("type") != "hello":
             writer.close()
             await writer.wait_closed()
@@ -1451,8 +1534,10 @@ class LaserTagServer:
                 # schedule next think
                 brain._next_think_t = tnow + THINK_DT
             else:
-                # Between thinks, reuse the last inputs (holds steering & fire decisions steady)
-                if hasattr(brain, "_last_inputs"):
+                # Between thinks, keep aim and fire steady but steer every tick
+                if self.gs.players[pid].alive and hasattr(brain, "steer") and brain.last_decision is not None:
+                    self.inputs[pid] = brain.steer(self.gs.players[pid])
+                elif hasattr(brain, "_last_inputs"):
                     self.inputs[pid] = brain._last_inputs
                 if hasattr(brain, "debug_payload"):
                     try:
@@ -1492,6 +1577,9 @@ class LaserTagServer:
         self._process_system_events()
         self._sync_ecs_to_gamestate()
 
+        self._finish_landings()
+        self.arena_features.update()
+
         # Flags housekeeping
         self._carry_flags_update()
         self._dropped_flags_auto_return()
@@ -1517,11 +1605,10 @@ class LaserTagServer:
                 if (not p.alive) and now() >= p.respawn_at:
                     self.respawn_player(pid)
 
-        # Safety kill-plane: if anyone somehow gets below the world, respawn them
-        kill_z = -10.0
+        # Falling off the arena
         for pid, p in list(self.gs.players.items()):
-            if p.alive and p.z < kill_z:
-                self.respawn_player(pid)
+            if p.alive and p.z < self._kill_z:
+                self._handle_player_death(pid, cause="fall")
 
         # Win condition
         self._check_captures()
@@ -1557,6 +1644,12 @@ class LaserTagServer:
 # ---------- Entrypoint ----------
 async def main_async(args):
     cfg = load_config(args.config)
+    if args.map:
+        path = Path(args.map if args.map.endswith(".json") else f"configs/maps/{args.map}.json")
+        if not path.is_file():
+            names = ", ".join(sorted(p.stem for p in Path("configs/maps").glob("*.json")))
+            raise SystemExit(f"There is no arena '{args.map}'. Choose from: {names}")
+        cfg.setdefault("map", {})["file"] = path.as_posix()
     server = LaserTagServer(cfg)
 
     srv = await asyncio.start_server(server.handle_client, "0.0.0.0", cfg["server"]["port"])
@@ -1604,6 +1697,7 @@ async def main_async(args):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default="configs/defaults.json")
+    ap.add_argument("--map", help="arena to play: a name from configs/maps, or a path to a map file")
     args = ap.parse_args()
     try:
         asyncio.run(main_async(args))

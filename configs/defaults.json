@@ -59,7 +59,7 @@
     "character_collider": "capsule"
   },
   "map": {
-    "file": "configs/maps/ai_test.json"
+    "file": "configs/maps/reactor.json"
   },
   "theme": "night",
   "cube_atlas": {

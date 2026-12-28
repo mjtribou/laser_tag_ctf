@@ -1,7 +1,6 @@
 """Round-based neutral flag mode."""
 from __future__ import annotations
 
-import math
 import time
 from typing import Dict, Any, Optional, Set, TYPE_CHECKING
 
@@ -79,8 +78,7 @@ class RoundNeutralFlagGameMode(NeutralFlagGameMode):
             and self.round_attacker == player.team
             and player.alive
         ):
-            distance = math.hypot(player.x - flag.x, player.y - flag.y)
-            if distance <= FLAG_PICKUP_RADIUS:
+            if self.server.within_reach(player, (flag.x, flag.y, flag.z), FLAG_PICKUP_RADIUS):
                 self._pickup_contenders.add(player.pid)
             return True
         return False

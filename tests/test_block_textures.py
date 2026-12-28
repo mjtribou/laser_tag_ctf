@@ -31,7 +31,7 @@ def _rows(geom, *columns):
 
 
 def test_map_keeps_box_types():
-    _, registry, _ = load_map_to_voxels("configs/maps/ai_test.json")
+    _, registry, _ = load_map_to_voxels("tests/maps/ai_test.json")
     assert sorted(b.box_type for b in registry.values()) == [0, 1, 2, 3]
 
 

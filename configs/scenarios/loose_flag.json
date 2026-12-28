@@ -1,13 +1,13 @@
 {
   "about": "The flag is loose in the middle. The two nearest bots on each team should go for it.",
-  "map": "ai_test",
+  "map": "pinball",
   "seconds": 15,
   "players": [
-    { "name": "R1", "team": "red", "x": -20, "y": 0 },
-    { "name": "R2", "team": "red", "x": -30, "y": 12 },
-    { "name": "R3", "team": "red", "x": -60, "y": 0 },
-    { "name": "B1", "team": "blue", "x": 30, "y": 0 },
-    { "name": "B2", "team": "blue", "x": 40, "y": -12 },
-    { "name": "B3", "team": "blue", "x": 60, "y": 0 }
+    { "name": "R1", "team": "red", "x": -11, "y": 1 },
+    { "name": "R2", "team": "red", "x": -22, "y": -3 },
+    { "name": "R3", "team": "red", "x": -34, "y": 3 },
+    { "name": "B1", "team": "blue", "x": 11, "y": -1 },
+    { "name": "B2", "team": "blue", "x": 22, "y": 3 },
+    { "name": "B3", "team": "blue", "x": 34, "y": -3 }
   ]
 }

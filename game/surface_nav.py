@@ -1,0 +1,362 @@
+"""Finding a way around an arena, including up, down, across gaps and through portals.
+
+Every block top with headroom is a place to stand. Moves between them are
+worked out from what a player can really do: walk, hop up one block, drop,
+jump a gap, ride a launch pad or step through a portal.
+"""
+from __future__ import annotations
+
+import heapq
+import math
+from collections import OrderedDict
+from typing import Dict, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
+
+Cell = Tuple[int, int, int]  # x, y, and the height of the floor stood on
+Point = Tuple[float, float, float]
+
+MAX_DROP = 12  # blocks
+MAX_GAP = 4  # cells from take-off to landing: three empty ones between
+ORTHOGONAL = ((1, 0), (-1, 0), (0, 1), (0, -1))
+DIAGONAL = ((1, 1), (1, -1), (-1, 1), (-1, -1))
+RUN_SPEED = 7.0
+AIR_ACCELERATION = 12.0
+# The side lanes, as fractions of half the arena's width, and how strongly they draw.
+LANE_CENTRE = 0.65
+LANE_HALF_WIDTH = 0.3
+LANE_PULL = 4.0
+
+
+class Step(NamedTuple):
+    """One leg of a route: how to get to ``pos``."""
+
+    pos: Point
+    move: str  # walk, hop, drop, gap, pad or portal
+
+
+class SurfaceNav:
+    def __init__(
+        self,
+        solid: Set[Cell],
+        cube: float = 1.0,
+        pads: Iterable = (),
+        portals: Iterable = (),
+        gravity: float = 9.81,
+        run_speed: float = RUN_SPEED,
+    ) -> None:
+        self.solid, self.cube = solid, cube
+        self._gravity, self._run_speed = gravity, run_speed
+        self.cells: Set[Cell] = {
+            (x, y, z + 1) for x, y, z in solid if (x, y, z + 1) not in solid and (x, y, z + 2) not in solid
+        }
+        self._half_width = max((abs(y + 0.5) for _, y, _ in self.cells), default=1.0)
+        self._columns: Dict[Tuple[int, int], List[int]] = {}
+        for x, y, z in self.cells:
+            self._columns.setdefault((x, y), []).append(z)
+        for floors in self._columns.values():
+            floors.sort()
+        # Places that act on whoever steps there, so ordinary walking keeps off them.
+        self._pads = {self.cell_at(pad.pos): float(pad.speed) for pad in pads}
+        self._portals: Dict[Cell, Cell] = {}
+        for portal in portals:
+            a, b = self.cell_at(portal.a), self.cell_at(portal.b)
+            self._portals[a], self._portals[b] = b, a
+        self._special = set(self._pads) | set(self._portals)
+        self._moves: Dict[Cell, List[Tuple[Cell, float, str]]] = {}
+        self._reachable: Set[Cell] = self.cells
+        self._routes: "OrderedDict[Tuple[Cell, Cell, int], List[Step]]" = OrderedDict()
+
+    def limit_to(self, starts: Iterable[Sequence[float]]) -> None:
+        """Only treat places that can be reached from ``starts`` as destinations."""
+        todo = [cell for cell in (self.nearest(s) for s in starts) if cell is not None]
+        seen = set(todo)
+        while todo:
+            for cell, _, _ in self.moves(todo.pop()):
+                cell = self._portals.get(cell, cell)
+                if cell not in seen:
+                    seen.add(cell)
+                    todo.append(cell)
+        self._reachable = seen
+
+    @property
+    def reachable(self) -> Set[Cell]:
+        return self._reachable
+
+    # ---------- Places ----------
+    def cell_at(self, pos: Sequence[float]) -> Cell:
+        c = self.cube
+        return (math.floor(pos[0] / c), math.floor(pos[1] / c), round(pos[2] / c))
+
+    def point(self, cell: Cell) -> Point:
+        return ((cell[0] + 0.5) * self.cube, (cell[1] + 0.5) * self.cube, cell[2] * self.cube)
+
+    def floor_below(self, x: float, y: float, z: float) -> Optional[float]:
+        """Return the height of the first floor at or below ``z``, or None over a drop."""
+        floors = self._columns.get((math.floor(x / self.cube), math.floor(y / self.cube)), ())
+        below = [f for f in floors if f * self.cube <= z + 0.3]
+        return below[-1] * self.cube if below else None
+
+    def is_open_floor(self, column: Tuple[int, int], z: int) -> bool:
+        """Return True for floor clear of pads and portals."""
+        return (column[0], column[1], z) in self.cells and (column[0], column[1], z) not in self._special
+
+    def nearest(self, pos: Sequence[float], reach: int = 12) -> Optional[Cell]:
+        """Return the standing place closest to ``pos``, counting height double."""
+        cx, cy = math.floor(pos[0] / self.cube), math.floor(pos[1] / self.cube)
+        best, best_cost = None, math.inf
+        for ring in range(reach + 1):
+            if best_cost <= (ring - 1) * self.cube:
+                break
+            for x in range(cx - ring, cx + ring + 1):
+                edge = abs(x - cx) == ring
+                for y in range(cy - ring, cy + ring + 1) if edge else (cy - ring, cy + ring):
+                    for z in self._columns.get((x, y), ()):
+                        if (x, y, z) not in self._reachable or ((x, y, z) in self._special and ring):
+                            continue
+                        px, py, pz = self.point((x, y, z))
+                        cost = math.hypot(px - pos[0], py - pos[1]) + 2.0 * abs(pz - pos[2])
+                        if cost < best_cost:
+                            best, best_cost = (x, y, z), cost
+        return best
+
+    # ---------- Moves ----------
+    def _open(self, x: int, y: int, z: int, height: int = 2) -> bool:
+        return all((x, y, z + h) not in self.solid for h in range(height))
+
+    def moves(self, cell: Cell) -> List[Tuple[Cell, float, str]]:
+        """Return (destination, cost in metres, kind) for everything possible from a cell."""
+        if cell not in self._moves:
+            self._moves[cell] = self._pad_moves(cell) if cell in self._pads else self._foot_moves(cell)
+        return self._moves[cell]
+
+    def _edge_cost(self, cell: Cell) -> float:
+        """Prefer keeping a step away from walls and drops."""
+        x, y, z = cell
+        near = sum((x + dx, y + dy, z) not in self.cells for dx, dy in ORTHOGONAL)
+        return 0.25 * near
+
+    def _foot_moves(self, cell: Cell) -> List[Tuple[Cell, float, str]]:
+        x, y, z = cell
+        out = []
+        for dx, dy in ORTHOGONAL:
+            level = (x + dx, y + dy, z)
+            if level in self.cells:
+                out.append((level, 1.0 + self._edge_cost(level), "walk"))
+                continue
+            up = (x + dx, y + dy, z + 1)
+            if up in self.cells:
+                if self._open(x, y, z, 3):
+                    out.append((up, 2.0, "hop"))
+                continue
+            if not self._open(x + dx, y + dy, z):
+                continue
+            floors = [f for f in self._columns.get((x + dx, y + dy), ()) if f < z]
+            if floors and z - floors[-1] <= MAX_DROP:
+                landing = (x + dx, y + dy, floors[-1])
+                height = z - floors[-1]
+                # The higher the drop, the more a tight landing matters.
+                out.append((landing, 1.5 + 0.25 * height + self._edge_cost(landing) * height, "drop"))
+            out.extend(self._gap_moves(cell, dx, dy))
+        for dx, dy in DIAGONAL:
+            level = (x + dx, y + dy, z)
+            # Both cells beside the diagonal must be floor, so nobody clips a corner or a drop.
+            if level in self.cells and (x + dx, y, z) in self.cells and (x, y + dy, z) in self.cells:
+                if (x + dx, y, z) not in self._special and (x, y + dy, z) not in self._special:
+                    out.append((level, math.sqrt(2) + self._edge_cost(level), "walk"))
+        return [(c, cost * self.cube, kind) for c, cost, kind in out]
+
+    def _gap_moves(self, cell: Cell, dx: int, dy: int) -> Iterable[Tuple[Cell, float, str]]:
+        x, y, z = cell
+        if (x - dx, y - dy, z) not in self.cells or not self._open(x, y, z, 3):
+            return  # needs a run-up and headroom
+        for k in range(2, MAX_GAP + 1):
+            nx, ny = x + dx * k, y + dy * k
+            if not self._open(x + dx * (k - 1), y + dy * (k - 1), z, 3):
+                return
+            for rise in (0, 1) if k < MAX_GAP else (0,):
+                if (nx, ny, z + rise) in self.cells:
+                    yield (nx, ny, z + rise), k + 2.0, "gap"
+                    return
+            if k > 2:
+                for rise in (-1, -2):
+                    if (nx, ny, z + rise) in self.cells and self._open(nx, ny, z, 3):
+                        yield (nx, ny, z + rise), k + 2.0, "gap"
+                        break
+
+    def _pad_moves(self, cell: Cell) -> List[Tuple[Cell, float, str]]:
+        """Return where a launch can land, steering straight there once high enough."""
+        x, y, z = cell
+        speed, g = self._pads[cell], self._gravity
+        top = speed * speed / (2.0 * g)
+        head = 0
+        while head < top / self.cube + 2 and (x, y, z + head) not in self.solid:
+            head += 1
+        top = min(top, (head - 2) * self.cube)
+        out = []
+        reach = int(self._run_speed * 2 * speed / g / self.cube) + 1
+        for nx in range(x - reach, x + reach + 1):
+            for ny in range(y - reach, y + reach + 1):
+                for nz in self._columns.get((nx, ny), ()):
+                    rise = (nz - z) * self.cube
+                    if rise < 1.5 * self.cube or rise > top - 0.6 or (nx, ny, nz) in self._special:
+                        continue
+                    # Time spent above the landing height, less the time to get moving.
+                    airtime = math.sqrt(speed * speed - 2 * g * rise) / g * 2
+                    far = self._run_speed * (airtime - 0.25) - self._run_speed**2 / (2 * AIR_ACCELERATION)
+                    distance = math.hypot(nx - x, ny - y) * self.cube
+                    if distance <= 0.85 * far and self._clear_flight((x, y), (nx, ny), nz):
+                        cost = distance + 0.5 * rise + 2.0 + 4.0 * self._edge_cost((nx, ny, nz))
+                        out.append(((nx, ny, nz), cost, "pad"))
+        return out
+
+    def _clear_flight(self, start: Tuple[int, int], end: Tuple[int, int], z: int) -> bool:
+        steps = 3 * max(abs(end[0] - start[0]), abs(end[1] - start[1]), 1)
+        for i in range(steps + 1):
+            x = math.floor(start[0] + 0.5 + (end[0] - start[0]) * i / steps)
+            y = math.floor(start[1] + 0.5 + (end[1] - start[1]) * i / steps)
+            if not self._open(x, y, z, 3):
+                return False
+        return True
+
+    # ---------- Routes ----------
+    def route(self, start: Sequence[float], goal: Sequence[float], lane: int = 0) -> List[Step]:
+        """Return the steps from one position to another; empty if there is no way.
+
+        Positions are at floor height. ``lane`` is -1 or 1 to prefer going round
+        by the low-y or high-y side of the arena, or 0 for the quickest way.
+        """
+        a, b = self.nearest(start), self.nearest(goal)
+        if a is None or b is None:
+            return []
+        key = (a, b, lane)
+        if key not in self._routes:
+            self._routes[key] = self._search(a, b, lane)
+            if len(self._routes) > 512:
+                self._routes.popitem(last=False)
+        self._routes.move_to_end(key)
+        return self._routes[key]
+
+    def _lane_cost(self, cell: Cell, lane: int) -> float:
+        """Return how many times dearer a cell is for being outside the lane."""
+        if not lane:
+            return 1.0
+        across = (cell[1] + 0.5) / self._half_width
+        return 1.0 + LANE_PULL * max(0.0, abs(across - LANE_CENTRE * lane) - LANE_HALF_WIDTH)
+
+    def _search(self, start: Cell, goal: Cell, lane: int = 0) -> List[Step]:
+        portals = [(self.point(a), self.point(b)) for a, b in self._portals.items()]
+        gx, gy, gz = self.point(goal)
+        exits = [(a, math.dist(b, (gx, gy, gz))) for a, b in portals]
+        cube = self.cube
+
+        def guess(cell: Cell) -> float:
+            p = ((cell[0] + 0.5) * cube, (cell[1] + 0.5) * cube, cell[2] * cube)
+            best = math.hypot(p[0] - gx, p[1] - gy)
+            for a, rest in exits:
+                best = min(best, math.dist(p, a) + rest)
+            return best
+
+        cost = {start: 0.0}
+        came: Dict[Cell, Tuple[Cell, str]] = {}
+        queue = [(guess(start), start)]
+        done: Set[Cell] = set()
+        while queue:
+            _, cell = heapq.heappop(queue)
+            if cell == goal:
+                return self._smooth(start, goal, came)
+            if cell in done:
+                continue
+            done.add(cell)
+            here = cost[cell]
+            dearer = self._lane_cost(cell, lane)
+            for after, extra, kind in self.moves(cell):
+                extra *= dearer
+                if after in self._portals:
+                    # Stepping on a portal means coming out of the other one.
+                    out = self._portals[after]
+                    if here + extra < cost.get(out, math.inf) and out != cell:
+                        cost[out] = here + extra
+                        came[out] = (cell, "portal")
+                        heapq.heappush(queue, (cost[out] + guess(out), out))
+                    continue
+                total = here + extra
+                if total < cost.get(after, math.inf):
+                    cost[after] = total
+                    came[after] = (cell, kind)
+                    heapq.heappush(queue, (total + 1.1 * guess(after), after))
+        return []
+
+    def _smooth(self, start: Cell, goal: Cell, came: Dict[Cell, Tuple[Cell, str]]) -> List[Step]:
+        legs: List[Tuple[Cell, str]] = []
+        cell = goal
+        while cell != start:
+            before, kind = came[cell]
+            legs.append((cell, kind))
+            cell = before
+        legs.reverse()
+
+        out: List[Step] = []
+        anchor, i = start, 0
+        while i < len(legs):
+            cell, kind = legs[i]
+            if kind != "walk":
+                if kind == "portal":
+                    out.append(Step(self.point(self._portals[cell]), "portal"))
+                elif kind == "gap":
+                    # Line up one cell back, so the take-off is straight and at speed.
+                    dx = (cell[0] > anchor[0]) - (cell[0] < anchor[0])
+                    dy = (cell[1] > anchor[1]) - (cell[1] < anchor[1])
+                    run_up = (anchor[0] - dx, anchor[1] - dy, anchor[2])
+                    if out and out[-1] == Step(self.point(anchor), "walk"):
+                        came_from = self.cell_at(out[-2].pos) if len(out) > 1 else start
+                        if self.straight_walk(came_from, run_up):
+                            out.pop()  # go straight to the run-up, not to the edge first
+                    out.append(Step(self.point(run_up), "walk"))
+                    out.append(Step(self.point(anchor), "walk"))
+                    out.append(Step(self.point(cell), kind))
+                else:
+                    out.append(Step(self.point(cell), kind))
+                anchor = cell
+                i += 1
+                continue
+            last = i
+            while last + 1 < len(legs) and legs[last + 1][1] == "walk" and self.straight_walk(anchor, legs[last + 1][0]):
+                last += 1
+            anchor = legs[last][0]
+            out.append(Step(self.point(anchor), "walk"))
+            i = last + 1
+        return out
+
+    def portal_exit(self, pos: Sequence[float]) -> Point:
+        return self.point(self._portals[self.cell_at(pos)])
+
+    def straight_walk(self, a: Cell, b: Cell) -> bool:
+        """Return True if a player can walk straight between two cells on one floor."""
+        if a[2] != b[2]:
+            return False
+        z = a[2]
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        length = math.hypot(dx, dy)
+        if length < 1e-6:
+            return True
+        # Check both edges of the player's path as well as its middle.
+        sx, sy = -dy / length * 0.42, dx / length * 0.42
+        steps = int(length * 3) + 1
+        for i in range(steps + 1):
+            t = i / steps
+            x, y = a[0] + 0.5 + dx * t, a[1] + 0.5 + dy * t
+            for side in (-1, 0, 1):
+                cell = (math.floor(x + sx * side), math.floor(y + sy * side), z)
+                if cell not in self.cells or (cell in self._special and cell != b):
+                    return False
+        return True
+
+    def route_length(self, start: Sequence[float], steps: Sequence[Step]) -> float:
+        total, here = 0.0, tuple(start)
+        for step in steps:
+            if step.move != "portal":
+                total += math.dist(here, step.pos)
+                here = step.pos
+            else:
+                total += math.dist(here, step.pos)
+                here = self.portal_exit(step.pos)
+        return total

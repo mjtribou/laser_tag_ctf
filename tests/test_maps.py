@@ -1,12 +1,21 @@
-"""Every shipped map must be playable."""
+"""Every shipped arena must be playable and fair."""
+import json
+import sys
 from pathlib import Path
 
 import pytest
 
-MAPS = sorted((Path(__file__).resolve().parents[1] / "configs" / "maps").glob("*.json"))
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tools import make_arenas
+
+MAPS = sorted((ROOT / "configs" / "maps").glob("*.json"))
+every_map = pytest.mark.parametrize("path", MAPS, ids=lambda p: p.stem)
 
 
-@pytest.mark.parametrize("path", MAPS, ids=lambda p: p.stem)
+@every_map
 def test_players_spawn_on_solid_ground(make_server, run_ticks, path):
     server = make_server(map_file=str(path))
     pids = [server.add_player(f"P{i}") for i in range(6)]
@@ -15,3 +24,50 @@ def test_players_spawn_on_solid_ground(make_server, run_ticks, path):
         player = server.gs.players[pid]
         assert player.on_ground, f"{player.name} is falling at z={player.z:.1f}"
         assert not server._point_inside_any_block(player.x, player.y, player.z, margin=0.05)
+
+
+@every_map
+def test_both_teams_can_fetch_the_flag_every_way(make_server, path):
+    server = make_server(map_file=str(path))
+    m = server.mapdata
+    lengths = {}
+    for team, base in (("red", m.red_base), ("blue", m.blue_base)):
+        for lane in (-1, 0, 1):
+            there = server.nav.route(base, m.neutral_flag_stand, lane)
+            back = server.nav.route(m.neutral_flag_stand, base, lane)
+            assert there and back, f"{team} cannot fetch the flag"
+            lengths[team, lane] = server.nav.route_length(base, there) + server.nav.route_length(m.neutral_flag_stand, back)
+    # Turning the arena half way round swaps the teams and the side lanes.
+    for lane in (-1, 0, 1):
+        assert lengths["red", lane] == pytest.approx(lengths["blue", -lane], rel=0.12)
+
+
+@every_map
+def test_arena_is_the_same_for_both_teams(make_server, path):
+    m = make_server(map_file=str(path)).mapdata
+    blocks = {tuple(round(v, 2) for v in b.pos): b.box_type for b in m.blocks}
+    assert all(blocks.get((-x, -y, z)) == look for (x, y, z), look in blocks.items())
+    points = {tuple(round(v, 2) for v in n.pos) for n in m.nav_nodes}
+    assert points == {(-x, -y, z) for x, y, z in points}
+    pads = {(*pad.pos, pad.speed) for pad in m.pads}
+    assert pads == {(-x, -y, z, speed) for x, y, z, speed in pads}
+    portals = {frozenset((tuple(p.a), tuple(p.b))) for p in m.portals}
+    assert portals == {frozenset((-x, -y, z) for x, y, z in ends) for ends in portals}
+
+
+@every_map
+def test_pads_and_portals_can_be_used(make_server, path):
+    server = make_server(map_file=str(path))
+    nav, m = server.nav, server.mapdata
+    for pos in [pad.pos for pad in m.pads] + [end for p in m.portals for end in (p.a, p.b)]:
+        assert nav.cell_at(pos) in nav.reachable, f"nobody can stand at {pos}"
+    for pad in m.pads:
+        assert nav.moves(nav.cell_at(pad.pos)), f"the pad at {pad.pos} leads nowhere"
+
+
+@pytest.mark.parametrize("name", make_arenas.ARENAS)
+def test_arena_files_match_the_builder(name):
+    """Run tools/make_arenas.py after changing it."""
+    saved = json.loads((ROOT / "configs" / "maps" / f"{name}.json").read_text())
+    saved.pop("nav")
+    assert saved == json.loads(json.dumps(make_arenas.ARENAS[name]().to_dict()))

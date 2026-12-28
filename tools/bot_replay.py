@@ -2,7 +2,7 @@
 """Play out a bot match or scenario and save a top-down replay page.
 
     python tools/bot_replay.py                                  # 60 s match on the default map
-    python tools/bot_replay.py --map csg_showcase --seconds 120 --seed 3
+    python tools/bot_replay.py --map skyline --seconds 120 --seed 3
     python tools/bot_replay.py --scenario escort_home           # from configs/scenarios/
 
 Saves to replays/, one page per match or scenario, for any browser (add --open
@@ -152,7 +152,7 @@ class Recorder:
             "job": d.name,
             "score": round(d.score),
             "target": [round(d.target[0], 1), round(d.target[1], 1)],
-            "path": [[round(x, 1), round(y, 1)] for x, y in brain._path[brain._path_i:]],
+            "path": [[round(x, 1), round(y, 1)] for x, y in brain.mover.path],
             "options": [[name, round(score)] for name, score in brain.last_candidates],
             "role": brain._squad_role.name if brain._squad_role else "",
             "state": brain._micro_state,
@@ -163,7 +163,7 @@ class Recorder:
 
 
 def record(
-    map_name: str = "ai_test",
+    map_name: str = "reactor",
     seconds: float = 60.0,
     seed: int = 1,
     scenario: Optional[Dict[str, Any]] = None,
@@ -216,7 +216,8 @@ def record(
         "about": (scenario or {}).get("about", ""),
         "fps": TICK_HZ / FRAME_TICKS,
         "frames": recorder.frames,
-        "map": {**heights, "bases": [m.red_base[:2], m.blue_base[:2]]},
+        "map": {**heights, "bases": [m.red_base[:2], m.blue_base[:2]],
+                "pads": [pad.pos[:2] for pad in m.pads], "portals": [[p.a[:2], p.b[:2]] for p in m.portals]},
         "nav": [[round(v, 1) for v in n.pos[:2]] for n in (m.nav_nodes or ())],
         "players": recorder.players,
         "flag": recorder.flags,
@@ -240,7 +241,7 @@ def write_page(replay: Dict[str, Any], path: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--map", default="ai_test", help="map name from configs/maps")
+    parser.add_argument("--map", default="reactor", help="map name from configs/maps")
     parser.add_argument("--scenario", help="scenario name from configs/scenarios, or a path to a .json file")
     parser.add_argument("--seconds", type=float, default=60.0)
     parser.add_argument("--seed", type=int, default=1)
