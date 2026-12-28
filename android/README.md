@@ -1,0 +1,48 @@
+# Laser Tag for Android
+
+A client for phones that plays on the same `server.py` as the desktop client. It is written in Kotlin with OpenGL ES 3.0 and uses no other libraries. It needs Android 8.0 or newer.
+
+## Build
+You need JDK 17 and the Android SDK (platform 35 and build tools 35.0.0). Set `ANDROID_HOME`, then:
+
+```bash
+cd android
+./gradlew :app:assembleRelease
+```
+The app is then in `app/build/outputs/apk/release/app-release.apk`.
+
+- To have your server filled in from the start, put `laserTag.server=ADDRESS:PORT` in `android/local.properties`. Git ignores that file.
+- The app is signed with the debug key of the computer that builds it. Keep building on the same computer, or Android will refuse the update until you remove the old app.
+- **The arenas are part of the app.** Build and install it again after changing anything in `configs/maps`.
+
+## Install
+Copy the APK to the phone and open it there. Android asks once whether that app (your browser or file manager) may install apps. With a cable and USB debugging, `adb install -r app-release.apk` does the same.
+
+## Play
+| | Touch | Gamepad |
+|---|---|---|
+| Move | Put a thumb down anywhere on the left | Left stick |
+| Look | Drag anywhere on the right, also from a button | Right stick |
+| Fire | Large button, or the one on the left | Right trigger or R1 |
+| Jump | Arrows up | A |
+| Crouch | Arrows down, once to go down and again to stand up | B |
+| Grenade | Hold to throw further | Left trigger or L1 |
+| Scoreboard | Top right | Y or Select |
+| Menu | Top left, or go back | Start |
+
+If you leave the app for more than a few seconds it leaves the match, and joins again when you return. If the game stutters, set Graphics to Fast.
+
+## Test
+```bash
+./gradlew :core:test -PlaserTag.python=/path/to/venv/bin/python
+```
+This runs the game's own Python code (`tools/what_python_does.py`) and checks that the app moves, shoots and reads arenas in the same way, so Python needs the packages in `requirements.txt`. The prediction only works if both agree, so run this after changing how players move.
+
+To play a match without a phone or a screen, with a simple bot at the controls:
+```bash
+./gradlew :core:headless --args="HOST PORT SECONDS"
+```
+
+## Layout
+- `core`: everything that does not need Android. The connection, prediction, interpolation, HUD texts and meshes.
+- `app`: the graphics, the touch controls and the menus.

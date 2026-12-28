@@ -1,0 +1,58 @@
+package ctf.lasertag.app
+
+import android.content.Context
+import kotlin.math.atan
+import kotlin.math.tan
+
+/** What the player has chosen. Kept on the phone. */
+class Settings(context: Context) {
+    private val kept = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    var host: String
+        get() = kept.getString("host", null) ?: BuildConfig.SERVER.substringBefore(':')
+        set(v) = kept.edit().putString("host", v).apply()
+    var port: Int
+        get() = kept.getInt("port", BuildConfig.SERVER.substringAfter(':', "").toIntOrNull() ?: DEFAULT_PORT)
+        set(v) = kept.edit().putInt("port", v).apply()
+    var name: String
+        get() = kept.getString("name", null) ?: "Player"
+        set(v) = kept.edit().putString("name", v).apply()
+
+    // Read many times a second, so these are kept at hand.
+    @Volatile var sensitivity = kept.getInt("sensitivity", 50)
+        set(v) { field = v; kept.edit().putInt("sensitivity", v).apply() }
+    @Volatile var fieldOfView = kept.getInt("field_of_view", 90)
+        set(v) { field = v; kept.edit().putInt("field_of_view", v).apply() }
+    @Volatile var invertPitch = kept.getBoolean("invert_pitch", false)
+        set(v) { field = v; kept.edit().putBoolean("invert_pitch", v).apply() }
+    @Volatile var leftFire = kept.getBoolean("left_fire", true)
+        set(v) { field = v; kept.edit().putBoolean("left_fire", v).apply() }
+    @Volatile var vibrate = kept.getBoolean("vibrate", true)
+        set(v) { field = v; kept.edit().putBoolean("vibrate", v).apply() }
+    @Volatile var showRate = kept.getBoolean("show_rate", false)
+        set(v) { field = v; kept.edit().putBoolean("show_rate", v).apply() }
+
+    /** 0 is fast, 1 is balanced and 2 is sharp. */
+    @Volatile var quality = kept.getInt("quality", 1)
+        set(v) { field = v; kept.edit().putInt("quality", v).apply() }
+
+    /** Degrees that the view turns for each dp that a finger moves. */
+    val turning: Double get() = 0.08 * Math.pow(12.0, sensitivity / 100.0)
+
+    /** The field of view is given as on a 16:9 screen from side to side. Wider screens then show more. */
+    val verticalFov: Double get() = 2 * Math.toDegrees(atan(tan(Math.toRadians(fieldOfView / 2.0)) * 9 / 16))
+
+    companion object {
+        const val DEFAULT_PORT = 50007
+        val QUALITIES = listOf("Fast", "Balanced", "Sharp")
+
+        /** Splits an address that may have a port in it, such as "10.0.0.5:50007". */
+        fun split(address: String, port: Int): Pair<String, Int> {
+            val text = address.trim().removePrefix("tcp://").removePrefix("http://").trimEnd('/')
+            val colon = text.lastIndexOf(':')
+            // More than one colon means an IPv6 address.
+            val given = if (colon > 0 && text.indexOf(':') == colon) text.substring(colon + 1).toIntOrNull() else null
+            return if (given != null) text.substring(0, colon) to given else text.trim('[', ']') to port
+        }
+    }
+}

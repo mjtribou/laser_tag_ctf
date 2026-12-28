@@ -1,0 +1,197 @@
+package ctf.lasertag.core
+
+import java.io.BufferedReader
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.LinkedBlockingQueue
+
+fun seconds(): Double = System.nanoTime() / 1e9
+
+private const val CONNECT_TIMEOUT = 5000  // milliseconds
+private const val SILENCE = 5000  // milliseconds without an update before giving up on the server
+
+private fun connect(host: String, port: Int): Socket = Socket().apply {
+    tcpNoDelay = true  // every move matters, so do not wait to fill a packet
+    soTimeout = SILENCE
+    try {
+        connect(InetSocketAddress(host, port), CONNECT_TIMEOUT)
+    } catch (e: Exception) {
+        close()
+        throw e
+    }
+}
+
+private fun Socket.lines(): BufferedReader = getInputStream().bufferedReader(Charsets.UTF_8)
+
+/** Asks a server which arena it is playing. */
+fun askForArena(host: String, port: Int): String? = connect(host, port).use { socket ->
+    socket.getOutputStream().write("{\"type\": \"info\"}\n".toByteArray())
+    val name = Json.parseObject(socket.lines().readLine() ?: "{}")["map"] as? String
+    // The name comes from another computer, so only accept a plain one.
+    name?.takeIf { Regex("[\\w-]+").matches(it) }
+}
+
+/** One stay on a server, from joining to leaving. */
+class Session private constructor(private val socket: Socket, val arena: Arena, welcome: Map<String, Any?>, private val reader: BufferedReader) {
+    class Update(val snapshot: Snapshot, val arrived: Double)
+
+    val pid: Int = requireNotNull(welcome.intOrNull("pid")) { "the server gave no player number" }
+    val team: Int = welcome.int("team")
+    val rules = Rules(welcome["gameplay"].asMap())
+    val friendlyFire = welcome.bool("friendly_fire")
+
+    /** Updates that have arrived, for the game to take. */
+    val inbox = ConcurrentLinkedQueue<Update>()
+    @Volatile var closed = false
+        private set
+    private val outbox = LinkedBlockingQueue<String>(600)
+
+    fun send(message: Map<String, Any?>) {
+        if (!closed) outbox.offer(Json.write(message))
+    }
+
+    /** Receives updates until the connection ends, and then says why. */
+    internal fun receive() {
+        val sender = Thread({ sendAll() }, "send").apply { isDaemon = true; start() }
+        try {
+            while (true) {
+                val line = reader.readLine() ?: throw IOException("The server closed the connection")
+                val message = Json.parseObject(line)
+                if (message["type"] != "state") continue
+                inbox.add(Update(Snapshot.parse(message), seconds()))
+                while (inbox.size > 300) inbox.poll()  // nobody is playing just now
+            }
+        } finally {
+            close()
+            sender.interrupt()
+        }
+    }
+
+    private fun sendAll() {
+        try {
+            val out = socket.getOutputStream()
+            while (!closed) {
+                val text = StringBuilder(outbox.take()).append('\n')
+                while (true) text.append(outbox.poll() ?: break).append('\n')
+                out.write(text.toString().toByteArray())
+            }
+        } catch (_: IOException) {
+            close()
+        } catch (_: InterruptedException) {
+        }
+    }
+
+    fun close() {
+        closed = true
+        try { socket.close() } catch (_: IOException) {}
+    }
+
+    companion object {
+        fun join(host: String, port: Int, name: String, arena: Arena): Session {
+            val socket = connect(host, port)
+            try {
+                val hello = mapOf("type" to "hello", "name" to name, "team_preference" to "auto", "hat" to null, "spectator" to false)
+                socket.getOutputStream().write((Json.write(hello) + "\n").toByteArray())
+                val reader = socket.lines()
+                val welcome = Json.parseObject(reader.readLine() ?: throw IOException("The server closed the connection"))
+                if (welcome["type"] != "welcome") throw IOException("This is not a laser tag server")
+                return Session(socket, arena, welcome, reader)
+            } catch (e: Exception) {
+                socket.close()
+                throw e
+            }
+        }
+    }
+}
+
+sealed class Status {
+    data class Connecting(val attempt: Int) : Status()
+    data class Loading(val arena: String) : Status()
+    object Playing : Status()
+    /** The connection failed. It is tried again after a while, unless [final]. */
+    data class Lost(val why: String, val retryAt: Double, val final: Boolean = false) : Status()
+    object Left : Status()
+}
+
+/**
+ * Joins a server and stays on it, joining again if the connection is lost.
+ *
+ * [loadArena] returns an arena by name, or null if this app does not have it. It is called on
+ * the network's own thread, before joining, so it may take its time.
+ */
+class GameClient(
+    private val host: String, private val port: Int, private val name: String,
+    private val loadArena: (String) -> Arena?,
+) {
+    @Volatile var status: Status = Status.Connecting(1)
+        private set
+    @Volatile var session: Session? = null
+        private set
+    @Volatile private var leaving = false
+    private var arena: kotlin.Pair<String, Arena>? = null
+    private val thread = Thread({ stay() }, "network").apply { isDaemon = true }
+
+    fun start() = thread.start()
+
+    fun leave() {
+        leaving = true
+        session?.close()
+        thread.interrupt()
+    }
+
+    private fun stay() {
+        var failures = 0
+        while (!leaving) {
+            status = Status.Connecting(failures + 1)
+            var final = false
+            val why = try {
+                val arena = arena()
+                val joined = Session.join(host, port, name, arena)
+                session = joined
+                if (leaving) joined.close()
+                failures = 0
+                status = Status.Playing
+                joined.receive()
+                ""
+            } catch (e: Hopeless) {
+                final = true
+                e.message!!
+            } catch (e: Exception) {
+                explain(e)
+            }
+            session?.close()
+            if (leaving) break
+            failures++
+            val wait = minOf(8.0, 0.5 * (1 shl minOf(failures, 5)))
+            status = Status.Lost(why, seconds() + wait, final)
+            if (final) return
+            try { Thread.sleep((wait * 1000).toLong()) } catch (_: InterruptedException) {}
+        }
+        status = Status.Left
+    }
+
+    /** Something that trying again will not help with. */
+    private class Hopeless(why: String) : Exception(why)
+
+    /** Returns the arena the server is playing now, which may have changed since last time. */
+    private fun arena(): Arena {
+        val playing = askForArena(host, port) ?: throw Hopeless("The server did not say which arena it is playing")
+        arena?.let { if (it.first == playing) return it.second }
+        status = Status.Loading(playing)
+        val loaded = loadArena(playing) ?: throw Hopeless("The server is playing \"$playing\", which this version of the app does not have")
+        return loaded.also { arena = playing to it }
+    }
+
+    private fun explain(e: Exception): String = when (e) {
+        is UnknownHostException -> "Cannot find \"$host\""
+        is SocketTimeoutException -> "The server does not answer"
+        is java.net.ConnectException, is java.net.NoRouteToHostException -> "Cannot reach the server"
+        is Json.Bad -> "This is not a laser tag server"
+        is java.net.SocketException -> "The connection was lost"
+        else -> e.message ?: e.javaClass.simpleName
+    }
+}
