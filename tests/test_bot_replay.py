@@ -27,7 +27,7 @@ def test_scenarios_run_and_make_a_page(name, tmp_path):
     for spec, player in zip(scenario["players"], replay["players"].values()):
         x, y = player["pos"][0][:2]
         assert abs(x - spec["x"]) < 0.5 and abs(y - spec["y"]) < 0.5
-        assert len(player["pos"]) == replay["frames"] == len(replay["flag"])
+        assert len(player["pos"]) == replay["frames"] == len(replay["flags"][0])
     bot_replay.save(replay, tmp_path, name, code="abc")
     entry, = bot_replay.refresh(tmp_path)
     assert (entry["name"], entry["kind"], entry["code"]) == (name, "scenario", "abc")

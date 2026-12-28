@@ -1,4 +1,4 @@
-"""Rounds with one flag, one capture point and no respawns."""
+"""Rounds with two flags, two capture points and no respawns."""
 import pytest
 
 from game.constants import TEAM_BLUE, TEAM_NEUTRAL, TEAM_RED
@@ -48,35 +48,60 @@ def test_everyone_waits_for_the_start(make_server, run_ticks):
     assert me.x > was[0] + 2.0
 
 
-@pytest.mark.parametrize("team", [TEAM_RED, TEAM_BLUE])
-def test_either_team_wins_by_holding_the_flag_on_the_point(game, run_ticks, team):
+@pytest.mark.parametrize("team, flag, point", [(TEAM_RED, 0, 0), (TEAM_BLUE, 0, 1), (TEAM_RED, 1, 0), (TEAM_BLUE, 1, 1)])
+def test_either_team_wins_with_either_flag_at_either_point(game, run_ticks, team, flag, point):
     server, red, blue = game
     pid = red if team == TEAM_RED else blue
     m = server.mapdata
-    _put(server, pid, m.neutral_flag_stand)
+    _put(server, pid, m.flag_stands[flag])
     run_ticks(server, 0.3)
-    assert server.gs.flags[TEAM_NEUTRAL].carried_by == pid
-    _put(server, pid, m.capture_point)
+    assert server.gs.flags[TEAM_NEUTRAL + flag].carried_by == pid
+    _put(server, pid, m.capture_points[point])
     run_ticks(server, 4.5)
     capture = server.game_mode.snapshot(0.0)["capture"]
-    assert _wins(server) == (0, 0) and capture["team"] == team and 0.0 < capture["seconds"] < 1.0
+    assert _wins(server) == (0, 0) and (capture["team"], capture["point"]) == (team, point) and 0.0 < capture["seconds"] < 1.0
     run_ticks(server, 0.7)
     assert _wins(server) == ((1, 0) if team == TEAM_RED else (0, 1))
     assert server.game_mode.result == {"team": team, "why": "capture"}
     assert server.gs.players[pid].captures == 1
 
 
+def test_only_one_flag_can_be_carried_at_a_time(game, run_ticks):
+    server, red, blue = game
+    server.add_player("Red2", team=TEAM_RED)
+    server.game_mode._playing = {TEAM_RED}  # so that the round goes on
+    first, second = server.gs.flags.values()
+    _put(server, red, server.mapdata.flag_stands[0])
+    run_ticks(server, 0.3)
+    _put(server, blue, server.mapdata.flag_stands[1])
+    run_ticks(server, 0.5)
+    assert first.carried_by == red and second.carried_by is None and second.at_base
+    server._handle_player_death(red, attacker=blue)  # which unlocks the other
+    run_ticks(server, 0.3)
+    assert first.carried_by is None and not first.at_base and second.carried_by == blue
+
+
+def test_going_to_the_other_point_starts_the_capture_over(game, run_ticks):
+    server, red, _ = game
+    _put(server, red, server.mapdata.flag_stands[0])
+    run_ticks(server, 0.3)
+    for point in server.mapdata.capture_points:
+        _put(server, red, point)
+        run_ticks(server, 4.0)
+    assert server.game_mode.at == 1 and server.game_mode.held < 4.2 and _wins(server) == (0, 0)
+
+
 def test_leaving_the_point_starts_the_capture_over(game, run_ticks):
     server, red, _ = game
     m = server.mapdata
-    _put(server, red, m.neutral_flag_stand)
+    _put(server, red, m.flag_stands[0])
     run_ticks(server, 0.3)
-    _put(server, red, m.capture_point)
+    _put(server, red, m.capture_points[0])
     run_ticks(server, 4.0)
     _put(server, red, m.red_base)
     run_ticks(server, 0.1)
     assert server.game_mode.held == 0.0
-    _put(server, red, m.capture_point)
+    _put(server, red, m.capture_points[0])
     run_ticks(server, 4.0)
     assert _wins(server) == (0, 0)
     run_ticks(server, 1.3)
@@ -85,7 +110,7 @@ def test_leaving_the_point_starts_the_capture_over(game, run_ticks):
 
 def test_being_on_the_point_without_the_flag_does_nothing(game, run_ticks):
     server, red, _ = game
-    _put(server, red, server.mapdata.capture_point)
+    _put(server, red, server.mapdata.capture_points[1])
     run_ticks(server, 6.0)
     assert server.game_mode.holder is None and _wins(server) == (0, 0)
 
@@ -96,13 +121,13 @@ def test_a_dropped_flag_stays_for_anyone(game, run_ticks):
     flag = server.gs.flags[TEAM_NEUTRAL]
     server.cfg["server"]["flag_return_seconds"] = 1
     server.game_mode._playing = {TEAM_RED}  # so that the round goes on
-    _put(server, red, server.mapdata.neutral_flag_stand)
+    _put(server, red, server.mapdata.flag_stands[0])
     run_ticks(server, 0.3)
-    _put(server, red, (-20.0, 2.0, 0.0))
+    _put(server, red, (-25.0, 0.0, 0.0))
     run_ticks(server, 0.3)
     server._handle_player_death(red, attacker=blue)
     run_ticks(server, 3.0)
-    assert not flag.at_base and flag.carried_by is None and flag.x == pytest.approx(-20.0, abs=0.5)
+    assert not flag.at_base and flag.carried_by is None and flag.x == pytest.approx(-25.0, abs=0.5)
     _put(server, blue, (flag.x, flag.y, flag.z))
     run_ticks(server, 0.3)
     assert flag.carried_by == blue

@@ -78,14 +78,14 @@ Start the server with `python server.py --map skyline` to choose one. Players' g
 | `canyon` | The flag stands on a rock in a canyon. The bridge to it is short and very public |
 | `dockyard` | Rows of containers, with more ways through than anyone can watch |
 
-Four arenas have a capture point, and are played in rounds. Either team can take the flag, and wins the round by holding it at the point for five seconds, or by tagging everyone on the other team. Nobody comes back before the next round, and the first team to win five has won. `server.rounds` in `configs/defaults.json` has the numbers.
+Four arenas have two flags and two capture points, and are played in rounds. Either team can take either flag, and wins the round by holding it at point A or B for five seconds, or by tagging everyone on the other team. Only one flag can be carried at a time: the other is locked until it is dropped, and a dropped one stays where it fell. Nobody comes back before the next round, and the first team to win five has won. `server.rounds` in `configs/defaults.json` has the numbers.
 
-| Arena | |
-|---|---|
-| `crossroads` | Four streets, with the teams, the flag and the capture point at their ends |
-| `carousel` | The point is around a pillar in a round hall with six doors |
-| `bearpit` | The point is at the bottom of a pit, one jump down from a balcony |
-| `stockyard` | The point is somewhere among tall containers |
+| Arena | Point A | Point B |
+|---|---|---|
+| `crossroads` | A hall with a gallery | A yard full of containers |
+| `carousel` | Around a pillar in a round hall with six doors | The hall with a gallery |
+| `bearpit` | At the bottom of a pit, one jump down from a balcony | The round hall |
+| `stockyard` | The yard | The pit |
 
 Green rings are launch pads, and columns of light are portals: step in, and you come out of the one in the same colour. Falling off the arena counts as being tagged, and a flag that falls goes back to its stand.
 

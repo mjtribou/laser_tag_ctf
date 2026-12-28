@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Dict, Mapping, Optional
 
 from game.commander.orders import Job, Lane, Order, Stance, depth_of
-from game.commander.situation import Situation
+from game.commander.situation import Situation, main_flag
 from game.constants import TEAM_RED
 
 CAPTURE = 1.0
@@ -25,11 +25,15 @@ FALL = 0.03
 def flag_standing(match, team: int) -> float:
     """Return how good the flag's position is for a team, from the truth and not what it knows."""
     server = match.server
-    flag = next(iter(server.gs.flags.values()))
+    flag = main_flag(server.gs.flags)
     holder = server.gs.players.get(flag.carried_by) if flag.carried_by is not None else None
     if holder is None:
         return 0.0
     ground = server.commander_desk.ground
+    points = server.mapdata.capture_points
+    if points:  # how near it is to one of them
+        away = min(math.dist((flag.x, flag.y), p[:2]) for p in points)
+        return (1.0 if holder.team == team else -1.0) * (CARRY + HOMEWARD * max(0.0, 1.0 - away / ground.half_width))
     along = ground.seen_by(holder.team, flag.x, flag.y, flag.z)[0]
     home = min(1.0, max(-1.0, -along / (0.5 * ground.length)))
     return (1.0 if holder.team == team else -1.0) * (CARRY + HOMEWARD * home)

@@ -18,8 +18,8 @@ MAPS = sorted((ROOT / "configs" / "maps").glob("*.json"))
 
 
 def other(m, x, y):
-    """Return the matching position on the other team's side: turned half way round, or mirrored if they share a capture point."""
-    return (-x, y) if m.capture_point else (-x, -y)
+    """Return the matching position on the other team's side: turned half way round, or mirrored if they share capture points."""
+    return (-x, y) if m.capture_points else (-x, -y)
 
 
 every_map = pytest.mark.parametrize("path", MAPS, ids=lambda p: p.stem)
@@ -97,21 +97,46 @@ def test_both_teams_have_matching_lookouts_that_can_be_reached(make_server, run_
         assert math.dist(spot, m.red_base) < math.dist(spot, m.blue_base)
 
 
-@pytest.mark.parametrize("path", [p for p in MAPS if json.loads(p.read_text()).get("capture_point")], ids=lambda p: p.stem)
-def test_a_capture_point_has_cover_and_more_than_one_way_in(make_server, path):
+for_rounds = pytest.mark.parametrize("path", [p for p in MAPS if json.loads(p.read_text()).get("capture_points")], ids=lambda p: p.stem)
+
+
+@for_rounds
+@pytest.mark.parametrize("end", [0, 1], ids="AB")
+def test_a_capture_point_has_cover_and_more_than_one_way_in(make_server, path, end):
     server = make_server(map_file=str(path))
     m, ground = server.mapdata, server.commander_desk.ground
-    spot = ground.holding(TEAM_RED)
+    spot, point = ground.holding(TEAM_RED, end), m.capture_points[end]
     assert server.nav.cell_at(spot) in server.nav.reachable
-    assert math.dist(spot[:2], m.capture_point[:2]) < CAPTURE_POINT_RADIUS and abs(spot[2] - m.capture_point[2]) < 1.0
+    assert math.dist(spot[:2], point[:2]) < CAPTURE_POINT_RADIUS and abs(spot[2] - point[2]) < 1.0
     low = (spot[0], spot[1], spot[2] + 0.9)
-    near = [(x, y, z + 1.5) for x, y, z in (n.pos for n in m.nav_nodes) if math.dist((x, y), m.capture_point[:2]) < 20.0]
+    near = [(x, y, z + 1.5) for x, y, z in (n.pos for n in m.nav_nodes) if math.dist((x, y), point[:2]) < 20.0]
     seen = sum(open_between(server.nav.solid, server.nav.cube, eye, low) for eye in near)
     assert seen < 0.45 * len(near), "whoever captures the flag is in full view"
     # The last few metres can be done from several directions.
-    ways = [server.nav.route(m.neutral_flag_stand, m.capture_point, lane) for lane in (-1, 0, 1)]
-    before = [next(s.pos for s in reversed(way) if math.dist(s.pos[:2], m.capture_point[:2]) > 8.0) for way in ways]
+    ways = [server.nav.route(m.flag_stands[1 - end], point, lane) for lane in (-1, 0, 1)]
+    before = [next(s.pos for s in reversed(way) if math.dist(s.pos[:2], point[:2]) > 8.0) for way in ways]
     assert math.dist(before[0], before[2]) > 8.0
+
+
+@for_rounds
+def test_flags_and_points_make_for_a_choice(make_server, path):
+    server = make_server(map_file=str(path))
+    m, nav = server.mapdata, server.nav
+
+    def seconds(a, b):
+        return nav.route_length(a, nav.route(a, b)) / 7.0
+
+    assert len(m.flag_stands) == len(m.capture_points) == 2
+    for end in (0, 1):
+        near, far = (seconds(m.flag_stands[end], m.capture_points[e]) for e in (end, 1 - end))
+        assert 4.0 < near < 7.0 and far > 1.6 * near
+        for base in (m.red_base, m.blue_base):  # someone who sets off at once can be there first
+            assert seconds(base, m.capture_points[end]) < seconds(base, m.flag_stands[end]) + near + 1.0
+    assert seconds(*m.capture_points) > 12.0  # too far to guard both by running back and forth
+    # Nobody sees the other team before getting to a flag, or both flags from their street.
+    solid, cube = server.nav.solid, server.nav.cube
+    west = [(x, y, z + 1.5) for x, y, z in map(nav.point, nav.reachable) if x < -12 and abs(y) < 9][::7]
+    assert not any(open_between(solid, cube, p, (-q[0], q[1], q[2])) for p in west[::3] for q in west[::4])
 
 
 @pytest.mark.parametrize("name", make_arenas.ARENAS)
