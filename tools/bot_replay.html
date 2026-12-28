@@ -58,6 +58,7 @@ footer button, footer select { background:#2a2f42; border:1px solid var(--line);
   nav, aside { grid-area:panel; width:auto; height:42dvh; border:0; border-top:1px solid var(--line); }
   footer { flex-wrap:wrap; justify-content:space-between; } #track { order:-2; flex-basis:60%; } #clock { order:-1; }
 }
+#list > a { display:block; padding:8px 10px; margin-bottom:8px; color:inherit; }
 </style>
 </head>
 <body>
@@ -105,6 +106,8 @@ function script(src, failed) {
 }
 // Each file of data calls one of these. Scripts, unlike fetch, also load when the page is opened straight from disk.
 window.listReplays = list => {
+  // A page about training may be kept here as well, see training/report.py
+  if (location.protocol.startsWith('http')) fetch('training.json', {method:'HEAD'}).then(r => { if (r.ok) { const a = make('a', 'Commander training'); a.href = 'training.html'; $('list').prepend(a); } }).catch(() => {});
   // Replays from before the list have no game version. Some are of arenas that are gone.
   for (const [heading, belongs] of [['Learning league', e => e.code && e.kind === 'league'], ['Matches', e => e.code && e.kind === 'match'], ['Scenarios', e => e.code && e.kind === 'scenario'], ['Older versions', e => !e.code]]) {
     const entries = list.filter(belongs); if (!entries.length) continue;
