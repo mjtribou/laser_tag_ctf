@@ -89,24 +89,28 @@ def note(team, start, end, hit, age=0.0):
     draw(team, start, end, hit, age)
 
 
-def note_decided():
-    for beam in (app.client.state or {}).get("beams", []):
+def note_decided(snapshot):
+    """Look at every update, as several can arrive between two slow frames."""
+    for beam in snapshot.get("beams", []):
         if beam["owner"] == app.client.pid:
             decided.setdefault(beam["t"], (beam["ex"], beam["ey"], beam["ez"]))
+    insert_snapshot(snapshot)
 
 
+insert_snapshot = app._insert_snapshot
+app._insert_snapshot = note_decided
 app.tracers.fire = note
 shots = me()["shots"]
 out["blaster_shown"] = app.blaster_view is not None and app.blaster_view.visible
 keyboard.buttonDown(MouseButton.one())
 keyboard.buttonDown(w_key)  # moving, so that shots stray more
 out["fired"] = run_until(lambda: me()["shots"] < shots)
-run_until(lambda: note_decided(), 0.7)
+run_until(lambda: False, 0.7)
 keyboard.buttonUp(w_key)  # before running off the edge
 # Through the end of a magazine and into the next.
-run_until(lambda: note_decided() or len(decided) >= shots + 3, 12)
+run_until(lambda: len(decided) >= shots + 3, 12)
 keyboard.buttonUp(MouseButton.one())
-run_until(lambda: note_decided(), 0.7)
+run_until(lambda: False, 0.7)
 out["shots_drawn"], out["shots_decided"] = len(drawn), len(decided)
 out["tracer_errors"] = [
     sum((a - b) ** 2 for a, b in zip(mine[0], real)) ** 0.5 for mine, real in zip(drawn, decided.values())
