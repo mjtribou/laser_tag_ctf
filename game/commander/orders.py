@@ -2,6 +2,7 @@
 
 Everything is seen from the team's own side: its base is at the back, the enemy
 ahead, and left is left when facing them. So a commander plays red and blue alike.
+Where the way from base to base bends, so do lanes and depths.
 """
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ from dataclasses import dataclass
 from enum import IntEnum
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
+from game.arena_path import ArenaPath
 from game.constants import TEAM_RED
 
 Point = Tuple[float, float, float]
@@ -80,15 +82,17 @@ class Ground:
 
     def __init__(self, nav, red_base: Sequence[float], blue_base: Sequence[float], flag: Sequence[float], cover: Iterable[Sequence[float]]) -> None:
         self.nav = nav
-        self.length = math.dist(red_base[:2], blue_base[:2])
-        self.half_width = max((abs(y + 0.5) for _, y, _ in nav.reachable), default=10.0) * nav.cube
+        width = max((abs(y + 0.5) for _, y, _ in nav.reachable), default=10.0) * nav.cube
+        self.path = nav.path or ArenaPath((red_base, blue_base), width)
+        self.length, self.half_width = self.path.length, self.path.half_width
         self.flag = tuple(flag)
         self._centres: List[Point] = []
         self._spots: List[List[Point]] = []
         cover = [tuple(p) for p in cover]
         for number in range(PLACES):
-            x = red_base[0] + (blue_base[0] - red_base[0]) * DEPTH_SHARES[depth_of(number)]
-            y = (1 - lane_of(number)) * LANE_REACH * self.half_width  # left is +y for red, who faces +x
+            along = DEPTH_SHARES[depth_of(number)] * self.length
+            left = (1 - lane_of(number)) * LANE_REACH * self.half_width
+            x, y = self.path.point(along, left)
             near = sorted(cover, key=lambda p: math.dist(p[:2], (x, y)))
             reach = max(8.0, 0.11 * self.length)
             spots: List[Point] = []
@@ -101,7 +105,7 @@ class Ground:
                 cell = nav.nearest((x, y, 0.0), reach=20)
                 spots = [nav.point(cell) if cell is not None else tuple(red_base)]
             self._spots.append(spots)
-            self._centres.append((x, y, spots[0][2]))
+            self._centres.append((along - 0.5 * self.length, left, spots[0][2]))
 
     @staticmethod
     def side(team: int) -> int:
@@ -115,11 +119,20 @@ class Ground:
         return s * x, s * y, z
 
     def centre(self, number: int) -> Point:
-        """Return the middle of a place, from the team's own side."""
+        """Return the middle of a place, as commanders see it."""
         return self._centres[number]
 
+    def seen_by(self, team: int, x: float, y: float, z: float) -> Point:
+        """Return a position as the team's commander sees it: metres past the middle of the way, metres to the left, and height.
+
+        However the arena bends, a commander sees a straight one.
+        """
+        s = self.side(team)
+        along, left = self.path.locate(s * x, s * y)
+        return along - 0.5 * self.length, left, z
+
     def nearest_place(self, x: float, y: float) -> int:
-        """Return the place around a position given from the team's own side."""
+        """Return the place around a position, as commanders see it."""
         return min(range(PLACES), key=lambda n: math.dist((x, y), self._centres[n][:2]))
 
 

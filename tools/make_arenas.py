@@ -19,7 +19,7 @@ import random
 import sys
 import tempfile
 from pathlib import Path
-from typing import Callable, Dict, List, Tuple
+from typing import Callable, Dict, List, Sequence, Tuple
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -36,10 +36,12 @@ NAV_NODES = 110  # tactical points for the bots
 
 
 class Arena:
-    def __init__(self, name: str, about: str, base: Tuple[float, float, float], flag: Tuple[float, float, float], reach: int = 50, nav_nodes: int = NAV_NODES) -> None:
+    def __init__(self, name: str, about: str, base: Tuple[float, float, float], flag: Tuple[float, float, float], reach: int = 50, nav_nodes: int = NAV_NODES,
+                 path: Sequence[Tuple[float, float]] = (), path_width: float = 0.0) -> None:
         self.name, self.about, self.base, self.flag = name, about, base, flag
         self.reach = reach  # how far from the middle ``where`` looks
         self.nav_nodes = nav_nodes
+        self.path, self.path_width = list(path), path_width  # for an arena that bends; the width is half of it
         self.cells: Dict[Tuple[int, int, int], int] = {}
         self.pads: List[dict] = []
         self.portals: List[dict] = []
@@ -87,6 +89,17 @@ class Arena:
                 cx, cy = x + dx * i + abs(dy) * w, y + dy * i + abs(dx) * w
                 self.box(cx, cx + 1, cy, cy + 1, z, z + i // depth + 1, look)
 
+    def rooms(self, areas: Sequence[Tuple[int, int, int, int]], height: int, look=PANEL) -> None:
+        """Lay a floor over rectangles (x0, x1, y0, y1) that run into each other, with a wall around them all."""
+        inside = {(x, y) for x0, x1, y0, y1 in areas for x in range(x0, x1) for y in range(y0, y1)}
+        inside |= {(-1 - x, -1 - y) for x, y in inside}
+        for x, y in inside:
+            for z in (-2, -1):
+                self._put(x, y, z, FLOOR)
+            if any((x + dx, y + dy) not in inside for dx in (-1, 0, 1) for dy in (-1, 0, 1)):
+                for z in range(height):
+                    self._put(x, y, z, look)
+
     # ---------- Features ----------
     def pad(self, x: int, y: int, z: int, speed: float) -> None:
         for px, py in ((x + 0.5, y + 0.5), (-x - 0.5, -y - 0.5)):
@@ -112,6 +125,7 @@ class Arena:
             "version": 1, "name": self.name, "about": self.about, "bounds": reach, "cube_size": 1, "agent_radius": 0.5,
             "red_base": [bx, by, bz], "blue_base": [-bx, -by, bz], "neutral_flag_stand": list(self.flag),
             "pads": self.pads, "portals": self.portals, "blocks": blocks,
+            **({"path": {"points": [list(p) for p in self.path], "half_width": self.path_width}} if self.path else {}),
         }
 
 
@@ -413,7 +427,128 @@ def frontier() -> Arena:
     return a
 
 
-ARENAS = {f.__name__: f for f in (reactor, skyline, ziggurat, pinball, trench, warp_works, frontier)}
+def switchback() -> Arena:
+    a = Arena(
+        "Switchback",
+        "Down one street, round the corner, and back the other way. Nobody sees far, except from the top of the corner posts.",
+        base=(-82, 33, 0), flag=(0, 0, 1), reach=95, nav_nodes=240,
+        path=((-82, 33), (0, 33), (0, -33), (82, -33)), path_width=15,
+    )
+    a.rooms([(-92, 15, 18, 48), (-15, 15, -20, 20), (-48, -42, 1, 20), (-48, -13, 1, 7)], 6)
+    # The street from the base, with its gate
+    a.box(-68, -67, 19, 47, 0, 5, TECH)
+    for y0, y1 in ((20, 25), (30, 35), (41, 46)):
+        a.box(-68, -67, y0, y1, 0, 4, None)
+    a.box(-76, -75, 28, 38, 0, 3, PANEL)
+    a.box(-57, -56, 25, 38, 0, 4, PANEL)
+    a.box(-38, -37, 19, 31, 0, 4, PANEL)
+    a.box(-27, -26, 29, 42, 0, 4, TECH)
+    a.stairs(-65, 43, 1, 0, 4, 0, 4)  # a walkway along the outer wall, open underneath
+    a.box(-57, -18, 43, 47, 3, 4, FLOOR)
+    for x in (-50, -42, -31, -20):
+        a.box(x, x + 1, 43, 44, 0, 3, TECH)
+    for x in (-47, -29):
+        a.box(x, x + 5, 43, 44, 4, 5, CRATE)
+    for x, y in ((-62, 28), (-61, 38), (-50, 22), (-46, 33), (-33, 36), (-32, 23), (-20, 22), (-19, 34)):
+        a.box(x, x + 2, y, y + 2, 0, 2, CRATE)
+    # The corner, and its post
+    a.box(-3, 3, 30, 36, 0, 5, TECH)
+    a.pad(8, 32, 0, 12)
+    a.box(-9, -8, 21, 27, 0, 3, PANEL)
+    a.box(6, 11, 42, 43, 0, 3, PANEL)
+    a.box(8, 10, 23, 25, 0, 2, CRATE)
+    # The cross street, with the flag in the middle of it
+    a.box(-14, -4, 13, 14, 0, 4, PANEL)
+    a.box(5, 14, 10, 11, 0, 3, TECH)
+    a.box(-11, -8, 2, 6, 0, 2, CRATE)  # in front of the back alley
+    a.box(3, 5, 4, 6, 0, 2, CRATE)
+    a.disc(0, 0, 0, 2.5, 0, 1, TECH)
+    return a
+
+
+def canyon() -> Arena:
+    a = Arena(
+        "Canyon",
+        "The flag stands on a rock in a canyon. The bridge to it is short and very public. The far bridges are neither.",
+        base=(-106, 0, 0), flag=(0, 0, 0), reach=115, nav_nodes=240,
+    )
+    a.box(-115, -13, -35, 35, -6, 0, PANEL)
+    a.box(-115, -13, -35, 35, -1, 0, FLOOR)
+    a.where(lambda x, y: x < -13 and (x < -114 or abs(y) > 34) and abs(y) < 35, 0, 5, PANEL)
+    # The rock, the bridges and the stepping stones
+    a.disc(0, 0, 0, 8, -6, 0, FLOOR)
+    a.box(-14, -6, -2, 2, -1, 0, TECH)
+    a.box(-14, 14, 22, 26, -1, 0, TECH)
+    a.disc(0, 18, 0, 1.6, -4, 0, CRATE)
+    a.disc(0, 12.5, 0, 1.6, -4, 0, CRATE)
+    a.box(-5, -4, -4, 1, 0, 3, CRATE)
+    a.box(-3, 1, 5, 6, 0, 2, CRATE)
+    a.box(-2, 3, 22, 23, 0, 1, CRATE)
+    # A dry gully across the plateau, with bridges and a way through below
+    a.box(-68, -57, -34, 34, -4, 0, None)
+    a.box(-68, -57, -34, 34, -5, -4, FLOOR)
+    for y in (-24, -2, 19):
+        a.box(-68, -57, y, y + 4, -1, 0, TECH)
+    a.stairs(-62, -12, -1, 0, 4, -4, 4)
+    a.stairs(-63, 9, 1, 0, 4, -4, 4)
+    a.box(-64, -61, -31, -28, -4, -2, CRATE)
+    a.box(-64, -61, 28, 31, -4, -2, CRATE)
+    # Strongholds
+    a.box(-96, -95, -34, 34, 0, 5, TECH)
+    for y0, y1 in ((-3, 3), (-26, -20), (19, 25)):
+        a.box(-96, -95, y0, y1, 0, 4, None)
+    a.box(-101, -100, -5, 5, 0, 3, PANEL)
+    # Cover on the plateau, near and far
+    for x, y0, y1, h in ((-86, -14, 0, 4), (-78, 4, 18, 4), (-84, 22, 30, 3), (-76, -30, -20, 3), (-50, -8, 8, 4), (-42, 12, 24, 4),
+                         (-42, -26, -14, 4), (-30, -6, 2, 3), (-32, 26, 33, 3), (-33, -33, -27, 3)):
+        a.box(x, x + 1, y0, y1, 0, h, PANEL)
+    for x, y in ((-88, 10), (-82, -10), (-73, -4), (-53, 18), (-53, -22), (-46, -30), (-38, 4), (-36, -20), (-25, 14), (-24, -14)):
+        a.box(x, x + 2, y, y + 2, 0, 2, CRATE)
+    for y0, y1 in ((-14, -6), (6, 14), (-32, -28)):  # parapet on the rim
+        a.box(-16, -15, y0, y1, 0, 2, CRATE)
+    a.box(-28, -22, -4 + 24, 28, 0, 3, TECH)  # a rock to climb, looking out over the bridges
+    a.stairs(-34, 21, 1, 0, 4, 0, 3)
+    return a
+
+
+def dockyard() -> Arena:
+    a = Arena(
+        "Dockyard",
+        "Rows and rows of containers, and more ways through than anyone can watch. Climb on top to see over them, and to be seen.",
+        base=(-92, 0, 0), flag=(0, 0, 0), reach=102, nav_nodes=240,
+    )
+    a.box(-102, 102, -45, 45, -2, 0, FLOOR)
+    a.where(lambda x, y: (abs(x) > 101 or abs(y) > 44) and abs(x) < 102 and abs(y) < 45, 0, 6, PANEL)
+    looks = (PANEL, TECH, CRATE)
+    for i, x in enumerate(range(-80, -15, 13)):
+        for j, y in enumerate(range(-40, 36, 12)):
+            kind, look = (i * 2 + j * 3) % 5, looks[(i + j) % 3]
+            if kind == 0:  # along the arena
+                a.box(x, x + 8, y + 2, y + 5, 0, 3, look)
+            elif kind == 1:  # across it
+                a.box(x + 2, x + 5, y, y + 8, 0, 3, look)
+            elif kind == 2:  # one to climb
+                a.box(x + 1, x + 9, y + 3, y + 6, 0, 3, look)
+                a.box(x, x + 1, y + 3, y + 6, 0, 2, CRATE)
+                a.box(x - 1, x, y + 3, y + 6, 0, 1, CRATE)
+            elif kind == 3:  # two high
+                a.box(x + 2, x + 5, y + 1, y + 9, 0, 6, look)
+            else:  # loose crates
+                a.box(x + 1, x + 3, y + 2, y + 4, 0, 2, CRATE)
+                a.box(x + 5, x + 7, y + 5, y + 7, 0, 1, CRATE)
+    # The square in the middle
+    a.box(-11, -10, -7, 3, 0, 3, PANEL)
+    a.box(-6, 1, 9, 10, 0, 2, CRATE)
+    a.box(-4, -2, 3, 5, 0, 1, CRATE)
+    for y in (20, 34):
+        a.box(-6, 2, y, y + 3, 0, 3, TECH)
+    a.disc(0, 0, 0, 1.6, -1, 0, TECH)
+    return a
+
+
+ARENAS = {f.__name__: f for f in (
+    reactor, skyline, ziggurat, pinball, trench, warp_works, frontier, switchback, canyon, dockyard,
+)}
 
 
 OPPOSITE = {"N": "S", "S": "N", "E": "W", "W": "E", "north": "south", "south": "north", "east": "west", "west": "east",
@@ -452,7 +587,7 @@ def add_tactical_points(path: Path, count: int = NAV_NODES) -> None:
     data = json.loads(path.read_text())
     mapdata = load_from_file(str(path))
     solid = {tuple(round(p - 0.5) for p in block.pos) for block in mapdata.blocks}
-    nav = SurfaceNav(solid, 1.0, mapdata.pads, mapdata.portals)
+    nav = SurfaceNav(solid, 1.0, mapdata.pads, mapdata.portals, path=mapdata.path)
     nav.limit_to((mapdata.red_base, mapdata.blue_base))
     nodes = [
         n for n in build_nav_graph(path)["nodes"]
