@@ -92,9 +92,14 @@ Every player gets a hat in their team's colours: `ballcap`, `top_hat`, `headband
 Both take a `type` and a `skin`, and `any` leaves the choice to the game. Shapes and skins are made by `tools/make_hat_textures.py`; run it again after editing (it takes about 20 seconds).
 
 ### Watching bots
-`python tools/bot_replay.py` plays a bot match without the game client and saves a top-down replay page in `replays/`. Open it in a browser to play, pause and scrub, and click a bot to see its job, path and the options it weighed up. Useful options:
+`python tools/bot_replay.py` plays a bot match without the game client and adds a top-down replay to `replays/`. Open `replays/index.html` in a browser, on a computer or a phone, and pick a replay from the list. Play, pause and scrub, and pick a bot to see its job, path and the options it weighed up. Useful options:
+- `--all`: record every arena and scenario
 - `--scenario escort_home`: play a set-up situation from `configs/scenarios/` instead of a full match. Copy one of those files to make your own
 - `--map`, `--seconds`, `--seed`: choose the match. The same seed always gives the same match, so you can compare before and after a change
+- `--name before`: keep a replay beside others made with the same options, instead of replacing them
+- `--refresh`: bring the page up to date without recording anything
+
+To link to a moment: `index.html#replay=skyline_seed1&t=20&player=BotR1`.
 
 ### Map authoring
 Besides `blocks`, a map can have `pads`, such as `{"pos": [4, 0, 0], "speed": 10}` (10 lifts a player about 5 m), and `portals`, such as `{"a": [-20, 0, 0], "b": [20, 0, 4]}`. Positions are at floor height.
