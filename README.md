@@ -73,6 +73,7 @@ Start the server with `python server.py --map skyline` to choose one. Players' g
 | `pinball` | Weave between the bumpers, or take a pad to the upper deck. Side lanes shoot you across the table |
 | `trench` | The flag sits at the bottom of a canyon. Dropping in is easy, getting out is not |
 | `warp_works` | Sealed halls joined by portals |
+| `frontier` | The long one: 200 m between the bases, so being tagged costs you a 15-second run. Take the road, the canal or the ridge to a fort in the middle |
 
 Green rings are launch pads, and columns of light are portals: step in, and you come out of the one in the same colour. Falling off the arena counts as being tagged, and a flag that falls goes back to its stand.
 

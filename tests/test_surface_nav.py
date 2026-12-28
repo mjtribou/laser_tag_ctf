@@ -1,6 +1,8 @@
 """Finding routes over ledges, gaps, launch pads and portals."""
+import math
 from types import SimpleNamespace
 
+from game import surface_nav
 from game.bot_movement import RouteFollower
 from game.surface_nav import SurfaceNav
 
@@ -99,3 +101,48 @@ def test_only_one_bot_searches_at_a_time():
     nav = SurfaceNav(_floor(0, 10))
     assert nav.take_turn(5.0) and not nav.take_turn(5.0) and not nav.take_turn(5.005)
     assert nav.take_turn(5.0 + 1 / 60)
+
+
+def _big_hall():
+    """A floor with walls across it, large enough that searches take several turns."""
+    walls = {(x, y, z) for x in range(10, 150, 20) for y in range(60) if (y // 10 + x // 20) % 3 for z in range(3)}
+    return SurfaceNav(_floor(0, 160, 0, 60) | walls)
+
+
+def test_long_searches_are_spread_over_ticks(monkeypatch):
+    monkeypatch.setattr(surface_nav, "TURN_CELLS", 100)
+    nav, now = _big_hall(), 100.0
+    goal = (155.5, 30.5, 0)
+    follower = RouteFollower()
+    follower.nav, follower.lane = nav, 1
+    me = SimpleNamespace(x=2.5, y=30.5, z=0.9, vz=0.0, on_ground=True)
+    follower.set_goal(me, goal, now)
+    assert follower.steps == [] and follower.steer(me, now) == (0.0, 0.0, False)  # still looking
+    ticks = 0
+    while not follower.steps:
+        now += 1 / 60
+        ticks += 1
+        follower.steer(me, now)
+        assert ticks < 60
+    assert ticks > 1
+    assert follower.steps[:-1] == _big_hall().route((2.5, 30.5, 0), goal, 1)
+    # While looking for the next route, the old one still counts.
+    follower.set_goal(me, (155.5, 2.5, 0), now + 5)
+    assert follower.goal == goal and follower.steer(me, now + 5)[:2] != (0.0, 0.0)
+    follower.new_life()
+    assert follower.steps == [] and follower._search is None
+
+
+def test_ways_home_are_ready_and_no_longer_than_a_search():
+    base, away = (2.5, 30.5, 0), (155.5, 12.5, 0)
+    searched, ready = _big_hall(), _big_hall()
+    ready.limit_to([base])
+    for lane in (-1, 0, 1):
+        try:
+            next(ready.search(away, base, lane))
+            raise AssertionError("a way home should not need searching for")
+        except StopIteration as found:
+            home = found.value
+        assert home and math.dist(home[-1].pos, base) < 0.1
+    assert ready.route_length(away, ready.route(away, base)) <= searched.route_length(away, searched.route(away, base)) + 1.0
+    assert ready.route(base, base) == []

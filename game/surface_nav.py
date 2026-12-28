@@ -9,7 +9,7 @@ from __future__ import annotations
 import heapq
 import math
 from collections import OrderedDict
-from typing import Dict, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
+from typing import Dict, Generator, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 Cell = Tuple[int, int, int]  # x, y, and the height of the floor stood on
 Point = Tuple[float, float, float]
@@ -26,7 +26,8 @@ LANE_HALF_WIDTH = 0.3
 LANE_PULL = 4.0
 # Above 1, searches head for the goal more directly, for a slightly longer route.
 EAGERNESS = 1.3
-SEARCH_GAP = 0.012  # seconds between searches, so that no tick has to do two
+SEARCH_GAP = 0.012  # seconds between turns at searching, so that no tick has to do two
+TURN_CELLS = 1500  # places looked at in one turn, about 5 ms; long searches take several
 
 
 class Step(NamedTuple):
@@ -69,10 +70,16 @@ class SurfaceNav:
         self._searched_at = -math.inf
         self._links: List[List[Tuple[int, float, str]]] = []  # filled in by _prepare
         self._routes: "OrderedDict[Tuple[Cell, Cell, int], List[Step]]" = OrderedDict()
+        # For each base and lane, the best next move from everywhere.
+        self._ways_home: Dict[Tuple[Cell, int], List[Optional[Tuple[int, str]]]] = {}
 
     def limit_to(self, starts: Iterable[Sequence[float]]) -> None:
-        """Only treat places that can be reached from ``starts`` as destinations."""
-        todo = [cell for cell in (self.nearest(s) for s in starts) if cell is not None]
+        """Only treat places that can be reached from ``starts`` as destinations.
+
+        Also works out the ways back to each start, as they are asked for all the time.
+        """
+        homes = [cell for cell in (self.nearest(s) for s in starts) if cell is not None]
+        todo = list(homes)
         seen = set(todo)
         while todo:
             for cell, _, _ in self.moves(todo.pop()):
@@ -82,6 +89,7 @@ class SurfaceNav:
                     todo.append(cell)
         self._reachable = seen
         self._prepare()
+        self._find_ways_home(homes)
 
     @property
     def reachable(self) -> Set[Cell]:
@@ -234,19 +242,69 @@ class SurfaceNav:
         Positions are at floor height. ``lane`` is -1 or 1 to prefer going round
         by the low-y or high-y side of the arena, or 0 for the quickest way.
         """
+        search = self.search(start, goal, lane)
+        while True:
+            try:
+                next(search)
+            except StopIteration as found:
+                return found.value
+
+    def search(self, start: Sequence[float], goal: Sequence[float], lane: int = 0) -> Generator[None, None, List[Step]]:
+        """Like ``route``, but pauses after every turn's worth of work."""
         a, b = self.nearest(start), self.nearest(goal)
         if a is None or b is None:
             return []
         key = (a, b, lane)
-        if key not in self._routes:
-            self._routes[key] = self._search(a, b, lane)
+        steps = self._routes.get(key)
+        if steps is None:
+            if (b, lane) in self._ways_home:
+                steps = self._smooth(a, self._way_home(a, b, lane))
+            else:
+                steps = yield from self._search(a, b, lane)
+            self._routes[key] = steps
             if len(self._routes) > 512:
                 self._routes.popitem(last=False)
         self._routes.move_to_end(key)
-        return self._routes[key]
+        return steps
+
+    def _find_ways_home(self, homes: Iterable[Cell]) -> None:
+        """Search backwards from each base, once, to know the best move from every place."""
+        into: List[List[Tuple[int, float, str]]] = [[] for _ in self._ids]
+        for here, links in enumerate(self._links):
+            for after, cost, kind in links:
+                into[after].append((here, cost, kind))
+        for home in homes:
+            for lane, dearer in self._lane_costs.items():
+                best = [math.inf] * len(into)
+                onward: List[Optional[Tuple[int, str]]] = [None] * len(into)
+                last = self._index[home]
+                best[last] = 0.0
+                queue = [(0.0, last)]
+                while queue:
+                    left, here = heapq.heappop(queue)
+                    if left > best[here]:
+                        continue
+                    for before, cost, kind in into[here]:
+                        total = left + cost * dearer[before]
+                        if total < best[before]:
+                            best[before] = total
+                            onward[before] = (here, kind)
+                            heapq.heappush(queue, (total, before))
+                self._ways_home[home, lane] = onward
+
+    def _way_home(self, start: Cell, home: Cell, lane: int) -> List[Tuple[Cell, str]]:
+        onward = self._ways_home[home, lane]
+        legs, here, last = [], self._index[start], self._index[home]
+        while here != last:
+            move = onward[here]
+            if move is None:
+                return []
+            here, kind = move
+            legs.append((self._ids[here], kind))
+        return legs
 
     def take_turn(self, now: float) -> bool:
-        """Return True if a bot may search now. If not, it should try again on its next think."""
+        """Return True if a bot may search now, or carry on searching. If not, it should ask again later."""
         if 0.0 <= now - self._searched_at < SEARCH_GAP:
             return False
         self._searched_at = now
@@ -280,7 +338,7 @@ class SurfaceNav:
                     links.append((index[out], cost, "portal"))
             self._links.append(links)
 
-    def _search(self, start: Cell, goal: Cell, lane: int = 0) -> List[Step]:
+    def _search(self, start: Cell, goal: Cell, lane: int = 0) -> Generator[None, None, List[Step]]:
         if not self._links:
             self._prepare()
         first, last = self._index[start], self._index[goal]
@@ -295,6 +353,7 @@ class SurfaceNav:
         done = bytearray(len(links))
         best[first] = 0.0
         queue = [(0.0, first)]
+        turn = TURN_CELLS
         while queue:
             _, here = pop(queue)
             if here == last:
@@ -302,6 +361,10 @@ class SurfaceNav:
             if done[here]:
                 continue
             done[here] = 1
+            turn -= 1
+            if not turn:
+                turn = TURN_CELLS
+                yield
             so_far, dearer = best[here], lane_cost[here]
             for after, cost, kind in links[here]:
                 total = so_far + cost * dearer
