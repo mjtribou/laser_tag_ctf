@@ -134,15 +134,13 @@ class Match:
         return self.result
 
     def _counts(self) -> Dict[str, Tuple[int, int]]:
-        def total(what) -> Tuple[int, int]:
-            return tuple(sum(what(p) for p in self.server.gs.players.values() if p.team == t) for t in TEAMS)
-
-        return {
-            "capture": tuple(self.server.gs.teams[t].captures for t in TEAMS),
-            "tag": total(lambda p: p.tags),
-            "out": total(lambda p: p.outs),
-            "carry": total(lambda p: p.carrying_flag is not None),
-        }
+        tags, outs, carry = [0, 0], [0, 0], [0, 0]
+        for p in self.server.gs.players.values():
+            i = TEAMS.index(p.team)
+            tags[i] += p.tags
+            outs[i] += p.outs
+            carry[i] += p.carrying_flag is not None
+        return {"capture": tuple(self.server.gs.teams[t].captures for t in TEAMS), "tag": tuple(tags), "out": tuple(outs), "carry": tuple(carry)}
 
     def _note_events(self) -> None:
         now, was = self._counts(), self._was

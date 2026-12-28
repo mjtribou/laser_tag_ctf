@@ -1255,11 +1255,6 @@ class LaserTagServer:
                 for name in free[:per_team - len(members)]:
                     self.add_player(name=name, is_bot=True, team=team)
 
-    def _bot_rank(self, pid: int, blue_first: bool) -> Tuple[int, int]:
-        """Return a bot's number within its team, and then which team goes first."""
-        team = self.gs.players[pid].team
-        return sum(other < pid and self.gs.players[other].team == team for other in self.bot_brains), team if not blue_first else -team
-
     def _update_bots(self):
         THINK_HZ = 10.0
         THINK_DT = 1.0 / THINK_HZ
@@ -1311,11 +1306,12 @@ class LaserTagServer:
 
         # Whoever comes first gets to look for a way first, so it is up to chance which team that is.
         blue_first = random.random() < 0.5
-        for pid, brain in sorted(self.bot_brains.items(), key=lambda b: self._bot_rank(b[0], blue_first)):
+        rank = {pid: i for bots in team_to_bots.values() for i, pid in enumerate(sorted(bots))}  # a bot's number within its team
+        for pid, brain in sorted(self.bot_brains.items(), key=lambda b: (rank[b[0]], (self.gs.players[b[0]].team == TEAM_BLUE) != blue_first)):
             # Spread their thinking out, but alike for both teams
             nxt = getattr(brain, "_next_think_t", None)
             if nxt is None:
-                jitter = (self._bot_rank(pid, False)[0] % 5) / 5.0 * THINK_DT
+                jitter = (rank[pid] % 5) / 5.0 * THINK_DT
                 brain._next_think_t = tnow + jitter
                 # seed a benign last input so bots stay idle until first think
                 brain._last_inputs = {
