@@ -28,7 +28,7 @@ def open_between(solid: Set[Tuple[int, int, int]], cube: float, a: Point, b: Poi
     length = math.dist(a, b)
     if length < 1e-6:
         return True
-    direction = tuple((q - p) / length for p, q in zip(a, b))
+    direction = ((b[0] - a[0]) / length, (b[1] - a[1]) / length, (b[2] - a[2]) / length)
     return distance_to_wall(solid, cube, a, direction, length) is None
 
 
@@ -45,11 +45,20 @@ def body_points(eye: Point, target: Any) -> Tuple[Point, ...]:
 
 def in_view(eye: Point, yaw: float, pitch: float, point: Point, fov: Tuple[float, float]) -> bool:
     """Return True if a point is within the field of view, given as width and height in radians."""
-    dx, dy, dz = (p - e for p, e in zip(point, eye))
-    away = math.hypot(dx, dy)
+    dx, dy = point[0] - eye[0], point[1] - eye[1]
     turn = math.atan2(-dx, dy) - yaw
     turn = (turn + math.pi) % (2.0 * math.pi) - math.pi
-    return abs(turn) <= 0.5 * fov[0] and abs(math.atan2(dz, away) - pitch) <= 0.5 * fov[1]
+    return abs(turn) <= 0.5 * fov[0] and abs(math.atan2(point[2] - eye[2], math.hypot(dx, dy)) - pitch) <= 0.5 * fov[1]
+
+
+def _far_outside(eye: Point, yaw: float, target: Any, width: float) -> bool:
+    """Return True if a robot is so far to the side that no part of it can be in view."""
+    dx, dy = target.x - eye[0], target.y - eye[1]
+    away = math.hypot(dx, dy)
+    if away < PLAYER_RADIUS:
+        return False
+    turn = (math.atan2(-dx, dy) - yaw + math.pi) % (2.0 * math.pi) - math.pi
+    return abs(turn) > 0.5 * width + 1.6 * PLAYER_RADIUS / away  # more than half its width, seen from there
 
 
 def visible_part(me: Any, target: Any, clear: Clear, fov: Optional[Tuple[float, float]] = None) -> Optional[Point]:
@@ -59,6 +68,8 @@ def visible_part(me: Any, target: Any, clear: Clear, fov: Optional[Tuple[float, 
     ``fov``, returns what could be seen by turning round.
     """
     eye = eye_of(me)
+    if fov is not None and _far_outside(eye, me.yaw_rad, target, fov[0]):
+        return None
     for point in body_points(eye, target):
         if (fov is None or in_view(eye, me.yaw_rad, me.pitch_rad, point, fov)) and clear(eye, point):
             return point

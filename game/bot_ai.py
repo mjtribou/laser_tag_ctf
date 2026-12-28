@@ -493,6 +493,7 @@ class AStarBotBrain:
         self._steady = False
         self._glance = random.uniform(0.0, 2.0 * math.pi)
         self.order: Optional[Order] = None  # from the team's commander; without one, bots choose for themselves
+        self._told = ""  # the order in words
         self._order_turn = 0  # among bots with the same order
         self._ground: Optional[Ground] = None
         self.hands = Hands(skill, gameplay) if gameplay is not None else None  # for grenades, if it may use them
@@ -772,6 +773,7 @@ class AStarBotBrain:
     def follow(self, order: Order, turn: int, ground: Ground) -> None:
         """Take an order from the team's commander."""
         self.order, self._order_turn, self._ground = order, turn, ground
+        self._told = ground.tell(order)
 
     def _follow_order(self, ctx: BotContext) -> BotDecision:
         order, me = self.order, ctx.me
@@ -827,13 +829,13 @@ class AStarBotBrain:
         ways_in = self._ground.ways_in(self.team, end)
         eye = ways_in[int(ctx.now / 1.6) % len(ways_in)] if ways_in else None
         decision = BotDecision("hold_point", 100.0, spot, focus=eye,
-                               metadata={"tactic": "hold", "order": self._ground.tell(self.order)})
+                               metadata={"tactic": "hold", "order": self._told})
         decision.crouch = True
         return decision
 
     def _as_ordered(self, name: str, target, focus=None, rush: bool = False) -> BotDecision:
         steady = self.order.stance is not Stance.RUSH and not rush
-        return BotDecision(name, 100.0, tuple(target), focus=focus, metadata={"tactic": "hold" if steady else name, "order": self._ground.tell(self.order)})
+        return BotDecision(name, 100.0, tuple(target), focus=focus, metadata={"tactic": "hold" if steady else name, "order": self._told})
 
     def _go_there(self, ctx: BotContext, order: Order) -> BotDecision:
         spot = self._ground.spot(self.team, order.place, self._order_turn)
@@ -1524,7 +1526,8 @@ class AStarBotBrain:
 
     def _angles_to(self, me, point: Sequence[float]) -> Tuple[Optional[float], float]:
         """Return the yaw and pitch that look at a point, as well as this bot can. There is no yaw to one straight above."""
-        dx, dy, dz = (p - e for p, e in zip(point, eye_of(me)))
+        eye = eye_of(me)
+        dx, dy, dz = point[0] - eye[0], point[1] - eye[1], point[2] - eye[2]
         away = math.hypot(dx, dy)
         return (math.atan2(-dx, dy) + self._stray[0] if away > 1e-6 else None), math.atan2(dz, away) + self._stray[1]
 

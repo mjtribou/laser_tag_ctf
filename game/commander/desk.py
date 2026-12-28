@@ -77,8 +77,9 @@ class CommanderDesk:
         if self._ground is None:
             m = self._server.mapdata
             cover = [n.pos for n in (m.nav_nodes or ()) if "cover" in getattr(n, "tags", ())]
-            self._ground = PointGround(self._server.nav, m, cover) if self._rounds else Ground(
-                self._server.nav, m.red_base, m.blue_base, m.neutral_flag_stand, cover)
+            nav = self._server.nav
+            self._ground = nav.make_once(lambda: PointGround(nav, m, cover) if self._rounds else Ground(
+                nav, m.red_base, m.blue_base, m.neutral_flag_stand, cover))
         return self._ground
 
     def due(self, team: int, now: float) -> bool:
@@ -86,9 +87,10 @@ class CommanderDesk:
         self._notice_flag()
         if self.commanders[team] is None or not self._server.gs.flags:
             return False
+        if now >= self._next[team] or now < self._last[team] + SOONEST:
+            return now >= self._next[team]
         brains = self._server.bot_brains
-        idle = any(brains[pid].order is None for pid, p in self._server.gs.players.items() if p.team == team and pid in brains)
-        return now >= self._next[team] or (idle and now >= self._last[team] + SOONEST)
+        return any(brains[pid].order is None for pid, p in self._server.gs.players.items() if p.team == team and pid in brains)
 
     def _notice_flag(self) -> None:
         state = [(f.carried_by, f.at_base, f.away_until > 0.0) for f in self._server.gs.flags.values()]

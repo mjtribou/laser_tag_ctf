@@ -831,55 +831,6 @@ class LaserTagServer:
                 comp.fire = comp.jump = False
                 comp.shots.clear()
 
-    def _sync_ecs_to_gamestate(self):
-        for pid, entity in self.pid_to_entity.items():
-            player = self.gs.players.get(pid)
-            if player is None:
-                continue
-
-            pos = self.ecs.get_component(entity, Position)
-            phys = self.ecs.get_component(entity, Physics)
-            move_state = self.ecs.get_component(entity, MovementState)
-            health = self.ecs.get_component(entity, Health)
-            weapon = self.ecs.get_component(entity, Weapon)
-
-            if pos:
-                player.x = pos.x
-                player.y = pos.y
-                player.z = pos.z
-                player.yaw_rad = pos.yaw
-                player.pitch_rad = pos.pitch
-            if phys:
-                player.vx = phys.vx
-                player.vy = phys.vy
-                player.vz = phys.vz
-                player.on_ground = phys.on_ground
-            if move_state:
-                player.walking = move_state.walking
-                player.crouching = move_state.crouching
-            if health:
-                player.alive = health.alive
-                player.respawn_at = health.respawn_at
-            if weapon:
-                player.shots_remaining = weapon.shots_remaining
-                player.reload_end = weapon.reload_end
-                player.recoil_accum = weapon.recoil_accum
-
-    def _sync_flags_to_components(self) -> None:
-        for team, flag in self.gs.flags.items():
-            entity = self.flag_entities.get(team)
-            if entity is None:
-                continue
-            pos_comp = self.ecs.get_component(entity, Position)
-            if pos_comp:
-                pos_comp.x = flag.x
-                pos_comp.y = flag.y
-                pos_comp.z = flag.z
-            flag_comp = self.ecs.get_component(entity, FlagState)
-            if flag_comp:
-                flag_comp.at_base = flag.at_base
-                flag_comp.carried_by = flag.carried_by
-
     def _process_system_events(self) -> None:
         if self.combat_system.beam_events:
             self.recent_beams.extend(self.combat_system.beam_events)
@@ -1304,11 +1255,6 @@ class LaserTagServer:
                 for name in free[:per_team - len(members)]:
                     self.add_player(name=name, is_bot=True, team=team)
 
-    def _bot_rank(self, pid: int, blue_first: bool) -> Tuple[int, int]:
-        """Return a bot's number within its team, and then which team goes first."""
-        team = self.gs.players[pid].team
-        return sum(other < pid and self.gs.players[other].team == team for other in self.bot_brains), team if not blue_first else -team
-
     def _update_bots(self):
         THINK_HZ = 10.0
         THINK_DT = 1.0 / THINK_HZ
@@ -1360,11 +1306,12 @@ class LaserTagServer:
 
         # Whoever comes first gets to look for a way first, so it is up to chance which team that is.
         blue_first = random.random() < 0.5
-        for pid, brain in sorted(self.bot_brains.items(), key=lambda b: self._bot_rank(b[0], blue_first)):
+        rank = {pid: i for bots in team_to_bots.values() for i, pid in enumerate(sorted(bots))}  # a bot's number within its team
+        for pid, brain in sorted(self.bot_brains.items(), key=lambda b: (rank[b[0]], (self.gs.players[b[0]].team == TEAM_BLUE) != blue_first)):
             # Spread their thinking out, but alike for both teams
             nxt = getattr(brain, "_next_think_t", None)
             if nxt is None:
-                jitter = (self._bot_rank(pid, False)[0] % 5) / 5.0 * THINK_DT
+                jitter = (rank[pid] % 5) / 5.0 * THINK_DT
                 brain._next_think_t = tnow + jitter
                 # seed a benign last input so bots stay idle until first think
                 brain._last_inputs = {
@@ -1430,17 +1377,12 @@ class LaserTagServer:
             system.late_update(tick_dt)
         self._sync_corpses()
 
-        # Ensure legacy GameState reflects physics before event processing
-        self._sync_ecs_to_gamestate()
-
         # Resolve movement/combat events (beams, deaths, grenades)
         self._process_system_events()
-        self._sync_ecs_to_gamestate()
 
         # Flags housekeeping
         self._carry_flags_update()
         self._dropped_flags_auto_return()
-        self._sync_flags_to_components()
 
         # Grenades use the updated game state
         self._update_grenades()

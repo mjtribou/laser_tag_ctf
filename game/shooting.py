@@ -69,9 +69,18 @@ def distance_to_wall(solid: Set[Cell], cube: float, start: Point, direction: Poi
     # One axis at a time, in the open rather than in loops: bots look around thousands of times a second.
     (x, y, z), (dx, dy, dz) = start, direction
     cx, cy, cz = math.floor(x / cube), math.floor(y / cube), math.floor(z / cube)
-    step_x, next_x, width_x = _crossings(x, dx, cx, cube)
-    step_y, next_y, width_y = _crossings(y, dy, cy, cube)
-    step_z, next_z, width_z = _crossings(z, dz, cz, cube)
+    # For each axis: which way it crosses cells, how far to the first crossing, and between them
+    step_x = step_y = step_z = 0
+    next_x = next_y = next_z = width_x = width_y = width_z = math.inf
+    if abs(dx) > 1e-12:
+        step_x = 1 if dx > 0 else -1
+        next_x, width_x = ((cx + (dx > 0)) * cube - x) / dx, cube / abs(dx)
+    if abs(dy) > 1e-12:
+        step_y = 1 if dy > 0 else -1
+        next_y, width_y = ((cy + (dy > 0)) * cube - y) / dy, cube / abs(dy)
+    if abs(dz) > 1e-12:
+        step_z = 1 if dz > 0 else -1
+        next_z, width_z = ((cz + (dz > 0)) * cube - z) / dz, cube / abs(dz)
     while True:
         if next_x <= next_y and next_x <= next_z:
             gone = next_x
@@ -89,13 +98,6 @@ def distance_to_wall(solid: Set[Cell], cube: float, start: Point, direction: Poi
             return None
         if (cx, cy, cz) in solid:
             return max(0.0, gone)
-
-
-def _crossings(at: float, d: float, cell: int, cube: float) -> Tuple[int, float, float]:
-    """Return which way a shot crosses cells along one axis, how far to the first crossing, and between them."""
-    if abs(d) <= 1e-12:
-        return 0, math.inf, math.inf
-    return (1 if d > 0 else -1), ((cell + (d > 0)) * cube - at) / d, cube / abs(d)
 
 
 def nearest_player(

@@ -177,7 +177,8 @@ class PointGround:
             x, y, z = self._holding[end]
             near = [p for p in self._all if math.dist(p[:2], (x, y)) < 25.0]
             seen = sum(open_between(self.nav.solid, self.nav.cube, (p[0], p[1], p[2] + 1.5), (x, y, z + 0.9)) for p in near)
-            self._traits[end] = (way(self.base, self.points[end]), way(self.flags[end], self.points[end]), way(self.flags[end.other], self.points[end]), seen / max(1, len(near)))
+            traits = (way(self.base, self.points[end]), way(self.flags[end], self.points[end]), way(self.flags[end.other], self.points[end]), seen / max(1, len(near)))
+            self._traits = {**self._traits, end: traits}  # a new one, as copies share the old
         return self._traits[end]
 
     def holding(self, team: int, end: int) -> Point:

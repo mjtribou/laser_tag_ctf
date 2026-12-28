@@ -6,10 +6,11 @@ jump a gap, ride a launch pad or step through a portal.
 """
 from __future__ import annotations
 
+import copy
 import heapq
 import math
 from collections import OrderedDict
-from typing import Dict, Generator, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, Generator, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 from game.arena_path import ArenaPath
 
@@ -77,12 +78,25 @@ class SurfaceNav:
         self._routes: "OrderedDict[Tuple[Cell, Cell, int], List[Step]]" = OrderedDict()
         # For each base and lane, the best next move from everywhere.
         self._ways_home: Dict[Tuple[Cell, int], List[Optional[Tuple[int, str]]]] = {}
+        self._made: Optional[Tuple[Any, List[Tuple[Tuple[Cell, Cell, int], List[Step]]]]] = None  # by make_once
 
     def start_afresh(self) -> None:
         """Forget the routes found so far, so that a new match does not depend on the last one."""
         self._routes.clear()
         self._walks.clear()
         self._searched_at = -math.inf
+
+    def make_once(self, make: Callable[[], Any]) -> Any:
+        """Return a copy of what ``make`` returns, which is kept for later matches.
+
+        The routes that were known afterwards are known again each time, as bots
+        do not have to search for those. So a match does not depend on the last one.
+        """
+        if self._made is None:
+            self._made = make(), list(self._routes.items())
+        made, routes = self._made
+        self._routes = OrderedDict(routes)
+        return copy.copy(made)
 
     def limit_to(self, starts: Iterable[Sequence[float]]) -> None:
         """Only treat places that can be reached from ``starts`` as destinations.
@@ -130,20 +144,23 @@ class SurfaceNav:
 
     def nearest(self, pos: Sequence[float], reach: int = 12) -> Optional[Cell]:
         """Return the standing place closest to ``pos``, counting height double."""
-        cx, cy = math.floor(pos[0] / self.cube), math.floor(pos[1] / self.cube)
+        c, columns = self.cube, self._columns
+        cx, cy = math.floor(pos[0] / c), math.floor(pos[1] / c)
         best, best_cost = None, math.inf
         for ring in range(reach + 1):
-            if best_cost <= (ring - 1) * self.cube:
+            if best_cost <= (ring - 1) * c:
                 break
             for x in range(cx - ring, cx + ring + 1):
                 edge = abs(x - cx) == ring
                 for y in range(cy - ring, cy + ring + 1) if edge else (cy - ring, cy + ring):
-                    for z in self._columns.get((x, y), ()):
-                        if (x, y, z) not in self._reachable or ((x, y, z) in self._special and ring):
-                            continue
-                        px, py, pz = self.point((x, y, z))
-                        cost = math.hypot(px - pos[0], py - pos[1]) + 2.0 * abs(pz - pos[2])
-                        if cost < best_cost:
+                    if (x, y) not in columns:
+                        continue
+                    away = math.hypot((x + 0.5) * c - pos[0], (y + 0.5) * c - pos[1])
+                    if away >= best_cost:
+                        continue
+                    for z in columns[x, y]:
+                        cost = away + 2.0 * abs(z * c - pos[2])
+                        if cost < best_cost and (x, y, z) in self._reachable and not (ring and (x, y, z) in self._special):
                             best, best_cost = (x, y, z), cost
         return best
 

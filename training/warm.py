@@ -6,6 +6,6 @@ from .match import Match, Setup
 
 if os.environ.get("LASER_TAG_WARM"):
     for _arena in os.environ["LASER_TAG_WARM"].split(","):
-        Match(Setup(_arena, "random", "random", seconds=1.0, per_team=1))
+        Match(Setup(_arena, "random", "random", seconds=1.0, per_team=1)).server.commander_desk.ground  # which is kept, too
     gc.collect()
     gc.freeze()  # so that tidying up does not touch, and so copy, what is shared
