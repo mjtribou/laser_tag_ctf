@@ -73,9 +73,7 @@ def _set_up(server, scenario: Dict[str, Any], heights: Dict[str, Any]) -> None:
         player = server.gs.players[pid]
         x, y = float(spec["x"]), float(spec["y"])
         z = _height_at(heights, x, y) + STAND_HEIGHT
-        server._char_np[pid].setPos(x, y, z)
-        server._last_safe_pos[pid] = (x, y, z)
-        player.x, player.y, player.z = x, y, z
+        server.move_player(pid, x, y, z)
         # Face the enemy base unless told otherwise.
         yaw = float(spec.get("yaw", -90.0 if spec["team"] == "red" else 90.0))
         player.yaw_rad = math.radians(yaw)

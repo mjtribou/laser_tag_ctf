@@ -6,8 +6,6 @@ import time
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Tuple, TYPE_CHECKING
 
-from panda3d.core import Vec3
-
 from game.constants import TEAM_BLUE, TEAM_RED
 from game.ecs import (
     CharacterBody,
@@ -58,7 +56,7 @@ class GameMode:
         gameplay_cfg = self.server.cfg.get("gameplay", {})
         server_cfg = self.server.cfg.get("server", {})
 
-        movement = MovementSystem(self.server.ecs, gameplay_cfg)
+        movement = MovementSystem(self.server.ecs, self.server.player_mover)
         combat = CombatSystem(
             self.server.ecs,
             gameplay_cfg,
@@ -67,7 +65,7 @@ class GameMode:
             voxel_query=self.server._voxel_query,
             now_fn=time.time,
         )
-        collision = CollisionSystem(self.server.ecs, gameplay_cfg)
+        collision = CollisionSystem(self.server.ecs, self.server.player_mover)
         return ModeSystems(
             pre_physics=[movement, combat],
             post_physics=[movement, collision],
@@ -193,8 +191,7 @@ class GameMode:
         )
         self.server.player_views[pid] = player_view
 
-        self.server._create_character(entity, pid, (x, y, z), yaw_rad)
-        self.server._last_safe_pos[pid] = (x, y, z)
+        self.server._create_character(entity, pid, (x, y, z))
 
         if is_bot:
             brain = self.create_bot_brain(player_view)
@@ -276,7 +273,6 @@ class GameMode:
         player.reload_end = float(weapon_state["reload_end"])
         player.recoil_accum = float(weapon_state["recoil_accum"])
 
-        self.server._last_safe_pos[pid] = (x, y, z)
         mover = getattr(self.server.bot_brains.get(pid), "mover", None)
         if mover is not None:
             mover.new_life()
@@ -296,14 +292,10 @@ class GameMode:
                 inputs.shots.clear()
 
             body = self.server.ecs.get_component(entity, CharacterBody)
-            if body is None or getattr(body, "nodepath", None) is None:
-                self.server._create_character(entity, pid, (x, y, z), yaw_rad)
+            if body is None:
+                self.server._create_character(entity, pid, (x, y, z))
             else:
-                try:
-                    body.nodepath.setPos(x, y, z)
-                    body.controller.setLinearMovement(Vec3(0, 0, 0), False)
-                except Exception:
-                    pass
+                body.nodepath.setPos(x, y, z)
 
             health = self.server.ecs.get_component(entity, Health)
             if health:

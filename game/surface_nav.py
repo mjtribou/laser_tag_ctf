@@ -24,6 +24,9 @@ AIR_ACCELERATION = 12.0
 LANE_CENTRE = 0.65
 LANE_HALF_WIDTH = 0.3
 LANE_PULL = 4.0
+# Above 1, searches head for the goal more directly, for a slightly longer route.
+EAGERNESS = 1.3
+SEARCH_GAP = 0.012  # seconds between searches, so that no tick has to do two
 
 
 class Step(NamedTuple):
@@ -63,6 +66,8 @@ class SurfaceNav:
         self._special = set(self._pads) | set(self._portals)
         self._moves: Dict[Cell, List[Tuple[Cell, float, str]]] = {}
         self._reachable: Set[Cell] = self.cells
+        self._searched_at = -math.inf
+        self._links: List[List[Tuple[int, float, str]]] = []  # filled in by _prepare
         self._routes: "OrderedDict[Tuple[Cell, Cell, int], List[Step]]" = OrderedDict()
 
     def limit_to(self, starts: Iterable[Sequence[float]]) -> None:
@@ -76,6 +81,7 @@ class SurfaceNav:
                     seen.add(cell)
                     todo.append(cell)
         self._reachable = seen
+        self._prepare()
 
     @property
     def reachable(self) -> Set[Cell]:
@@ -98,6 +104,10 @@ class SurfaceNav:
     def is_open_floor(self, column: Tuple[int, int], z: int) -> bool:
         """Return True for floor clear of pads and portals."""
         return (column[0], column[1], z) in self.cells and (column[0], column[1], z) not in self._special
+
+    def is_narrow(self, pos: Sequence[float]) -> bool:
+        """Return True if there is an edge or a wall next to this place."""
+        return self._edge_cost(self.cell_at(pos)) > 0.0
 
     def nearest(self, pos: Sequence[float], reach: int = 12) -> Optional[Cell]:
         """Return the standing place closest to ``pos``, counting height double."""
@@ -235,6 +245,13 @@ class SurfaceNav:
         self._routes.move_to_end(key)
         return self._routes[key]
 
+    def take_turn(self, now: float) -> bool:
+        """Return True if a bot may search now. If not, it should try again on its next think."""
+        if 0.0 <= now - self._searched_at < SEARCH_GAP:
+            return False
+        self._searched_at = now
+        return True
+
     def _lane_cost(self, cell: Cell, lane: int) -> float:
         """Return how many times dearer a cell is for being outside the lane."""
         if not lane:
@@ -242,58 +259,70 @@ class SurfaceNav:
         across = (cell[1] + 0.5) / self._half_width
         return 1.0 + LANE_PULL * max(0.0, abs(across - LANE_CENTRE * lane) - LANE_HALF_WIDTH)
 
+    def _prepare(self) -> None:
+        """Work out every move once, so that searching is only looking things up."""
+        self._ids = list(self.cells)
+        index = {cell: i for i, cell in enumerate(self._ids)}
+        self._index = index
+        ends = [self.point(cell) for cell in self._portals]
+        self._spots = [self.point(cell) for cell in self._ids]
+        self._to_portal = [min((math.dist(p, end) for end in ends), default=math.inf) for p in self._spots]
+        self._lane_costs = {lane: [self._lane_cost(cell, lane) for cell in self._ids] for lane in (-1, 0, 1)}
+        self._links = []
+        for cell in self._ids:
+            links = []
+            for after, cost, kind in self.moves(cell):
+                # Stepping on a portal means coming out of the other one.
+                out = self._portals.get(after)
+                if out is None:
+                    links.append((index[after], cost, kind))
+                elif out != cell:
+                    links.append((index[out], cost, "portal"))
+            self._links.append(links)
+
     def _search(self, start: Cell, goal: Cell, lane: int = 0) -> List[Step]:
-        portals = [(self.point(a), self.point(b)) for a, b in self._portals.items()]
-        gx, gy, gz = self.point(goal)
-        exits = [(a, math.dist(b, (gx, gy, gz))) for a, b in portals]
-        cube = self.cube
+        if not self._links:
+            self._prepare()
+        first, last = self._index[start], self._index[goal]
+        links, spots, to_portal, lane_cost = self._links, self._spots, self._to_portal, self._lane_costs[lane]
+        gx, gy, _ = spots[last]
+        # The least it can take from any portal to the goal.
+        from_portal = min((math.dist(self.point(end), spots[last]) for end in self._portals), default=math.inf)
+        hypot, push, pop = math.hypot, heapq.heappush, heapq.heappop
 
-        def guess(cell: Cell) -> float:
-            p = ((cell[0] + 0.5) * cube, (cell[1] + 0.5) * cube, cell[2] * cube)
-            best = math.hypot(p[0] - gx, p[1] - gy)
-            for a, rest in exits:
-                best = min(best, math.dist(p, a) + rest)
-            return best
-
-        cost = {start: 0.0}
-        came: Dict[Cell, Tuple[Cell, str]] = {}
-        queue = [(guess(start), start)]
-        done: Set[Cell] = set()
+        best = [math.inf] * len(links)
+        came: Dict[int, Tuple[int, str]] = {}
+        done = bytearray(len(links))
+        best[first] = 0.0
+        queue = [(0.0, first)]
         while queue:
-            _, cell = heapq.heappop(queue)
-            if cell == goal:
-                return self._smooth(start, goal, came)
-            if cell in done:
+            _, here = pop(queue)
+            if here == last:
+                break
+            if done[here]:
                 continue
-            done.add(cell)
-            here = cost[cell]
-            dearer = self._lane_cost(cell, lane)
-            for after, extra, kind in self.moves(cell):
-                extra *= dearer
-                if after in self._portals:
-                    # Stepping on a portal means coming out of the other one.
-                    out = self._portals[after]
-                    if here + extra < cost.get(out, math.inf) and out != cell:
-                        cost[out] = here + extra
-                        came[out] = (cell, "portal")
-                        heapq.heappush(queue, (cost[out] + guess(out), out))
-                    continue
-                total = here + extra
-                if total < cost.get(after, math.inf):
-                    cost[after] = total
-                    came[after] = (cell, kind)
-                    heapq.heappush(queue, (total + 1.1 * guess(after), after))
-        return []
-
-    def _smooth(self, start: Cell, goal: Cell, came: Dict[Cell, Tuple[Cell, str]]) -> List[Step]:
-        legs: List[Tuple[Cell, str]] = []
-        cell = goal
-        while cell != start:
-            before, kind = came[cell]
-            legs.append((cell, kind))
-            cell = before
+            done[here] = 1
+            so_far, dearer = best[here], lane_cost[here]
+            for after, cost, kind in links[here]:
+                total = so_far + cost * dearer
+                if total < best[after]:
+                    best[after] = total
+                    came[after] = (here, kind)
+                    x, y, _ = spots[after]
+                    left, by_portal = hypot(x - gx, y - gy), to_portal[after] + from_portal
+                    push(queue, (total + EAGERNESS * (left if left < by_portal else by_portal), after))
+        else:
+            return []
+        legs, here = [], last
+        while here != first:
+            before, kind = came[here]
+            legs.append((self._ids[here], kind))
+            here = before
         legs.reverse()
+        return self._smooth(start, legs)
 
+    def _smooth(self, start: Cell, legs: List[Tuple[Cell, str]]) -> List[Step]:
+        """Turn a chain of neighbouring cells into as few straight walks as possible."""
         out: List[Step] = []
         anchor, i = start, 0
         while i < len(legs):

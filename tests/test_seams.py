@@ -32,8 +32,7 @@ def test_player_slides_along_wall_across_chunk_boundary(make_server, run_ticks, 
     server = make_server()
     pid = server.add_player("A")
     player = server.gs.players[pid]
-    server._char_np[pid].setPos(start_x, -6.42, 1.95)
-    player.x, player.y, player.z = start_x, -6.42, 1.95
+    server.move_player(pid, start_x, -6.42, 1.95)
     yaw = -90.0 + push_deg  # -90 faces +x along the wall
     server.inputs[pid] = {"yaw": yaw}
     run_ticks(server, 0.2)

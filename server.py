@@ -1,5 +1,6 @@
-# server.py — Authoritative server with Bullet physics (players, block-built world, obstacles),
-# Bullet ray tests for lasers, safe-spawn, auto-unstick, and shared solid collide-mask fix.
+# server.py — Authoritative server. Players move with game/player_movement.py; Bullet handles
+# grenades, ragdolls and laser ray tests against the block-built world.
+import gc
 import asyncio, json, math, time, random, argparse, signal, importlib
 from typing import Dict, Any, List, Tuple, Optional, Set, Type
 from bisect import bisect_right
@@ -13,8 +14,9 @@ from game.constants import (
 )
 from game.arena_features import ArenaFeatures
 from game.map_gen import load_from_file as load_map_from_file
+from game.player_movement import PlayerMover
 from game.surface_nav import SurfaceNav
-from game.transform import wrap_pi, deg_to_rad, rad_to_deg, forward_vector, local_move_delta, heading_forward_xy
+from game.transform import wrap_pi, deg_to_rad, rad_to_deg, forward_vector, heading_forward_xy
 from game.bot_ai import SimpleBotBrain, forget_all_enemies
 from game.bot_coordination import SquadCoordinator
 from game.ecs import (
@@ -44,7 +46,6 @@ from panda3d.bullet import (
     BulletRigidBodyNode,
     BulletBoxShape,
     BulletCapsuleShape,
-    BulletCharacterControllerNode,
     BulletSphereShape,
     ZUp,
 )
@@ -72,8 +73,6 @@ def aabb_contains(x: float, y: float, z: float, center: Tuple[float,float,float]
     hx, hy, hz = sx * 0.5 - margin, sy * 0.5 - margin, sz * 0.5 - margin
     return (abs(x - cx) <= hx) and (abs(y - cy) <= hy) and (abs(z - cz) <= hz)
 
-MAX_FALL_SPEED = 55.0  # Bullet's own default, metres a second
-LANDING_TOLERANCE = 0.05  # metres between feet and floor
 SPAWN_RADIUS = 4  # players start within this many metres of their base
 
 # Accepted client input fields and the range each number is clamped to.
@@ -185,8 +184,6 @@ class LaserTagServer:
 
         self._static_nodes: List[NodePath] = []  # permanent static colliders
         self._char_np: Dict[int, NodePath] = {}  # pid -> NodePath (character)
-        self._char_node: Dict[int, BulletCharacterControllerNode] = {}
-        self._node_id_to_pid: Dict[int, int] = {}  # id(BulletNode) -> pid (for ray hits)
         self._corpse_np: Dict[int, NodePath] = {}
         self._corpse_node: Dict[int, "BulletRigidBodyNode"] = {}
         self._last_hitinfo: Dict[int, Tuple[Tuple[float,float,float], Tuple[float,float,float]]] = {}
@@ -196,13 +193,9 @@ class LaserTagServer:
         self._next_gid: int = 1
         self._recent_explosions: List[Tuple[float,float,float]] = []
         self._recent_effects: List[Dict[str, Any]] = []
-        self._landing: Set[int] = set()  # players whose jump is being ended
 
-        # Unstick state
-        self._last_pos: Dict[int, Tuple[float,float,float]] = {}
-        self._stuck_since: Dict[int, float] = {}
-        self._last_safe_pos: Dict[int, Tuple[float,float,float]] = {}
-
+        self._build_static_world()
+        self.player_mover = PlayerMover(self.nav.solid, self.nav.cube, self.cfg["gameplay"])
         systems = self.game_mode.build_systems()
         self.movement_system = systems.movement
         self.combat_system = systems.combat
@@ -210,7 +203,6 @@ class LaserTagServer:
         self._pre_physics_systems = [sys for sys in systems.pre_physics if sys is not None]
         self._post_physics_systems = [sys for sys in systems.post_physics if sys is not None]
 
-        self._build_static_world()
         self.arena_features = ArenaFeatures(self)
         if self.combat_system is not None:
             self.combat_system.voxel_query = self._voxel_query
@@ -368,38 +360,24 @@ class LaserTagServer:
             self._attach_static_box(center, size, f"box_{index}")
         print(f"[perf] static colliders built boxes={len(boxes)} voxels={len(solid_voxels)}")
 
-    def _create_character(self, entity: int, pid: int, pos: Tuple[float, float, float], yaw_rad: float):
-        """Create a kinematic character collider based on the configured shape."""
-        height = float(self.cfg["gameplay"]["player_height"])     # full height
-        radius = float(self.cfg["gameplay"]["player_radius"])     # half-width in X/Y
+    def _create_character(self, entity: int, pid: int, pos: Tuple[float, float, float]):
+        """Give a player a solid body, for grenades and fallen players to bump into.
 
-        shape = self._make_character_shape(height, radius)
-        # Step height helps climbing small ledges; make configurable
-        step_height = float(self.cfg.get("gameplay", {}).get("step_height", 0.4))
-
-        ch = BulletCharacterControllerNode(shape, step_height, f"char_{pid}")
-        ch.setGravity(float(self.cfg["gameplay"]["gravity"]))
-        ch.setJumpSpeed(float(self.cfg["gameplay"].get("jump_speed", 3.0)))
-        ch.setIntoCollideMask(MASK_SOLID)  # collide with static world
-
-        np = self._root.attachNewNode(ch)
-        np.setPos(pos[0], pos[1], pos[2])
-        # IMPORTANT: do **not** set H on the Bullet node; keep collider axis-aligned
+        It follows the player around: game/player_movement.py does the moving.
+        """
+        height = float(self.cfg["gameplay"]["player_height"])
+        radius = float(self.cfg["gameplay"]["player_radius"])
+        node = BulletRigidBodyNode(f"player_{pid}")
+        node.addShape(self._make_character_shape(height, radius))
+        node.setKinematic(True)
+        node.setIntoCollideMask(MASK_SOLID)
+        np = self._root.attachNewNode(node)
+        np.setPos(*pos)
         np.setPythonTag("kind", "player")
         np.setPythonTag("pid", pid)
-
-        self.world.attachCharacter(ch)
-
+        self.world.attachRigidBody(node)
         self._char_np[pid] = np
-        self._char_node[pid] = ch
-        self._node_id_to_pid[id(ch)] = pid
-
-        # Attach/refresh ECS CharacterBody component
-        self.ecs.add_component(entity, CharacterBody(controller=ch, nodepath=np))
-
-        self._last_pos[pid] = (pos[0], pos[1], pos[2])
-        self._stuck_since[pid] = 0.0
-        self._last_safe_pos[pid] = (pos[0], pos[1], pos[2])
+        self.ecs.add_component(entity, CharacterBody(nodepath=np))
 
     def _make_character_shape(self, height: float, radius: float):
         mode = getattr(self, "_character_collider", "aabb")
@@ -412,22 +390,11 @@ class LaserTagServer:
         return BulletBoxShape(half)
 
     def _remove_character(self, pid: int):
-        entity = self.pid_to_entity.get(pid)
-        ch = self._char_node.get(pid)
-        np = self._char_np.get(pid)
-        if ch is not None:
-            try:
-                self.world.removeCharacter(ch)
-            except Exception:
-                pass
-            self._node_id_to_pid.pop(id(ch), None)
-            del self._char_node[pid]
+        np = self._char_np.pop(pid, None)
         if np is not None:
+            self.world.removeRigidBody(np.node())
             np.removeNode()
-            del self._char_np[pid]
-        self._last_pos.pop(pid, None)
-        self._stuck_since.pop(pid, None)
-        self._last_safe_pos.pop(pid, None)
+        entity = self.pid_to_entity.get(pid)
         if entity is not None:
             self.ecs.remove_component(entity, CharacterBody)
 
@@ -555,35 +522,6 @@ class LaserTagServer:
         p = self.gs.players[pid]
         p.x, p.y, p.z = x, y, z
         self._char_np[pid].setPos(x, y, z)
-        self._last_pos[pid] = self._last_safe_pos[pid] = (x, y, z)
-
-    def _finish_landings(self) -> None:
-        """Count players as landed as soon as they touch a floor.
-
-        After a jump, Bullet only does so once they would have fallen back to the
-        height they jumped from. Until then a player on a higher floor slides about
-        and cannot jump. Limiting the fall speed to nothing for one tick ends that.
-        """
-        for pid in self._landing:
-            if pid in self._char_node:
-                self._char_node[pid].setFallSpeed(MAX_FALL_SPEED)
-        self._landing.clear()
-        half_height = 0.5 * float(self.cfg["gameplay"]["player_height"])
-        for pid, p in self.gs.players.items():
-            if p.alive and not p.on_ground and p.vz <= 0.0 and self._touching_floor(p.x, p.y, p.z - half_height):
-                self._char_node[pid].setFallSpeed(0.0)
-                self._landing.add(pid)
-
-    def _touching_floor(self, x: float, y: float, feet: float) -> bool:
-        cube = self.nav.cube
-        level = round(feet / cube)
-        if abs(feet - level * cube) > LANDING_TOLERANCE:
-            return False
-        return any(
-            (math.floor((x + dx) / cube), math.floor((y + dy) / cube), level - 1) in self.nav.solid
-            for dx in (-0.25, 0.25)
-            for dy in (-0.25, 0.25)
-        )
 
     def add_effect(self, kind: str, pos: Tuple[float, float, float]) -> None:
         """Tell clients to show a launch or portal flash."""
@@ -1108,14 +1046,6 @@ class LaserTagServer:
         except Exception as e:
             print(e)
 
-        # Stop any character movement immediately
-        ch = self._char_node.get(victim_pid)
-        if ch is not None:
-            try:
-                ch.setLinearMovement(Vec3(0.0, 0.0, 0.0), True)
-            except Exception:
-                pass
-
         # Drop any carried flag where they are and clear player carry state
         for team_flag, fl in self.gs.flags.items():
             if fl.carried_by == victim_pid:
@@ -1135,8 +1065,7 @@ class LaserTagServer:
                 except Exception:
                     pass
 
-        # === NEW: swap KCC -> dynamic rigid body "corpse" ===
-        # Remove character controller from world to avoid double-collision
+        # The player becomes a loose body that falls over
         self._remove_character(victim_pid)
 
         pr = float(self.cfg["gameplay"]["player_radius"])
@@ -1204,47 +1133,6 @@ class LaserTagServer:
                 random.uniform(-spin, spin),
                 random.uniform(-spin, spin)
             ))
-
-    def _auto_unstick(self, dt: float):
-        for pid, p in self.gs.players.items():
-            if not p.alive:
-                self._stuck_since[pid] = 0.0
-                continue
-
-            np = self._char_np.get(pid)
-            if np is None:
-                continue
-
-            inp = self.inputs.get(pid, {})
-            intent_mag = min(1.0, math.hypot(float(inp.get("mx", 0.0)), float(inp.get("mz", 0.0))))
-
-            prev = self._last_pos.get(pid, (p.x, p.y, p.z))
-            dx, dy, dz = p.x - prev[0], p.y - prev[1], p.z - prev[2]
-            dist = math.sqrt(dx*dx + dy*dy + dz*dz)
-            self._last_pos[pid] = (p.x, p.y, p.z)
-
-            if not self._point_inside_any_block(p.x, p.y, p.z, margin=0.05):
-                self._last_safe_pos[pid] = (p.x, p.y, p.z)
-                self._stuck_since[pid] = 0.0
-                continue
-
-            t = now()
-            if intent_mag > 0.1 and dist < 0.005:
-                if self._stuck_since.get(pid, 0.0) == 0.0:
-                    self._stuck_since[pid] = t
-                elif (t - self._stuck_since[pid]) > 0.6:
-                    np.setPos(p.x + random.uniform(-0.15, 0.15),
-                              p.y + random.uniform(-0.15, 0.15),
-                              p.z + 0.6)
-                    self._stuck_since[pid] = t + 1e-3
-            elif self._point_inside_any_block(p.x, p.y, p.z, margin=0.05):
-                safe = self._last_safe_pos.get(pid)
-                if safe:
-                    np.setPos(safe[0], safe[1], max(0.9, safe[2]))
-                else:
-                    x, y, z, _ = self.assign_spawn(p.team)
-                    np.setPos(x, y, z)
-                self._stuck_since[pid] = 0.0
 
     def _sync_corpses(self) -> None:
         """Copy ragdoll body positions into ECS so snapshots follow them."""
@@ -1500,7 +1388,7 @@ class LaserTagServer:
                 if hasattr(brain, "set_squad_role"):
                     brain.set_squad_role(role, nav_idx)
 
-        for idx, (pid, brain) in enumerate(list(self.bot_brains.items())):
+        for pid, brain in list(self.bot_brains.items()):
             # Initialize per-brain cadence with deterministic jitter by pid
             nxt = getattr(brain, "_next_think_t", None)
             if nxt is None:
@@ -1577,7 +1465,6 @@ class LaserTagServer:
         self._process_system_events()
         self._sync_ecs_to_gamestate()
 
-        self._finish_landings()
         self.arena_features.update()
 
         # Flags housekeeping
@@ -1585,9 +1472,8 @@ class LaserTagServer:
         self._dropped_flags_auto_return()
         self._sync_flags_to_components()
 
-        # Grenades and unsticking use the updated game state
+        # Grenades use the updated game state
         self._update_grenades()
-        self._auto_unstick(tick_dt)
         self._record_history()
 
         # Interactions
@@ -1651,6 +1537,9 @@ async def main_async(args):
             raise SystemExit(f"There is no arena '{args.map}'. Choose from: {names}")
         cfg.setdefault("map", {})["file"] = path.as_posix()
     server = LaserTagServer(cfg)
+    # The arena stays in memory for good, so keep Python from pausing the game to re-check it.
+    gc.collect()
+    gc.freeze()
 
     srv = await asyncio.start_server(server.handle_client, "0.0.0.0", cfg["server"]["port"])
     print(f"[tcp] listening on :{cfg['server']['port']}")

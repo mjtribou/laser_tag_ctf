@@ -7,10 +7,11 @@ import time
 from dataclasses import dataclass, replace
 from typing import Dict, List, Optional, Tuple
 
-from panda3d.core import LPoint3, Vec3, NodePath
+from panda3d.core import LPoint3, NodePath
 from panda3d.bullet import BulletWorld
 
-from game.transform import deg_to_rad, forward_vector, local_move_delta, wrap_pi
+from game.player_movement import PlayerMover
+from game.transform import deg_to_rad, forward_vector, wrap_pi
 from world.voxel_query import VoxelQuery
 
 from .components import (
@@ -44,124 +45,36 @@ class GrenadeRequest:
 
 
 class MovementSystem(System):
-    """Translates input intent into Bullet character controller commands."""
+    """Moves living players according to their input."""
 
-    def __init__(self, world: World, gameplay_cfg: Dict[str, float]) -> None:
+    def __init__(self, world: World, mover: PlayerMover) -> None:
         super().__init__(world)
-        self.gameplay_cfg = gameplay_cfg
-
-    def _movement_speed(self, crouch: bool, walk: bool) -> float:
-        if crouch:
-            return float(self.gameplay_cfg.get("crouch_speed", 2.5))
-        if walk:
-            return float(self.gameplay_cfg.get("walk_speed", 4.5))
-        return float(self.gameplay_cfg.get("run_speed", 7.0))
+        self.mover = mover
 
     def update(self, dt: float) -> None:
-        accel_ground = float(self.gameplay_cfg.get("acceleration_mps2", 20.0))
-        accel_air = float(self.gameplay_cfg.get("air_acceleration_mps2", max(5.0, 0.5 * accel_ground)))
-        decel_release_g = float(self.gameplay_cfg.get("decel_release_mps2", 0.5 * accel_ground))
-        decel_release_a = float(self.gameplay_cfg.get("air_decel_release_mps2", 0.5 * accel_air))
-        decel_counter_g = float(self.gameplay_cfg.get("decel_counter_mps2", 1.6 * accel_ground))
-        decel_counter_a = float(self.gameplay_cfg.get("air_decel_counter_mps2", 1.2 * accel_air))
-
         for entity, (pos, phys, inputs, body, health) in self.world.query(
             Position, Physics, PlayerInput, CharacterBody, Health
         ):
             if not health.alive:
-                # Dead characters should not receive intentional movement.
-                try:
-                    body.controller.setLinearMovement(Vec3(0, 0, 0), False)
-                except Exception:
-                    pass
                 continue
-
-            # Persist stance state for networking
             move_state = self.world.get_component(entity, MovementState)
             if move_state:
                 move_state.walking = bool(inputs.walk)
                 move_state.crouching = bool(inputs.crouch)
-
-            # Update facing from client supplied degrees
             pos.yaw = wrap_pi(deg_to_rad(float(inputs.yaw)))
             pos.pitch = wrap_pi(deg_to_rad(float(inputs.pitch)))
-
-            speed = self._movement_speed(bool(inputs.crouch), bool(inputs.walk))
-            mx = float(inputs.mx)
-            mz = float(inputs.mz)
-
-            controller = body.controller
-            nodepath = body.nodepath
-            if controller is None or nodepath is None:
-                continue
-
-            # Determine grounded state prior to issuing movement so we can select acceleration curves
-            try:
-                on_ground = bool(controller.isOnGround())
-            except Exception:
-                on_ground = False
-            phys.on_ground = on_ground
-
-            # Desired horizontal velocity from intent
-            vdx, vdy = local_move_delta(mx, mz, pos.yaw, speed, 1.0)
-
-            cur_vx, cur_vy = phys.vx, phys.vy
-            accel_limit = accel_ground if on_ground else accel_air
-
-            intent_mag = min(1.0, math.hypot(mx, mz))
-            cur_spd = math.hypot(cur_vx, cur_vy)
-            if intent_mag <= 1e-6:
-                accel_limit = decel_release_g if on_ground else decel_release_a
-            else:
-                dot = cur_vx * vdx + cur_vy * vdy
-                if cur_spd > 1e-6 and dot < 0.0:
-                    accel_limit = decel_counter_g if on_ground else decel_counter_a
-
-            max_dv = max(0.0, accel_limit * max(0.0, dt))
-            dvx, dvy = (vdx - cur_vx), (vdy - cur_vy)
-            dvmag = math.hypot(dvx, dvy)
-            if dvmag > 1e-6 and dvmag > max_dv:
-                scale = max_dv / dvmag
-                dvx *= scale
-                dvy *= scale
-            cmd_vx = cur_vx + dvx
-            cmd_vy = cur_vy + dvy
-
-            cmd_spd = math.hypot(cmd_vx, cmd_vy)
-            if cmd_spd > speed and cmd_spd > 1e-6:
-                k = speed / cmd_spd
-                cmd_vx *= k
-                cmd_vy *= k
-
-            try:
-                controller.setLinearMovement(Vec3(cmd_vx, cmd_vy, 0.0), False)
-            except Exception:
-                continue
-
-            if inputs.jump and on_ground:
-                try:
-                    controller.doJump()
-                except Exception:
-                    pass
-
-    def late_update(self, dt: float) -> None:
-        if dt <= 0:
-            return
-        for entity, (pos, phys, body) in self.world.query(Position, Physics, CharacterBody):
-            nodepath = body.nodepath
-            if nodepath is None:
-                continue
-            prev_x, prev_y, prev_z = pos.x, pos.y, pos.z
-            pos.x = float(nodepath.getX())
-            pos.y = float(nodepath.getY())
-            pos.z = float(nodepath.getZ())
-            phys.vx = (pos.x - prev_x) / dt
-            phys.vy = (pos.y - prev_y) / dt
-            phys.vz = (pos.z - prev_z) / dt
-            try:
-                phys.on_ground = bool(body.controller.isOnGround())
-            except Exception:
-                pass
+            self.mover.step(
+                pos,
+                phys,
+                float(inputs.mx),
+                float(inputs.mz),
+                pos.yaw,
+                dt,
+                jump=bool(inputs.jump),
+                walk=bool(inputs.walk),
+                crouch=bool(inputs.crouch),
+            )
+            body.nodepath.setPos(pos.x, pos.y, pos.z)
 
 
 class CombatSystem(System):
@@ -461,44 +374,32 @@ class CombatSystem(System):
 
 
 class CollisionSystem(System):
-    """Lightweight post-physics corrections and cleanup."""
+    """Keeps players from overlapping, and clears away old projectiles."""
 
-    def __init__(self, world: World, gameplay_cfg: Dict[str, float]) -> None:
+    def __init__(self, world: World, mover: PlayerMover) -> None:
         super().__init__(world)
-        self.gameplay_cfg = gameplay_cfg
+        self.mover = mover
 
     def late_update(self, dt: float) -> None:
-        radius = float(self.gameplay_cfg.get("player_radius", 0.5))
-        min_d = 2.0 * radius * 0.98
-        alive_entities: List[Tuple[int, Position, CharacterBody]] = []
-        for entity, (pos, health, body) in self.world.query(Position, Health, CharacterBody):
-            if not health.alive:
-                continue
-            if body.nodepath is None:
-                continue
-            alive_entities.append((entity, pos, body))
-
-        for i in range(len(alive_entities)):
-            for j in range(i + 1, len(alive_entities)):
-                ea, posa, body_a = alive_entities[i]
-                eb, posb, body_b = alive_entities[j]
-                dx = posb.x - posa.x
-                dy = posb.y - posa.y
-                d2 = dx * dx + dy * dy
-                if d2 < (min_d * min_d) and d2 > 1e-6:
-                    d = math.sqrt(d2)
-                    push = 0.5 * (min_d - d)
-                    ux, uy = dx / d, dy / d
-                    npa = body_a.nodepath
-                    npb = body_b.nodepath
-                    npa.setPos(npa.getX() - ux * push, npa.getY() - uy * push, npa.getZ())
-                    npb.setPos(npb.getX() + ux * push, npb.getY() + uy * push, npb.getZ())
-                    posa.x = float(npa.getX())
-                    posa.y = float(npa.getY())
-                    posa.z = float(npa.getZ())
-                    posb.x = float(npb.getX())
-                    posb.y = float(npb.getY())
-                    posb.z = float(npb.getZ())
+        near = 2.0 * self.mover.radius * 0.98
+        players = [
+            (pos, body)
+            for _, (pos, health, body) in self.world.query(Position, Health, CharacterBody)
+            if health.alive
+        ]
+        for i, (a, body_a) in enumerate(players):
+            for b, body_b in players[i + 1 :]:
+                dx, dy = b.x - a.x, b.y - a.y
+                apart = math.hypot(dx, dy)
+                if apart >= near or abs(b.z - a.z) >= self.mover.height:
+                    continue
+                if apart < 1e-3:  # in exactly the same spot, so pick a direction
+                    dx, dy, apart = 1e-3, 0.0, 1e-3
+                share = 0.5 * (near - apart) / apart
+                self.mover.push(a, -dx * share, -dy * share)
+                self.mover.push(b, dx * share, dy * share)
+                body_a.nodepath.setPos(a.x, a.y, a.z)
+                body_b.nodepath.setPos(b.x, b.y, b.z)
 
         # Cull expired projectiles
         now_t = time.time()

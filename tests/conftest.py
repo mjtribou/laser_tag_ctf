@@ -66,8 +66,7 @@ def place(run_ticks):
 
     def _place(server, pid, x, y, yaw=0.0, settle=0.1):
         player = server.gs.players[pid]
-        server._char_np[pid].setPos(x, y, 1.9)
-        player.x, player.y, player.z = x, y, 1.9
+        server.move_player(pid, x, y, 1.9)
         player.vx = player.vy = player.vz = 0.0
         server.inputs[pid] = {"yaw": yaw}
         run_ticks(server, settle)

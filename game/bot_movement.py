@@ -9,6 +9,7 @@ from game.constants import PLAYER_HEIGHT
 from game.surface_nav import RUN_SPEED, Point, Step, SurfaceNav
 
 GRAVITY = 9.81
+LAUNCHED = 6.0  # rising faster than any jump, in metres a second
 COMMITTED = {"gap", "pad"}  # moves that must be finished before thinking again
 
 
@@ -25,6 +26,8 @@ class RouteFollower:
         self._best = math.inf
         self._best_at = 0.0
         self._jump_until = 0.0
+        self._dodge = 0.0
+        self._dodge_until = 0.0
         self.new_life()
 
     def new_life(self) -> None:
@@ -50,7 +53,7 @@ class RouteFollower:
             moved = math.dist(goal, self.goal) > slack
             if not moved and now < self._replan_at and not self._lost(me, feet) and not self._stalled(me, now):
                 return
-        if not getattr(me, "on_ground", True) or self._committed(me):
+        if not getattr(me, "on_ground", True) or self._committed(me) or not self.nav.take_turn(now):
             return
         start = (me.x, me.y, feet)
         self.goal, self._start = goal, start
@@ -115,6 +118,7 @@ class RouteFollower:
         if now - self._best_at < 1.2:
             return False
         self._jump_until = now + 0.3  # a hop frees a bot caught on an edge
+        self._dodge, self._dodge_until = random.choice((-1.0, 1.0)), now + 0.5  # and a side step, one in someone's way
         return True
 
     # ---------- Steering ----------
@@ -147,15 +151,22 @@ class RouteFollower:
             effort = min(1.0, distance / (RUN_SPEED * max(airtime, 0.1)))
         if step.move == "pad" and grounded:
             effort = min(1.0, distance / 0.5)
-        elif step.move == "drop" and self._before()[2] - z > 2.0 and grounded:
+        elif step.move == "drop" and grounded and (self._before()[2] - z > 2.0 or self.nav.is_narrow(step.pos)):
             effort = 0.4  # step off a high ledge rather than leaping
-        return dx / distance * effort, dy / distance * effort, jump and grounded
+        dx, dy = dx / distance * effort, dy / distance * effort
+        if now < self._dodge_until and step.move == "walk":
+            aside = (-dy * self._dodge, dx * self._dodge)
+            if self.floor_ahead(me, *aside):
+                dx, dy = aside
+        return dx, dy, jump and grounded
 
     def _arrived(self, me: Any, feet: float, grounded: bool, step: Step) -> bool:
         x, y, z = step.pos
         away = math.hypot(x - me.x, y - me.y)
         after = self.steps[self.index + 1].move if self.index + 1 < len(self.steps) else "walk"
-        if after in ("gap", "hop", "pad") and not grounded:
+        if after == "pad":  # reached once it throws the bot up, which happens at its rim
+            return not grounded and away < 1.0 and getattr(me, "vz", 0.0) > LAUNCHED
+        if after in ("gap", "hop") and not grounded:
             return False  # cannot jump again until properly landed
         if step.move == "portal":
             out = self.nav.portal_exit(step.pos)

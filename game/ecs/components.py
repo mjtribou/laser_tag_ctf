@@ -88,8 +88,7 @@ class PlayerInfo:
 
 @dataclass
 class CharacterBody:
-    """Wrapper around Bullet character controller nodes."""
-    controller: Any
+    """The solid body that grenades and fallen players bump into."""
     nodepath: Any
 
 
