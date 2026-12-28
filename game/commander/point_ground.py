@@ -11,7 +11,7 @@ from enum import IntEnum
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from game.bot_vision import open_between
-from game.constants import PLAYER_HEIGHT, TEAM_RED
+from game.constants import CAPTURE_POINT_RADIUS, PLAYER_HEIGHT, TEAM_RED
 from game.shooting import EYE_HEIGHT
 
 from .orders import SPOTS, Job, Lane, Order, Stance
@@ -71,6 +71,7 @@ class PointGround:
         theirs = (-self.base[0], *self.base[1:])
         ways = {"FLAG": self._ways(theirs, self.flag), "POINT": self._ways(self.flag, self.point)}
         self._ways_in = [p for p, _ in self._outlooks(self.point, ways["POINT"])]
+        self._holding = self._sheltered()
         for place, (x, y) in self._targets().items():
             worth = ways.get(place.name.split("_")[0], [])
             near = sorted((p for p in cover if math.dist(p[:2], (x, y)) <= 9.0),
@@ -121,6 +122,23 @@ class PointGround:
             x, y, z = min(options, key=lambda o: min(math.dist(p[:2], seen[:2]) for p in o[1]))[0]
         else:
             x, y, z = options[(number + turn) % len(options)][0]
+        return (x if team == TEAM_RED else -x), y, z
+
+    def _sheltered(self) -> Point:
+        """Return where on the point someone who keeps low is seen from the fewest places around."""
+        near = [(p[0], p[1], p[2] + 1.5) for p in self._all if math.dist(p[:2], self.point[:2]) < 25.0]
+        on = [p for p in map(self.nav.point, self.nav.reachable)
+              if math.dist(p[:2], self.point[:2]) <= CAPTURE_POINT_RADIUS - 0.5 and abs(p[2] - self.point[2]) < 1.0]
+
+        def seen(p: Point) -> Tuple[int, float]:
+            low = (p[0], p[1], p[2] + 0.9)
+            return sum(open_between(self.nav.solid, self.nav.cube, q, low) for q in near), math.dist(p[:2], self.point[:2])
+
+        return min(on, key=lambda p: (*seen(p), p)) if on else self.point
+
+    def holding(self, team: int) -> Point:
+        """Return where to stand with the flag to capture it."""
+        x, y, z = self._holding
         return (x if team == TEAM_RED else -x), y, z
 
     def ways_in(self, team: int) -> List[Point]:

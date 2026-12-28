@@ -770,13 +770,16 @@ class AStarBotBrain:
         return self._as_ordered("guard_flag", self._shifted((flag.x, flag.y, flag.z), ctx.enemy_base, ESCORT_GAP))
 
     def _carry_it(self, ctx: BotContext) -> BotDecision:
-        if getattr(ctx.mapdata, "capture_point", None) is None or math.dist((ctx.me.x, ctx.me.y), ctx.goal[:2]) > 1.5:
+        if getattr(ctx.mapdata, "capture_point", None) is None:
             return self._as_ordered("return_flag", ctx.goal, rush=True)
+        spot = self._ground.holding(self.team)
+        if math.dist((ctx.me.x, ctx.me.y), spot[:2]) > 1.0:
+            return self._as_ordered("return_flag", spot, rush=True)
         # Stay on the point until the round is won, low, and with an eye on the ways in.
         self._steady = True
         ways_in = self._ground.ways_in(self.team)
         eye = ways_in[int(ctx.now / 1.6) % len(ways_in)]
-        decision = BotDecision("hold_point", 100.0, tuple(ctx.goal), focus=eye,
+        decision = BotDecision("hold_point", 100.0, spot, focus=eye,
                                metadata={"tactic": "hold", "order": self._ground.tell(self.order)})
         decision.crouch = True
         return decision

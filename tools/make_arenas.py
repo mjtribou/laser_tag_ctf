@@ -99,9 +99,14 @@ class Arena:
                 cx, cy = x + dx * i + abs(dy) * w, y + dy * i + abs(dx) * w
                 self.box(cx, cx + 1, cy, cy + 1, z, z + i // depth + 1, look)
 
-    def rooms(self, areas: Sequence[Tuple[int, int, int, int]], height: int, look=PANEL) -> None:
-        """Lay a floor over rectangles (x0, x1, y0, y1) that run into each other, with a wall around them all."""
+    def rooms(self, areas: Sequence[Tuple[int, int, int, int]], height: int, look=PANEL, also: Optional[Callable[[float, float], bool]] = None) -> None:
+        """Lay a floor over rectangles (x0, x1, y0, y1) that run into each other, with a wall around them all.
+
+        ``also`` tells of any other column whether its middle is inside.
+        """
         inside = {(x, y) for x0, x1, y0, y1 in areas for x in range(x0, x1) for y in range(y0, y1)}
+        if also:
+            inside |= {(x, y) for x in range(-self.reach, self.reach) for y in range(-self.across, self.across) if also(x + 0.5, y + 0.5)}
         inside |= {self._other(x, y) for x, y in inside}
         for x, y in inside:
             for z in (-2, -1):
@@ -609,6 +614,8 @@ def crossroads() -> Arena:
     a.box(-9, -7, -46, -43, 0, 2, CRATE)
     a.box(-6, -4, -42, -40, 0, 2, CRATE)
     a.box(-12, -8, -53, -52, 0, 3, PANEL)
+    a.box(-5, -4, -51, -47, 0, 4, PANEL)  # shields close around the point
+    a.box(-2, 2, -44, -43, 0, 3, PANEL)
     a.box(-16, 0, -58, -55, 2, 3, FLOOR)
     a.box(-11, -10, -56, -55, 0, 2, TECH)
     a.box(-5, -4, -56, -55, 0, 2, TECH)
@@ -621,9 +628,189 @@ def crossroads() -> Arena:
     return a
 
 
+def carousel() -> Arena:
+    """A capture point in the middle of a round hall with a corridor all the way round it."""
+    a = Arena(
+        "Carousel",
+        "Six doors lead from the ring into the round hall. Whoever holds the flag there had better keep the pillar between them and the guns.",
+        base=(-46, 0, 0), flag=(0, 41, 1), point=(0, -36, 1), reach=60, nav_nodes=220, path_width=44,
+    )
+
+    def hall(x: float, y: float) -> float:
+        """Return how far something is from the middle of the hall."""
+        return math.hypot(x, y + 36)
+
+    a.rooms([
+        (-54, -8, -10, 11), (-12, 12, -12, 13),  # a team's street, and the crossing
+        (-9, 9, 10, 34),  # to the flag, which has a round hall as well
+        (-37, -29, 8, 41), (-37, -12, 34, 42),  # the alley from a base to the flag
+        (-6, 6, -20, -8),  # to the ring: from the crossing,
+        (-25, -17, -32, -8),  # from the street,
+        (-37, -29, -52, -8), (-37, -12, -52, -45),  # and round the back
+    ], 6, also=lambda x, y: hall(x, y) < 21 or math.hypot(x, y - 41) < 14.5)
+    a.box(-42, -41, -9, 10, 0, 4, TECH)  # the gate of the base
+    for y0, y1 in ((-8, -5), (-1, 2), (6, 9)):
+        a.box(-42, -41, y0, y1, 0, 3, None)
+    a.box(-27, -26, -4, 4, 0, 4, PANEL)
+    a.box(-19, -18, 2, 10, 0, 3, TECH)
+    a.box(-13, -12, -5, 2, 0, 3, PANEL)
+    a.box(-35, -33, 3, 5, 0, 2, CRATE)
+    a.box(-16, -14, -9, -7, 0, 2, CRATE)
+    a.disc(0, 0, 0, 3.2, 0, 4, TECH)  # a drum in the middle of the crossing
+    a.box(-8, -6, 6, 8, 0, 2, CRATE)
+    # To the flag
+    a.box(-8, -2, 18, 19, 0, 4, PANEL)
+    a.box(-3, 3, 25, 26, 0, 3, TECH)
+    a.disc(0, 41, 0, 2.5, 0, 1, TECH)
+    for turn in (150, 210, 250):
+        a.disc(8 * math.cos(math.radians(turn)), 41 + 8 * math.sin(math.radians(turn)), 0, 1.3, 0, 3, CRATE)
+    a.box(-3, 3, 48, 49, 0, 3, PANEL)
+    a.box(-36, -32, 26, 27, 0, 3, PANEL)
+    a.box(-34, -30, 18, 19, 0, 3, PANEL)
+    a.box(-22, -20, 36, 38, 0, 2, CRATE)
+    # The ring: walls across half of it, so that nobody sees far along it
+    a.where(lambda x, y: 11 <= hall(x, y) < 12.2, 0, 5, PANEL)
+    for turn in (90, 150, 210, 270):  # its doors, and those opposite
+        x, y = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+        a.where(lambda u, v: abs(u * y - (v + 36) * x) < 2.1 and u * x + (v + 36) * y > 5 and hall(u, v) < 13, 0, 4, None)
+    for turn, inner in ((120, True), (180, False), (240, True)):
+        x, y = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+        r0, r1 = (12, 16.2) if inner else (16, 20.5)
+        a.line(x * r0, y * r0 - 36, x * r1, y * r1 - 36, 1.6, 0, 4, TECH)
+    # The point: a pillar in the middle, and shields to step behind
+    a.disc(0, -36, 0, 3.8, 0, 1, TECH)
+    a.box(-1, 1, -37, -35, 0, 6, PANEL)
+    for turn in (120, 240):
+        a.disc(7.4 * math.cos(math.radians(turn)), 7.4 * math.sin(math.radians(turn)) - 36, 0, 1.3, 0, 3, CRATE)
+    a.disc(-7.4, -36, 0, 1.3, 0, 2, CRATE)
+    a.box(-36, -32, -20, -19, 0, 3, PANEL)
+    a.box(-34, -30, -30, -29, 0, 3, PANEL)
+    a.box(-36, -32, -41, -40, 0, 3, PANEL)
+    a.box(-24, -22, -22, -20, 0, 2, CRATE)
+    return a
+
+
+def bearpit() -> Arena:
+    """A capture point on the floor of a hall with a balcony all round, to jump in from anywhere."""
+    a = Arena(
+        "Bearpit",
+        "The point is at the bottom of the pit. There are tunnels into it, but the balcony is only one jump away.",
+        base=(-46, 0, 0), flag=(0, 41, 3), point=(0, -38, 1), reach=60, nav_nodes=230, path_width=44,
+    )
+    a.rooms([
+        (-54, -8, -10, 11), (-12, 12, -12, 13),  # a team's street, and the crossing
+        (-9, 9, 10, 34), (-14, 14, 30, 51),  # to the flag
+        (-37, -29, 8, 41), (-37, -12, 34, 42),  # the alley from a base to the flag
+        (-20, 20, -57, -19), (-7, 7, -21, -10),  # the hall, and the way down to it from the crossing
+        (-29, -21, -28, -8), (-29, -18, -28, -21),  # up to the balcony from the street
+        (-39, -31, -50, -8), (-39, -18, -50, -42),  # and into the pit from the side
+    ], 8)
+    a.box(-42, -41, -9, 10, 0, 4, TECH)  # the gate of the base
+    for y0, y1 in ((-8, -5), (-1, 2), (6, 9)):
+        a.box(-42, -41, y0, y1, 0, 3, None)
+    a.box(-37, -14, 7, 10, 0, 2, PANEL)  # a pavement to look down from
+    a.stairs(-41, 7, 1, 0, 3, 0, 2)
+    a.box(-14, -13, 7, 10, 0, 1, CRATE)
+    a.box(-27, -26, -7, 3, 0, 4, PANEL)
+    a.box(-19, -18, -3, 7, 0, 4, TECH)
+    a.box(-24, -22, 8, 10, 2, 4, CRATE)
+    a.box(-35, -33, -3, -1, 0, 2, CRATE)
+    a.box(-16, -14, -9, -7, 0, 2, CRATE)
+    a.box(-4, 4, 0, 1, 0, 4, TECH)
+    a.box(-8, -6, 6, 8, 0, 2, CRATE)
+    # To the flag
+    a.box(-8, -2, 18, 19, 0, 4, PANEL)
+    a.box(-3, 3, 25, 26, 0, 3, TECH)
+    a.box(-7, 0, 37, 46, 0, 2, PANEL)  # the flag is on a stage
+    a.disc(0, 41, 0, 2.5, 2, 3, TECH)
+    a.stairs(-3, 33, 0, 1, 3, 0, 2)
+    a.box(-9, -7, 40, 43, 0, 1, CRATE)
+    a.box(-7, -5, 38, 40, 2, 4, CRATE)
+    a.box(-3, 0, 45, 46, 2, 4, PANEL)
+    a.box(-36, -32, 26, 27, 0, 3, PANEL)
+    a.box(-34, -30, 18, 19, 0, 3, PANEL)
+    a.box(-22, -20, 36, 38, 0, 2, CRATE)
+    # The balcony: solid, with tunnels under it
+    a.box(-19, 0, -25, -20, 0, 4, PANEL)
+    a.box(-19, -13, -56, -20, 0, 4, PANEL)
+    a.box(-19, 0, -56, -51, 0, 4, PANEL)
+    a.box(-3, 0, -25, -19, 0, 3, None)  # from the crossing
+    a.box(-20, -13, -48, -44, 0, 3, None)  # from the alley
+    a.box(-20, -19, -27, -23, 4, 7, None)  # the doors at the top
+    for i in range(8):  # steps up to them
+        a.box(-28 + i, -20, -27, -22, i // 2, i // 2 + 1, FLOOR)
+    for y0, y1 in ((-33, -31), (-41, -38)):
+        a.box(-14, -13, y0, y1, 4, 5, CRATE)  # a parapet in places
+    a.box(-9, -5, -26, -25, 4, 5, CRATE)
+    a.box(-9, -5, -51, -50, 4, 5, CRATE)
+    a.box(-17, -15, -37, -34, 4, 6, CRATE)
+    a.box(-4, 0, -55, -53, 4, 6, CRATE)
+    # The pit: a roof over the point on four legs, so that it takes more than a look over the edge
+    a.disc(0, -38, 0, 3.8, 0, 1, TECH)
+    a.disc(0, -38, 0, 4.7, 5, 6, PANEL)
+    a.box(-4, -3, -36, -35, 0, 5, PANEL)
+    a.box(-4, -3, -42, -41, 0, 5, PANEL)
+    a.box(-6, -5, -40, -36, 0, 4, PANEL)
+    a.box(-10, -8, -34, -32, 0, 2, CRATE)
+    a.box(-3, 0, -33, -32, 0, 3, PANEL)
+    a.box(-7, -4, -47, -46, 0, 3, PANEL)
+    a.pad(-11, -28, 0, 11)  # back up
+    a.box(-38, -34, -20, -19, 0, 3, PANEL)
+    a.box(-36, -32, -32, -31, 0, 3, PANEL)
+    return a
+
+
+def stockyard() -> Arena:
+    """A capture point somewhere among tall containers."""
+    a = Arena(
+        "Stockyard",
+        "The point is in there somewhere, behind the containers. So is somebody else.",
+        base=(-46, 0, 0), flag=(0, 41, 1), point=(0, -38, 1), reach=60, nav_nodes=230, path_width=44,
+    )
+    a.rooms([
+        (-54, -8, -10, 11), (-12, 12, -12, 13),  # a team's street, and the crossing
+        (-9, 9, 10, 34), (-14, 14, 30, 51),  # to the flag
+        (-37, -29, 8, 41), (-37, -12, 34, 42),  # the alley from a base to the flag
+        (-26, 26, -58, -18),  # the yard
+        (-8, 8, -20, -10), (-24, -17, -20, -8),  # its gates in front
+        (-39, -31, -54, -8), (-39, -25, -36, -29), (-39, -25, -54, -47),  # and at the side
+    ], 6)
+    a.box(-42, -41, -9, 10, 0, 4, TECH)  # the gate of the base
+    for y0, y1 in ((-8, -5), (-1, 2), (6, 9)):
+        a.box(-42, -41, y0, y1, 0, 3, None)
+    a.box(-34, -15, 0, 1, 0, 3, PANEL)  # a fence along the street
+    a.box(-26, -24, 0, 1, 0, 3, None)
+    a.box(-30, -28, 1, 7, 0, 3, CRATE)
+    a.box(-20, -18, 4, 10, 0, 3, TECH)
+    a.box(-22, -20, -6, 0, 0, 3, CRATE)
+    a.box(-4, -2, -3, 4, 0, 3, CRATE)
+    a.box(-8, -6, 6, 8, 0, 2, CRATE)
+    # To the flag
+    a.box(-8, -2, 18, 19, 0, 4, PANEL)
+    a.box(-3, 3, 25, 26, 0, 3, TECH)
+    a.disc(0, 41, 0, 2.5, 0, 1, TECH)
+    for x0, x1, y0, y1, look in ((-8, -5, 36, 42, CRATE), (-12, -5, 45, 48, TECH), (-3, 3, 34, 36, PANEL)):
+        a.box(x0, x1, y0, y1, 0, 3, look)
+    a.box(-36, -32, 26, 27, 0, 3, PANEL)
+    a.box(-34, -30, 18, 19, 0, 3, PANEL)
+    a.box(-22, -20, 36, 38, 0, 2, CRATE)
+    # The containers, never in a straight line
+    for x0, x1, y0, y1, look in (
+        (-22, -15, -26, -23, CRATE), (-11, -4, -26, -23, TECH), (-2, 2, -31, -28, CRATE),
+        (-21, -18, -42, -34, TECH), (-15, -8, -32, -29, PANEL), (-14, -11, -44, -36, CRATE),
+        (-7, -4, -38, -32, TECH), (-8, -2, -45, -42, PANEL),
+        (-20, -13, -52, -49, PANEL), (-9, -6, -55, -48, CRATE), (-3, 3, -53, -50, TECH),
+    ):
+        a.box(x0, x1, y0, y1, 0, 3, look)
+    a.disc(0, -38, 0, 3.1, 0, 1, TECH)
+    a.box(-38, -34, -20, -19, 0, 3, PANEL)
+    a.box(-36, -32, -41, -40, 0, 3, PANEL)
+    return a
+
+
 ARENAS = {f.__name__: f for f in (
     reactor, skyline, ziggurat, pinball, trench, warp_works, frontier, switchback, canyon, dockyard,
-    crossroads,
+    crossroads, carousel, bearpit, stockyard,
 )}
 
 

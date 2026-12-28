@@ -101,9 +101,10 @@ def lookout_spots(
         eye = (spot[0], spot[1], spot[2] + (0.5 + EYE_HEIGHT) * PLAYER_HEIGHT)
         views = sum(clear(eye, point) for point in around)
         if views:
-            ranked.append((-views, round(abs(far - LOOKOUT_BEST)), round(side * spot[1], 1), name))
+            # How far it is from home settles ties alike for both teams, also in arenas that are mirror images.
+            ranked.append((-views, round(abs(far - LOOKOUT_BEST)), round(math.dist(spot, home), 1), round(side * spot[1], 1), name))
     chosen: List[Hashable] = []
-    for *_, name in sorted(ranked, key=lambda r: r[:3]):
+    for *_, name in sorted(ranked, key=lambda r: r[:4]):
         if len(chosen) < count and all(math.dist(spots[name], spots[c]) >= LOOKOUTS_APART for c in chosen):
             chosen.append(name)
     return chosen

@@ -10,6 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from game.bot_vision import open_between
+from game.constants import CAPTURE_POINT_RADIUS, TEAM_RED
 from tools import make_arenas
 
 MAPS = sorted((ROOT / "configs" / "maps").glob("*.json"))
@@ -93,6 +95,23 @@ def test_both_teams_have_matching_lookouts_that_can_be_reached(make_server, run_
     for spot in red:
         assert server.nav.route(m.red_base, spot)
         assert math.dist(spot, m.red_base) < math.dist(spot, m.blue_base)
+
+
+@pytest.mark.parametrize("path", [p for p in MAPS if json.loads(p.read_text()).get("capture_point")], ids=lambda p: p.stem)
+def test_a_capture_point_has_cover_and_more_than_one_way_in(make_server, path):
+    server = make_server(map_file=str(path))
+    m, ground = server.mapdata, server.commander_desk.ground
+    spot = ground.holding(TEAM_RED)
+    assert server.nav.cell_at(spot) in server.nav.reachable
+    assert math.dist(spot[:2], m.capture_point[:2]) < CAPTURE_POINT_RADIUS and abs(spot[2] - m.capture_point[2]) < 1.0
+    low = (spot[0], spot[1], spot[2] + 0.9)
+    near = [(x, y, z + 1.5) for x, y, z in (n.pos for n in m.nav_nodes) if math.dist((x, y), m.capture_point[:2]) < 20.0]
+    seen = sum(open_between(server.nav.solid, server.nav.cube, eye, low) for eye in near)
+    assert seen < 0.45 * len(near), "whoever captures the flag is in full view"
+    # The last few metres can be done from several directions.
+    ways = [server.nav.route(m.neutral_flag_stand, m.capture_point, lane) for lane in (-1, 0, 1)]
+    before = [next(s.pos for s in reversed(way) if math.dist(s.pos[:2], m.capture_point[:2]) > 8.0) for way in ways]
+    assert math.dist(before[0], before[2]) > 8.0
 
 
 @pytest.mark.parametrize("name", make_arenas.ARENAS)
