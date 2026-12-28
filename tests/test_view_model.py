@@ -45,11 +45,11 @@ def test_the_muzzle_is_in_view_right_of_and_below_the_crosshair(view):
     assert 0.05 < at.x / at.y < 0.6 and -0.45 < at.z / at.y < -0.1
 
 
-def test_firing_kicks_back_and_up_then_settles(view):
+def test_firing_pushes_the_arm_back_with_a_slight_lift_then_settles(view):
     rest, level = view.root.getPos(), view.root.getP()
     view.fire()
     view.update(FRAME, 0.0, 0.0, HERE)
-    assert view.root.getY() < rest.y - 0.02 and view.root.getP() > level + 2.0
+    assert view.root.getY() < rest.y - 0.07 and 0.4 < view.root.getP() - level < 2.0
     _still(view, 0.6)
     assert (view.root.getPos() - rest).length() < 0.001 and view.root.getP() == pytest.approx(level, abs=0.05)
 
@@ -59,7 +59,8 @@ def test_holding_the_trigger_does_not_push_the_arm_out_of_view(view):
     for _ in range(50):
         view.fire()
         _still(view, 0.1)
-        assert rest - 0.08 < view.root.getY() <= rest + 1e-6
+        assert rest - 0.18 < view.root.getY() <= rest + 1e-6
+        assert view._muzzle.getPos(view.root.getParent()).y > 0.4
 
 
 def test_the_flash_is_brief_bright_and_at_the_muzzle(view):

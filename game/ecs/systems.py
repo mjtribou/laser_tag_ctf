@@ -2,20 +2,18 @@
 from __future__ import annotations
 
 import math
-import random
 import time
 from dataclasses import dataclass, replace
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
-
-from panda3d.core import LPoint3, NodePath
-from panda3d.bullet import BulletWorld
+from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from game.arena_features import ArenaFeatures
 from game.player_movement import PlayerMover
 from game.prediction import carry_out
 from game.rewind import SentUpdates
-from game.transform import deg_to_rad, forward_vector, wrap_pi
-from world.voxel_query import VoxelQuery
+from game.shooting import (
+    EYE_HEIGHT, recoil_after_shot, recoil_after_time, shot_chance, shot_direction, spread_degrees, trace,
+)
+from game.transform import deg_to_rad, wrap_pi
 
 from .components import (
     CharacterBody,
@@ -26,6 +24,7 @@ from .components import (
     PlayerInput,
     Position,
     Projectile,
+    QueuedShot,
     Weapon,
 )
 from .world import System, World
@@ -105,16 +104,15 @@ class CombatSystem(System):
         world: World,
         gameplay_cfg: Dict[str, float],
         server_cfg: Dict[str, float],
-        bullet_world: BulletWorld,
-        voxel_query: Optional[VoxelQuery] = None,
+        solid: Set[Tuple[int, int, int]],
+        cube: float,
         now_fn = time.time,
         sent_updates: Optional[SentUpdates] = None,
     ) -> None:
         super().__init__(world)
         self.gameplay_cfg = gameplay_cfg
         self.server_cfg = server_cfg
-        self.bullet_world = bullet_world
-        self.voxel_query = voxel_query
+        self.solid, self.cube = solid, cube
         self._now = now_fn
         self.sent_updates = sent_updates
         self.respawn_seconds = float(server_cfg.get("respawn_seconds", 5.0))
@@ -130,16 +128,7 @@ class CombatSystem(System):
         rof = float(self.gameplay_cfg.get("rapid_fire_rate_hz", 8.0))
         min_dt = 1.0 / max(1e-6, rof)
         reload_sec = float(self.gameplay_cfg.get("reload_seconds", 1.5))
-        # The sign only sets the client's kick direction; spread always grows.
-        recoil_per_shot = abs(float(self.gameplay_cfg.get("recoil_per_shot_deg", 0.18)))
-        decay_hz = float(self.gameplay_cfg.get("recoil_decay_hz", 7.5))
-        move_factor = float(self.gameplay_cfg.get("spread_move_factor", 2.0))
-        crouch_bonus = float(self.gameplay_cfg.get("spread_crouch_bonus", -1.0))
-        base_spread = float(self.gameplay_cfg.get("base_spread_deg", 1.0))
         friendly_fire = bool(self.server_cfg.get("friendly_fire", False))
-        player_radius = float(self.gameplay_cfg.get("player_radius", 0.5))
-        player_height = float(self.gameplay_cfg.get("player_height", 1.8))
-        max_range = float(self.gameplay_cfg.get("laser_range_m", 80.0))
 
         now_t = self._now()
 
@@ -151,34 +140,27 @@ class CombatSystem(System):
             if weapon.shots_remaining <= 0 and now_t >= weapon.reload_end:
                 weapon.shots_remaining = weapon.shots_per_mag
 
+            weapon.recoil_accum = recoil_after_time(self.gameplay_cfg, weapon.recoil_accum, dt)
+
             if not health.alive:
-                inputs.shots.clear()
+                while inputs.shots:
+                    self._drop_shot(inputs, weapon)
                 if inputs.grenade_charge and inputs.grenade_charge > 0.0:
                     inputs.grenade_charge = 0.0
-                # Decay recoil even while dead so it resets when respawning.
-                if weapon.recoil_accum > 0.0 and decay_hz > 0.0:
-                    weapon.recoil_accum *= math.exp(-decay_hz * max(0.0, dt))
-                    if weapon.recoil_accum < 1e-4:
-                        weapon.recoil_accum = 0.0
                 continue
 
             if inputs.grenade_charge and inputs.grenade_charge > 0.0:
                 self.grenade_requests.append(GrenadeRequest(entity, info.pid, float(inputs.grenade_charge)))
                 inputs.grenade_charge = 0.0
 
-            if weapon.recoil_accum > 0.0 and decay_hz > 0.0:
-                weapon.recoil_accum *= math.exp(-decay_hz * max(0.0, dt))
-                if weapon.recoil_accum < 1e-4:
-                    weapon.recoil_accum = 0.0
-
-            intent_mag = min(1.0, math.hypot(inputs.mx, inputs.mz))
-            crouch = bool(inputs.crouch)
-            spread_deg = base_spread + move_factor * intent_mag + (crouch_bonus if crouch else 0.0) + weapon.recoil_accum
+            spread_deg = spread_degrees(
+                self.gameplay_cfg, inputs.mx, inputs.mz, bool(inputs.crouch), weapon.recoil_accum
+            )
             weapon.spread_deg = spread_deg
 
             # Bots hold ``fire``; clients queue individual shots.
             while inputs.shots and now_t - inputs.shots[0].received_at > self.MAX_SHOT_AGE:
-                inputs.shots.pop(0)
+                self._drop_shot(inputs, weapon)
             fire_pressed = bool(inputs.fire) or bool(inputs.shots)
 
             if fire_pressed and weapon.shots_remaining > 0 and now_t >= weapon.reload_end:
@@ -187,27 +169,20 @@ class CombatSystem(System):
                     # lower the average fire rate.
                     weapon.last_fire_time = max(weapon.last_fire_time + min_dt, now_t - 0.5 * min_dt)
                     aim = pos
-                    shown = None  # bots react to where players are now
+                    shown = number = None  # bots react to where players are now
                     if inputs.shots:
-                        shot = inputs.shots.pop(0)
+                        shot = self._drop_shot(inputs, weapon)
+                        number = shot.number
                         if self.sent_updates is not None:
                             shown = self.sent_updates.shown_at(shot.fire_timestamp, now_t)
                         aim = replace(pos, yaw=deg_to_rad(shot.yaw), pitch=deg_to_rad(shot.pitch))
                     weapon.shots_remaining = max(0, weapon.shots_remaining - 1)
 
-                    spread_rad = math.radians(max(0.0, spread_deg))
                     hit_entity, hit_point, direction = self._apply_hitscan(
-                        entity,
-                        aim,
-                        spread_rad,
-                        shown,
-                        max_range,
-                        player_height,
-                        player_radius,
-                        friendly_fire,
+                        entity, aim, spread_deg, number, shown, friendly_fire
                     )
 
-                    weapon.recoil_accum = min(4.0, weapon.recoil_accum + recoil_per_shot)
+                    weapon.recoil_accum = recoil_after_shot(self.gameplay_cfg, weapon.recoil_accum)
                     if weapon.shots_remaining == 0:
                         weapon.reload_end = now_t + reload_sec
 
@@ -233,146 +208,56 @@ class CombatSystem(System):
             if weapon.shots_remaining <= 0 and now_t >= weapon.reload_end:
                 weapon.shots_remaining = weapon.shots_per_mag
 
+    @staticmethod
+    def _drop_shot(inputs: PlayerInput, weapon: Weapon) -> QueuedShot:
+        """Take the next shot off the queue, whether or not it gets fired."""
+        shot = inputs.shots.pop(0)
+        if shot.number is not None:
+            weapon.last_number = max(weapon.last_number, shot.number)
+        return shot
+
     def _apply_hitscan(
         self,
         shooter_entity: int,
-        pos: Position,
-        spread_rad: float,
+        aim: Position,
+        spread_deg: float,
+        shot_number: Optional[int],
         shown: Optional[Dict[int, Tuple[float, float, float]]],
-        max_range: float,
-        player_height: float,
-        player_radius: float,
         friendly_fire: bool,
-    ) -> Tuple[Optional[int], Optional[Tuple[float, float, float]], Optional[Tuple[float, float, float]]]:
-        # Shooter eye position
-        sx, sy, sz = pos.x, pos.y, pos.z + 0.30 * player_height
-        fx, fy, fz = forward_vector(pos.yaw, pos.pitch)
+    ) -> Tuple[Optional[int], Optional[Tuple[float, float, float]], Tuple[float, float, float]]:
+        """Fire one shot. Returns who it hit, where on them, and its direction."""
+        shooter = self.world.get_component(shooter_entity, PlayerInfo)
+        height = float(self.gameplay_cfg.get("player_height", 1.8))
+        start = (aim.x, aim.y, aim.z + EYE_HEIGHT * height)
+        direction = shot_direction(aim.yaw, aim.pitch, spread_deg, shot_chance(shooter.pid, shot_number))
 
-        if spread_rad > 1e-6:
-            # Build orthonormal basis around forward vector
-            rx, ry, rz = (-fy, fx, 0.0)
-            rlen = math.sqrt(rx * rx + ry * ry + rz * rz) or 1.0
-            rx, ry, rz = rx / rlen, ry / rlen, 0.0
-            ux, uy, uz = (ry * fz - rz * fy, rz * fx - rx * fz, rx * fy - ry * fx)
-            ulen = math.sqrt(ux * ux + uy * uy + uz * uz) or 1.0
-            ux, uy, uz = ux / ulen, uy / ulen, uz / ulen
-            a = random.uniform(0.0, 2.0 * math.pi)
-            r = (random.uniform(0.0, 1.0) ** 0.5) * spread_rad
-            ca, sa, cr, sr = math.cos(a), math.sin(a), math.cos(r), math.sin(r)
-            fx, fy, fz = (
-                fx * cr + sr * (rx * ca + ux * sa),
-                fy * cr + sr * (ry * ca + uy * sa),
-                fz * cr + sr * (rz * ca + uz * sa),
-            )
-
-        ex, ey, ez = sx + fx * max_range, sy + fy * max_range, sz + fz * max_range
-        dx, dy, dz = ex - sx, ey - sy, ez - sz
-        dlen2 = dx * dx + dy * dy + dz * dz
-        if dlen2 <= 1e-12:
-            self._register_beam(shooter_entity, (sx, sy, sz), (ex, ey, ez))
-            return None, None, (fx, fy, fz)
-
-        t_wall: Optional[float] = None
-        wall_point: Optional[Tuple[float, float, float]] = None
-        eps_hit = 1e-4
-
-        need_bullet = True
-        if self.voxel_query is not None:
-            if not self.voxel_query.ray_hits_solid((sx, sy, sz), (ex, ey, ez), ignore_start=True, ignore_end=True):
-                need_bullet = False
-
-        if need_bullet:
-            try:
-                res = self.bullet_world.rayTestAll(LPoint3(sx, sy, sz), LPoint3(ex, ey, ez))
-                for hit in res.getHits():
-                    np_hit = NodePath(hit.getNode())
-                    if np_hit.is_empty():
-                        continue
-                    if np_hit.getPythonTag("kind") != "static":
-                        continue
-                    frac = float(hit.getHitFraction())
-                    if frac <= eps_hit:
-                        continue
-                    if t_wall is None or frac < t_wall:
-                        t_wall = frac
-                        wall_point = (sx + dx * frac, sy + dy * frac, sz + dz * frac)
-            except Exception:
-                pass
-
-        # Axis aligned bounding box intersection against all other alive players
-        shooter_info = self.world.get_component(shooter_entity, PlayerInfo)
-        if shooter_info is None:
-            shooter_team = None
-        else:
-            shooter_team = shooter_info.team
-
-        hx = max(0.0, player_radius)
-        hy = max(0.0, player_radius)
-        hz = max(0.0, 0.5 * player_height)
-
-        def hit_t_for_aabb(cx: float, cy: float, cz: float) -> Optional[float]:
-            tmin, tmax = 0.0, 1.0
-            for S, D, C, H in ((sx, dx, cx, hx), (sy, dy, cy, hy), (sz, dz, cz, hz)):
-                if abs(D) < 1e-8:
-                    if abs(S - C) > H:
-                        return None
-                    continue
-                invD = 1.0 / D
-                t1 = ((C - H) - S) * invD
-                t2 = ((C + H) - S) * invD
-                if t1 > t2:
-                    t1, t2 = t2, t1
-                if t1 > tmin:
-                    tmin = t1
-                if t2 < tmax:
-                    tmax = t2
-                if tmax < tmin:
-                    return None
-            if tmax < 0.0 or tmin > 1.0:
-                return None
-            return max(tmin, 0.0)
-
-        moved_since = (0.0, 0.0, 0.0)
-        victim_entity: Optional[int] = None
-        t_player: Optional[float] = None
-        for other_entity, (other_pos, other_health, other_info) in self.world.query(Position, Health, PlayerInfo):
-            if other_entity == shooter_entity:
+        now_at: Dict[int, Tuple[float, float, float]] = {}
+        seen_at: Dict[int, Tuple[float, float, float]] = {}
+        for entity, (pos, health, info) in self.world.query(Position, Health, PlayerInfo):
+            if entity == shooter_entity or not health.alive or (info.team == shooter.team and not friendly_fire):
                 continue
-            if not other_health.alive:
-                continue
-            if (not friendly_fire) and shooter_team is not None and other_info.team == shooter_team:
-                continue
-            at = (other_pos.x, other_pos.y, other_pos.z)
-            if shown is not None:
-                if other_info.pid not in shown:
-                    continue  # the shooter could not see them yet
-                at = shown[other_info.pid]
-            t = hit_t_for_aabb(*at)
-            if t is not None and (t_player is None or t < t_player):
-                t_player = t
-                victim_entity = other_entity
-                moved_since = (other_pos.x - at[0], other_pos.y - at[1], other_pos.z - at[2])
+            now_at[entity] = (pos.x, pos.y, pos.z)
+            if shown is None:
+                seen_at[entity] = now_at[entity]
+            elif info.pid in shown:  # otherwise the shooter could not see them yet
+                seen_at[entity] = shown[info.pid]
 
-        if (victim_entity is not None) and ((t_wall is None) or (t_player is not None and t_player <= t_wall - eps_hit)):
-            hit_point = (sx + dx * t_player, sy + dy * t_player, sz + dz * t_player)
-            beam_end = hit_point
-            # The ragdoll is knocked back from where the player is now.
-            hit_point = tuple(p + m for p, m in zip(hit_point, moved_since))
-        else:
-            hit_point = None
-            beam_end = wall_point if wall_point is not None else (ex, ey, ez)
-            victim_entity = None
-
-        self._register_beam(shooter_entity, (sx, sy, sz), beam_end)
-
-        dlen = math.sqrt(fx * fx + fy * fy + fz * fz) or 1.0
-        return victim_entity, hit_point, (fx / dlen, fy / dlen, fz / dlen)
+        end, victim, hit_something = trace(
+            self.solid, self.cube, start, direction, float(self.gameplay_cfg.get("laser_range_m", 80.0)),
+            seen_at.items(), float(self.gameplay_cfg.get("player_radius", 0.5)), height,
+        )
+        self._register_beam(shooter_entity, start, end, hit_something)
+        if victim is None:
+            return None, None, direction
+        # The ragdoll is knocked back from where the player is now.
+        return victim, tuple(e + n - s for e, n, s in zip(end, now_at[victim], seen_at[victim])), direction
 
     def _register_beam(
         self,
         shooter_entity: int,
         start: Tuple[float, float, float],
         end: Tuple[float, float, float],
+        hit: bool,
     ) -> None:
         shooter_info = self.world.get_component(shooter_entity, PlayerInfo)
         if shooter_info is None:
@@ -398,6 +283,7 @@ class CombatSystem(System):
                 "len": length,
                 "t": self._now(),
                 "owner": pid,
+                "hit": hit,
             }
         )
 

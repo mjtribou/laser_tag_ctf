@@ -5,17 +5,18 @@ import math
 import random
 from typing import Optional, Sequence, Tuple
 
-from panda3d.core import ColorBlendAttrib, DepthOffsetAttrib, NodePath, Point3, TransparencyAttrib, Vec3
+from panda3d.core import DepthOffsetAttrib, NodePath, Point3, Vec3
 
-from render.arena_theme import SHADOW_CAMERAS, Mesh
+from render.arena_theme import SHADOW_CAMERAS
 from render.robot_skin import RobotSkin
+from render.tracers import make_star, vivid
 
 # Where the shoulder sits, from the eye: right, forward, up, in metres.
 SHOULDER = Vec3(0.27, 0.12, -0.25)
 AIM = (4.0, 3.0)  # degrees in and up, so that the barrel points at the crosshair
 NEAREST = 0.05  # share of the depth range kept for the arm, so that walls never cut into it
 
-KICK_BACK, KICK_UP = 0.05, 5.0  # metres and degrees for one shot
+KICK_BACK, KICK_UP = 0.12, 1.2  # metres and degrees for one shot: mostly straight back
 KICK_FADE = 14.0  # per second
 KICK_MOST = 1.4  # shots' worth, when firing without a break
 FLASH_TIME = 0.05
@@ -53,7 +54,7 @@ class BlasterView:
         self._skin.apply(self._arm, color)
         if self._flash is not None:
             self._flash.removeNode()
-        self._flash = _make_flash(self.root, color)
+        self._flash = make_star("muzzle_flash", self.root, vivid(color))
         self._flash.hide()
 
     def fire(self) -> None:
@@ -108,23 +109,3 @@ class BlasterView:
             else:
                 self._flash.hide()
             self._flash_left -= dt
-
-
-def _make_flash(parent: NodePath, color: Sequence[float]) -> NodePath:
-    """Return a star of light, white in the middle, facing the camera."""
-    mesh = Mesh("muzzle_flash")
-    white, bright, none = (1.0, 1.0, 1.0), tuple(0.35 + 0.65 * c for c in color), (0.0, 0.0, 0.0)
-    points = 7
-    for i in range(points):
-        reach = 1.0 if i % 2 else 0.62
-        angle, half = 2.0 * math.pi * i / points, math.pi / points
-        at = lambda a, r: (r * math.cos(a), 0.0, r * math.sin(a))
-        # A spike, then the glow around it.
-        mesh.quad([(0, 0, 0), at(angle - half, 0.3), at(angle, reach), at(angle + half, 0.3)], [white, bright, none, bright])
-        mesh.quad([(0, 0, 0), at(angle - half, 0.8), at(angle, 0.8), at(angle + half, 0.8)], [tuple(0.6 * c for c in color), none, none, none])
-    flash = mesh.attach_to(parent)
-    flash.setAttrib(ColorBlendAttrib.make(ColorBlendAttrib.MAdd))
-    flash.setTransparency(TransparencyAttrib.M_none)
-    flash.setDepthWrite(False)
-    flash.setBin("fixed", 40)
-    return flash

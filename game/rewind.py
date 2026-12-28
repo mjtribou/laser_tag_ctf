@@ -21,6 +21,22 @@ def teleported(before: Mapping[str, Any], after: Mapping[str, Any]) -> bool:
     return math.dist([before[k] for k in "xyz"], [after[k] for k in "xyz"]) > TELEPORT_DISTANCE
 
 
+def shown_between(
+    before: Mapping[int, Mapping[str, Any]], after: Mapping[int, Mapping[str, Any]], share: float
+) -> Dict[int, Point]:
+    """Return where living players appear ``share`` of the way from one update to the next."""
+    shown: Dict[int, Point] = {}
+    for pid in before.keys() | after.keys():
+        a, b = before.get(pid), after.get(pid)
+        a, b = a or b, b or a
+        if not a["alive"] or not b["alive"]:
+            continue
+        if teleported(a, b):
+            a = b
+        shown[pid] = tuple((1.0 - share) * a[k] + share * b[k] for k in "xyz")
+    return shown
+
+
 class SentUpdates:
     """The players in the last few updates, as they were sent to clients."""
 
@@ -54,13 +70,4 @@ class SentUpdates:
         share = (time - before[0]) / (after[0] - before[0]) if after[0] > before[0] else 0.0
         share = max(0.0, min(1.0, share))
 
-        shown: Dict[int, Point] = {}
-        for pid in before[1].keys() | after[1].keys():
-            a, b = before[1].get(pid), after[1].get(pid)
-            a, b = a or b, b or a
-            if not a["alive"] or not b["alive"]:
-                continue
-            if teleported(a, b):
-                a = b
-            shown[pid] = tuple((1.0 - share) * a[k] + share * b[k] for k in "xyz")
-        return shown
+        return shown_between(before[1], after[1], share)

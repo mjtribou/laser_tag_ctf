@@ -162,6 +162,7 @@ laser_tag_ctf/
     arena_features.py    # Launch pads and portals
     prediction.py        # Moves you at once, then agrees with the server
     rewind.py            # Checks shots against what the shooter saw
+    shooting.py          # Spread, and what a shot hits
   render/                # Chunk meshes, block textures, arena themes
   tests/                 # Unit and integration tests
   tools/                 # Development scripts/utilities
@@ -170,8 +171,9 @@ laser_tag_ctf/
 ```
 
 ## Feature Status & Roadmap
-- ✅ Bullet occlusion for hitscan, recoil decay, ragdoll knockback, grenade AoE tags
+- ✅ Hit-scan lasers that walls stop, recoil decay, ragdoll knockback, grenade AoE tags
 - ✅ ECS-driven movement/combat/collision; snapshots sourced directly from components
+- ✅ Pulse tracers, with your own drawn the moment you fire (`render/tracers.py`)
 - ✅ First-person arm blaster with recoil and muzzle flash (`render/view_model.py`)
 - ✅ Live scoreboard, killfeed, message feed in client HUD
 - ✅ Your own movement is predicted on the client and reconciled with the server (`game/prediction.py`)
