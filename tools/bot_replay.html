@@ -106,7 +106,7 @@ function script(src, failed) {
 // Each file of data calls one of these. Scripts, unlike fetch, also load when the page is opened straight from disk.
 window.listReplays = list => {
   // Replays from before the list have no game version. Some are of arenas that are gone.
-  for (const [heading, belongs] of [['Matches', e => e.code && e.kind === 'match'], ['Scenarios', e => e.code && e.kind !== 'match'], ['Older versions', e => !e.code]]) {
+  for (const [heading, belongs] of [['Learning league', e => e.code && e.kind === 'league'], ['Matches', e => e.code && e.kind === 'match'], ['Scenarios', e => e.code && e.kind === 'scenario'], ['Older versions', e => !e.code]]) {
     const entries = list.filter(belongs); if (!entries.length) continue;
     const box = make('section'); box.append(make('h2', heading)); $('list').append(box);
     for (const e of entries) {
