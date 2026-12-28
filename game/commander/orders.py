@@ -86,6 +86,7 @@ class Ground:
         self.path = nav.path or ArenaPath((red_base, blue_base), width)
         self.length, self.half_width = self.path.length, self.path.half_width
         self.flag = tuple(flag)
+        self._travel: Optional[List[float]] = None
         self._centres: List[Point] = []
         self._spots: List[List[Point]] = []
         cover = [tuple(p) for p in cover]
@@ -106,6 +107,17 @@ class Ground:
                 spots = [nav.point(cell) if cell is not None else tuple(red_base)]
             self._spots.append(spots)
             self._centres.append((along - 0.5 * self.length, left, spots[0][2]))
+
+    def travel_share(self, lane: int) -> float:
+        """Return how long the way to the flag is by a lane, compared with the most direct one."""
+        if self._travel is None:
+            home = self.path.points[0]
+            floor = self.nav.nearest((*home, 0.0), reach=20)
+            start = self.nav.point(floor) if floor is not None else (*home, 0.0)
+            lengths = [self.nav.route_length(start, self.nav.route(start, self.flag, 1 - each)) for each in Lane]
+            shortest = min([n for n in lengths if n > 0.0], default=1.0)
+            self._travel = [n / shortest if n > 0.0 else 2.0 for n in lengths]
+        return self._travel[lane]
 
     @staticmethod
     def side(team: int) -> int:

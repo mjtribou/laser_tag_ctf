@@ -7,6 +7,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional
 from game.constants import TEAM_BLUE, TEAM_RED
 
 from .orders import Ground, Order, turns
+from .policy import PolicyCommander, learned, load
 from .scripted import PERSONALITIES, ScriptedCommander
 from .situation import Commander, Situation, look
 
@@ -19,13 +20,18 @@ Watcher = Callable[[Situation, Commander, Mapping[int, Order]], None]
 
 
 def make_commander(name: str, seed: Optional[float] = None) -> Commander:
-    """Return a commander by name, whatever the case. "random" picks a scripted one."""
+    """Return a commander by name, whatever the case. "random" picks any, "scripted" and "learned" any of those."""
     known = {n.lower(): p for n, p in PERSONALITIES.items()}
+    trained = {n.lower(): p for n, p in learned().items()}
     key = str(name).lower()
-    if key == "random":
-        key = random.choice(sorted(known))
+    if key in ("random", "scripted", "learned"):
+        choices = [*(known if key != "learned" else ()), *(trained if key != "scripted" else ())]
+        key = random.choice(sorted(choices or known))
+    if key in trained:
+        weights, about = load(trained[key])
+        return PolicyCommander(trained[key].stem, weights, seed, about.get("warmth", 1.0), about=about.get("about", ""))
     if key not in known:
-        raise ValueError(f"There is no commander '{name}'. Choose from: random, none, {', '.join(PERSONALITIES)}")
+        raise ValueError(f"There is no commander '{name}'. Choose from: random, scripted, learned, none, {', '.join([*PERSONALITIES, *learned()])}")
     return ScriptedCommander(known[key], seed)
 
 
@@ -62,22 +68,27 @@ class CommanderDesk:
             self._ground = Ground(self._server.nav, m.red_base, m.blue_base, m.neutral_flag_stand, cover)
         return self._ground
 
-    def update(self, now: float) -> None:
-        """Ask for new orders when it is time to, or when the flag has changed hands."""
+    def due(self, team: int, now: float) -> bool:
+        """Return whether a team's commander will be asked for orders at this moment."""
+        self._notice_flag()
+        if self.commanders[team] is None or not self._server.gs.flags:
+            return False
+        brains = self._server.bot_brains
+        idle = any(brains[pid].order is None for pid, p in self._server.gs.players.items() if p.team == team and pid in brains)
+        return now >= self._next[team] or (idle and now >= self._last[team] + SOONEST)
+
+    def _notice_flag(self) -> None:
         flag = next(iter(self._server.gs.flags.values()), None)
-        if flag is None:
-            return
-        state = (flag.carried_by, flag.at_base)
+        state = (flag.carried_by, flag.at_base) if flag is not None else None
         if state != self._flag_was:
             self._flag_was = state
             for team in SIDES:
                 self._next[team] = min(self._next[team], self._last[team] + SOONEST)
+
+    def update(self, now: float) -> None:
+        """Ask for new orders when it is time to, or when the flag has changed hands."""
         for team, commander in self.commanders.items():
-            if commander is None:
-                continue
-            idle = any(p.team == team and self._server.bot_brains[pid].order is None
-                       for pid, p in self._server.gs.players.items() if pid in self._server.bot_brains)
-            if now >= self._next[team] or (idle and now >= self._last[team] + SOONEST):
+            if self.due(team, now):
                 self._decide(team, commander, now)
 
     def _decide(self, team: int, commander: Commander, now: float) -> None:

@@ -21,13 +21,10 @@ Bots choose for themselves unless there are "commanders": {"red": "Hammer"}.
 from __future__ import annotations
 
 import argparse
-import contextlib
-import io
 import json
 import math
 import multiprocessing
 import os
-import random
 import re
 import subprocess
 import sys
@@ -196,53 +193,54 @@ def record(
     title: str = "",
     red: Any = "random",
     blue: Any = "random",
+    setup: Any = None,
 ) -> Dict[str, Any]:
     """Simulate faster than real time and return the replay data.
 
-    ``red`` and ``blue`` are commanders, by name or as objects.
+    ``red`` and ``blue`` are commanders, by name or as objects. A ``setup`` from
+    training.match replays that very match, and replaces the other choices.
     """
-    from server import LaserTagServer
+    from training.match import Match, Setup
 
-    cfg = json.loads((ROOT / "configs" / "defaults.json").read_text())
     if scenario:
         map_name, seconds = scenario.get("map", map_name), scenario.get("seconds", seconds)
-    cfg["map"]["file"] = str(ROOT / "configs" / "maps" / f"{map_name}.json")
-    cfg["server"]["captures_to_win"] = 10**6
-    cfg["server"]["bot"].update(fill=scenario is None, per_team_target=per_team)
-    cfg["server"]["bot"]["commanders"] = scenario.get("commanders", {}) if scenario else {"red": red, "blue": blue}
-    if scenario:
-        cfg["server"]["bot"]["skill"] = scenario.get("skill", {})  # the same every time, unless it says otherwise
-    if scenario and not scenario.get("respawn", False):
-        cfg["server"]["respawn_seconds"] = 10**6
+    if setup is None:
+        setup = Setup(map_name, red, blue, seed, seconds, per_team, to_win=10**6)
+    map_name, seed = setup.arena, setup.seed
 
-    clock = start = 1_000_000.0
-    real_time, random_state = time.time, random.getstate()
-    log = io.StringIO()
-    try:
-        time.time = lambda: clock
-        random.seed(seed)
-        with contextlib.redirect_stdout(log):
-            server = LaserTagServer(cfg)
-            heights = _height_map(server.mapdata)
-            if scenario:
-                _set_up(server, scenario, heights)
-            recorder = Recorder(server, start)
-            handle_death = server._handle_player_death
+    def prepare(cfg: Dict[str, Any]) -> None:
+        if not scenario:
+            return
+        cfg["server"]["bot"].update(
+            fill=False,
+            commanders=scenario.get("commanders", {}),
+            skill=scenario.get("skill", {}),  # the same every time, unless it says otherwise
+        )
+        if not scenario.get("respawn", False):
+            cfg["server"]["respawn_seconds"] = 10**6
 
-            def on_death(victim_pid, attacker=None, *args, **kwargs):
-                handle_death(victim_pid, attacker, *args, **kwargs)
-                recorder.tagged(clock, victim_pid, attacker)
+    match = Match(setup, prepare, headless=False)
+    server, cfg = match.server, match.server.cfg
+    with match.world():
+        heights = _height_map(server.mapdata)
+        if scenario:
+            _set_up(server, scenario, heights)
+        recorder = Recorder(server, match.clock)
+        handle_death = server._handle_player_death
 
-            server._handle_player_death = on_death
-            for tick in range(int(seconds * TICK_HZ)):
-                server.tick(clock, 1.0 / TICK_HZ)
-                recorder.after_tick(clock)
-                if tick % FRAME_TICKS == 0:
-                    recorder.frame()
-                clock += 1.0 / TICK_HZ
-    finally:
-        time.time = real_time
-        random.setstate(random_state)
+        def on_death(victim_pid, attacker=None, *args, **kwargs):
+            handle_death(victim_pid, attacker, *args, **kwargs)
+            recorder.tagged(match.clock, victim_pid, attacker)
+
+        server._handle_player_death = on_death
+        tick = 0
+        while not match.over:
+            moment = match.clock
+            match.tick()
+            recorder.after_tick(moment)
+            if tick % FRAME_TICKS == 0:
+                recorder.frame()
+            tick += 1
 
     m = server.mapdata
     return {
@@ -263,7 +261,7 @@ def record(
         "effects": recorder.effects,
         "events": recorder.events,
         "counts": dict(recorder.counts),
-        "errors": [line for line in log.getvalue().splitlines() if "error" in line.lower()][:20],
+        "errors": [line for line in match.log.getvalue().splitlines() if "error" in line.lower()][:20],
     }
 
 

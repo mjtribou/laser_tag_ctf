@@ -77,6 +77,11 @@ class SurfaceNav:
         # For each base and lane, the best next move from everywhere.
         self._ways_home: Dict[Tuple[Cell, int], List[Optional[Tuple[int, str]]]] = {}
 
+    def start_afresh(self) -> None:
+        """Forget the routes found so far, so that a new match does not depend on the last one."""
+        self._routes.clear()
+        self._searched_at = -math.inf
+
     def limit_to(self, starts: Iterable[Sequence[float]]) -> None:
         """Only treat places that can be reached from ``starts`` as destinations.
 
