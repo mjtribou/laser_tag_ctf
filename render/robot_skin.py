@@ -1,4 +1,4 @@
-"""Robot paint: one shared texture set, coloured for each team."""
+"""Robot and hat paint: one shared texture set, coloured for each team."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -36,7 +36,7 @@ def _texture(name: str, pixels: np.ndarray, fmt: int) -> Texture:
 
 
 class RobotSkin:
-    """Paints robots made from ``models/robot_textured.glb``.
+    """Paints ``models/robot_textured.glb``, or other models with the same set of images.
 
     The ``team`` image marks which areas take the team colour, so armour changes
     with the team while metal, rubber and markings keep their own colours.
@@ -47,10 +47,9 @@ class RobotSkin:
             with Image.open(Path(f"{prefix}_{name}.jpg")) as image:
                 return np.asarray(image.convert(mode))
 
-        # Work in linear light, as the shader does.
-        self._base = (read("base", "RGB").astype(np.float32) / 255.0) ** GAMMA
-        self._team = read("team", "L").astype(np.float32)[..., None] / 255.0
-        self._glow = (read("glow", "L").astype(np.float32)[..., None] / 255.0) ** GAMMA
+        base, self._team, self._glow = read("base", "RGB"), read("team", "L"), read("glow", "L")
+        # Each pixel's place in a table of every (colour, team amount) pair.
+        self._index = base.astype(np.int32) * 256 + self._team[..., None]
         self._normal = _texture("robot_normal", read("normal", "RGB"), Texture.F_rgb)
         self._rough = _texture("robot_rough", read("rough", "RGB"), Texture.F_rgb)
         self._strength = glow
@@ -58,8 +57,19 @@ class RobotSkin:
 
     def colored_base(self, color: Sequence[float]) -> np.ndarray:
         """Return the 8-bit colour image for a team."""
-        tint = np.asarray(color[:3], np.float32)
-        return self._encode(self._base * (1.0 - self._team + self._team * tint))
+        level = np.arange(256) / 255.0
+        light = (level**GAMMA)[:, None]  # mix in linear light, as the shader does
+        channels = [
+            self._encode(light * (1.0 - level + level * tint)).ravel()[self._index[..., i]]
+            for i, tint in enumerate(color[:3])
+        ]
+        return np.stack(channels, axis=-1)
+
+    def colored_glow(self, color: Sequence[float]) -> np.ndarray:
+        """Return the 8-bit image of the light given off."""
+        light = (np.arange(256) / 255.0) ** GAMMA
+        # Deepen the colour, or bright lights wash out to pastel on screen.
+        return np.stack([self._encode(light * c**GLOW_DEPTH)[self._glow] for c in color[:3]], axis=-1)
 
     @staticmethod
     def _encode(linear: np.ndarray) -> np.ndarray:
@@ -74,14 +84,12 @@ class RobotSkin:
             material.setMetallic(1.0)  # scaled by the image
             material.setRoughness(1.0)
             material.setEmission((self._strength, self._strength, self._strength, 1))
-            # Deepen the colour, or bright lights wash out to pastel on screen.
-            glow = self._encode(self._glow * np.asarray(key, np.float32) ** GLOW_DEPTH)
             attrib = TextureAttrib.make()
             for name, mode, texture in (
                 ("base", TextureStage.M_modulate, _texture("robot_base", self.colored_base(key), Texture.F_srgb)),
                 ("rough", TextureStage.M_selector, self._rough),
                 ("normal", TextureStage.M_normal, self._normal),
-                ("glow", TextureStage.M_emission, _texture("robot_glow", glow, Texture.F_srgb)),
+                ("glow", TextureStage.M_emission, _texture("robot_glow", self.colored_glow(key), Texture.F_srgb)),
             ):
                 stage = TextureStage(f"robot_{name}")
                 stage.setMode(mode)

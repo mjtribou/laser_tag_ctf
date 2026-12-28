@@ -4,7 +4,7 @@
     "team_preference": "auto",
     "headgear": {
       "type": "ballcap",
-      "color": "purple"
+      "skin": "circuit"
     }
   },
   "controls": {

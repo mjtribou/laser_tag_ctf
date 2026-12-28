@@ -87,6 +87,7 @@ from world.chunks import ChunkIndex, ChunkKey
 from world.chunk_manager import WorldChunkManager
 from render.arena_theme import apply_lighting, load_theme, make_glow, make_sky, make_trim
 from render.block_textures import load_block_textures
+from render.hats import HatRack, choose_hat
 from render.robot_skin import RobotSkin
 from render.chunk_mesher import ChunkMesher
 
@@ -94,7 +95,7 @@ from render.chunk_mesher import ChunkMesher
 class CosmeticsManager:
     """
     Renders:
-      - Headgear (ballcap, top_hat, headband) per player, color from palette (excludes blue/orange).
+      - Hats in the player's team colour; see render/hats.py for the shapes and skins.
       - Nameplates (3D billboard text) for all or team-only; distance fade; toggle via config.
       - Teammate caret marker always-on-top and visible through walls.
 
@@ -114,29 +115,25 @@ class CosmeticsManager:
                 # shallow merge; nested blocks handled as whole
                 for k, v in settings_cos.items():
                     self.cfg[k] = v
-            # If profile headgear preference exists, set as default for this client name
-            prof = (client.settings or {}).get("profile", {}) if hasattr(client, "settings") else {}
-            hg_pref = prof.get("headgear") if isinstance(prof, dict) else None
-            if isinstance(hg_pref, dict):
-                self.cfg.setdefault("headgear", {}).setdefault("default", {})
-                self.cfg["headgear"]["default"].update(hg_pref)
         except Exception:
             self.cfg = client.cfg.get("cosmetics", {})
         self.by_pid = {}  # pid -> dict(root, head_anchor, headgear_np, name_np, caret_np, team)
-        # Cache palette and helpers
-        hg = self.cfg.get("headgear", {})
-        self.palette = {k: LVecBase4f(*v) for k, v in hg.get("palette", {}).items()}
-        self.disallow = set(hg.get("disallow_colors", []))
-        self.assignments = hg.get("assignments", {})
         self.head_z = float(self.cfg.get("anchors", {}).get("head_z", 1.15))
 
-        # Try to load your unit cube model once; fall back to CardMaker if missing
-        self.box = None
-        try:
-            # Adjust path if your asset lives elsewhere (e.g., "assets/box.egg")
-            self.box = self.client.loader.loadModel("models/box.egg")
-        except Exception:
-            self.box = None  # we'll synthesize simple quads if needed
+        # The hat chosen in the profile belongs to this player only
+        self.headgear = dict(self.cfg.get("headgear", {}))
+        profile = (client.settings or {}).get("profile", {})
+        if isinstance(profile.get("headgear"), dict) and client.name:
+            assignments = dict(self.headgear.get("assignments", {}))
+            assignments[client.name] = profile["headgear"]
+            self.headgear["assignments"] = assignments
+
+        self.hats = None
+        if self.headgear.get("enabled", True):
+            try:
+                self.hats = HatRack(client.loader, [client._get_flag_color(t) for t in (TEAM_RED, TEAM_BLUE)])
+            except Exception as e:
+                print(f"[cosmetics] Could not load the hats: {e}")
 
     # ---------- Public API ----------
     def attach(self, pid, player_np, name, team):
@@ -165,10 +162,11 @@ class CosmeticsManager:
 
         # Headgear
         headgear_np = None
-        if self.cfg.get("headgear", {}).get("enabled", True):
-            headgear_np = head_anchor.attachNewNode("headgear")
-            htype, color = self._resolve_headgear(pid, name)
-            self._build_headgear(headgear_np, htype, color)
+        top = 0.1
+        if self.hats is not None:
+            hat, skin = choose_hat(name, self.headgear)
+            headgear_np = self.hats.attach(head_anchor, hat, skin, self.client._get_flag_color(team))
+            top = max(top, headgear_np.getTightBounds(head_anchor)[1].z)
 
         # Nameplate
         name_np = None
@@ -176,12 +174,14 @@ class CosmeticsManager:
             show_for = self.cfg.get("nameplates", {}).get("for", "all")
             if show_for == "all" or (show_for == "team_only" and self._is_teammate(team)):
                 name_np = self._make_nameplate(head_anchor, name)
+                name_np.setZ(top + 0.08)
 
         # Teammate caret (always-on-top)
         caret_np = None
         tm_cfg = self.cfg.get("teammate_marker", {})
         if tm_cfg.get("enabled", True) and self._is_teammate(team):
             caret_np = self._make_caret(head_anchor, tm_cfg.get("style", "caret"))
+            caret_np.setZ(top + 0.24)
 
         self.by_pid[pid] = {
             "root": root,
@@ -241,27 +241,6 @@ class CosmeticsManager:
             # Fallback if local_team not set yet
             return False
 
-    def _resolve_headgear(self, pid, name):
-        hg = self.cfg.get("headgear", {})
-        default = hg.get("default", {"type": "ballcap", "color": "purple"})
-        # Name mapping first, then pid mapping, then default/random
-        spec = self.assignments.get(str(name)) or self.assignments.get(str(pid)) or default
-
-        htype = spec.get("type", "ballcap")
-        color_key = spec.get("color")
-        color = self._pick_color(color_key)
-        return htype, color
-
-    def _pick_color(self, preference):
-        # honor preference if valid and not disallowed
-        if preference and (preference in self.palette) and (preference not in self.disallow):
-            return self.palette[preference]
-        # Otherwise pick a random allowed key
-        keys = [k for k in self.palette.keys() if k not in self.disallow]
-        if not keys:
-            return LVecBase4f(1, 1, 1, 1)
-        return self.palette[random.choice(keys)]
-
     def _apply_overlay_render_state(self, np, alpha=1.0, on_top=True):
         make_glow(np)
         np.setTransparency(TransparencyAttrib.M_alpha)
@@ -298,7 +277,6 @@ class CosmeticsManager:
         np = parent.attachNewNode(tn)
         np.setBillboardPointEye()
         np.setScale(scale)
-        np.setZ(0.18)  # float it a bit above the headgear
         self._apply_overlay_render_state(np, alpha=1.0, on_top=True)  # render through walls
         return np
 
@@ -314,53 +292,9 @@ class CosmeticsManager:
         np.setBillboardPointEye()
         scale = float(self.cfg.get("teammate_marker", {}).get("scale", 0.5))
         np.setScale(scale)
-        np.setZ(0.34)
         self._apply_overlay_render_state(np, alpha=self.cfg.get("teammate_marker", {}).get("alpha", 0.85), on_top=True)
         return np
 
-    def _build_headgear(self, parent, htype, color):
-        # Build from scaled copies of a unit box
-        maker = self._copy_box
-
-        if htype == "top_hat":
-            brim = maker(parent, scale=(1.15, 1.15, 0.05), pos=(0, 0, 0.03), color=color)
-            crown = maker(parent, scale=(0.70, 0.70, 0.70), pos=(0, 0, 0.45), color=color)
-            # Slight edge darkening via color scale on crown for definition
-            crown.setColorScale(0.9*color.x, 0.9*color.y, 0.9*color.z, color.w)
-
-        elif htype == "headband":
-            z = -0.02
-            t = 0.06  # thickness
-            w = 0.75  # outside width
-            d = 0.05  # depth off head
-            # 4 thin slats forming a ring
-            maker(parent, scale=(w, t, 0.10), pos=(0,  0.45, z), color=color)  # front
-            maker(parent, scale=(w, t, 0.10), pos=(0, -0.45, z), color=color)  # back
-            maker(parent, scale=(t, w, 0.10), pos=( 0.45, 0,   z), color=color)  # right
-            maker(parent, scale=(t, w, 0.10), pos=(-0.45, 0,   z), color=color)  # left
-
-        else:  # "ballcap" (default)
-            crown = maker(parent, scale=(0.72, 0.72, 0.33), pos=(0, 0, 0.12), color=color)
-            brim  = maker(parent, scale=(0.72, 1.05, 0.05), pos=(0, 0.43, 0.02), color=color)
-
-    def _copy_box(self, parent, scale=(1,1,1), pos=(0,0,0), color=LVecBase4f(1,1,1,1)):
-        if self.box is not None:
-            np = self.box.copyTo(parent)
-        else:
-            # Minimal fallback: a tiny square “card” stack approximating a box
-            from panda3d.core import CardMaker
-            cm = CardMaker("quad")
-            cm.setFrame(-0.5, 0.5, -0.5, 0.5)
-            face = parent.attachNewNode(cm.generate())
-            # Give it some thickness illusion by duplicating slightly
-            face2 = face.copyTo(parent); face2.setY(0.999)
-            np = parent.attachNewNode("fallback_box")
-            face.reparentTo(np); face2.reparentTo(np)
-        np.setScale(*scale)
-        np.setPos(*pos)
-        np.setTransparency(TransparencyAttrib.M_alpha)
-        np.setColor(color)
-        return np
 
 def load_config(path: str) -> Dict[str, Any]:
     with open(path, "r") as f:

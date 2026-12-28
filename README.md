@@ -68,6 +68,13 @@ The tiles are drawn by `tools/make_block_textures.py`. Edit it and run `python t
 ### Robot paint
 `tools/make_robot_textures.py` paints the robots. Edit it and run `python tools/make_robot_textures.py` to rebuild `models/robot_textured.glb` and the `robot_*.jpg` images. The shapes come from `models/robot.glb`, so run it again if you change that model. Armour and lights take the `team_red` and `team_blue` colours from `configs/defaults.json`.
 
+### Hats
+Every player gets a hat in their team's colours: `ballcap`, `top_hat`, `headband`, `helmet` or `crown`, in a `classic`, `stripes`, `camo` or `circuit` skin. By default the hat is picked from the player's name. To choose one:
+- for yourself: `profile.headgear` in `configs/client_settings.json`
+- for any player by name: `cosmetics.headgear.assignments` in `configs/defaults.json`
+
+Both take a `type` and a `skin`, and `any` leaves the choice to the game. These settings only change what you see on your own computer. Shapes and skins are made by `tools/make_hat_textures.py`; run it again after editing (it takes about 20 seconds).
+
 ### Map authoring
 Map JSON files now support constructive solid geometry style operations alongside simple axis-aligned blocks. Each entry inside `blocks` can be either a classic block with `pos`, `size`, and `box_type`, or an operation node with an `op` and nested `children`/`shapes`. Supported operations are `union`, `intersect`, and `subtract` (aliases: `add`, `merge`, `difference`, `minus`, `and`). Operations inherit the parent `box_type` by default, but any node can override it.
 

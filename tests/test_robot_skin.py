@@ -49,8 +49,7 @@ def test_every_part_has_usable_texture_coordinates(robots):
 
 def test_team_colour_changes_armour_but_not_metal(skin):
     red, blue = (skin.colored_base(c).astype(int) for c in (RED, BLUE))
-    team = skin._team[..., 0]
-    armour, metal = team > 0.98, team < 0.02
+    armour, metal = skin._team > 250, skin._team < 5
     assert armour.mean() > 0.15 and metal.mean() > 0.15
     assert red[armour][:, 0].mean() > 1.5 * red[armour][:, 2].mean()
     assert blue[armour][:, 2].mean() > 1.5 * blue[armour][:, 0].mean()
