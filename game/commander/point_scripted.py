@@ -28,6 +28,7 @@ PLANS: Dict[str, Sequence[str]] = {
     "cut off": (GUARD, RUN, COVER),  # holds the crossing first, and takes the flag when it is quiet
 }
 POSTS = (Place.POINT_OURS, Place.POINT_THEIRS, Place.POINT_BACK, Place.POINT_FRONT)
+OUTNUMBERED = 2  # how many fewer are left before chasing the flag gives way to defending the point
 CLOSE = 12.0  # metres from the point at which a carrier has as good as arrived
 
 
@@ -90,6 +91,17 @@ class PointCommander:
         self._there = Route.OURS if d.random() < 0.5 + 0.5 * self._mood.detours else Route.MIDDLE
         self._back = None
 
+    @staticmethod
+    def _behind(s: Situation) -> bool:
+        return sum(e.alive for e in s.enemies) - sum(m.alive for m in s.mates) >= OUTNUMBERED
+
+    def _fall_back(self, bots: Sequence[Mate]) -> Dict[int, Order]:
+        """Make the others come to us: they need the point, and we only need them to walk into it."""
+        self.plan = f"{self._scheme}: lie in wait at the point"
+        out: Dict[int, Order] = {}
+        self._post(out, bots, Stance.AMBUSH)
+        return out
+
     def _part(self, part: str, bots: Sequence[Mate]) -> List[Mate]:
         return [m for m in bots if self._parts.get(m.pid, COVER) == part]
 
@@ -109,6 +121,8 @@ class PointCommander:
     # ---------- Nobody has it ----------
     def _get_it(self, s: Situation, bots: List[Mate]) -> Dict[int, Order]:
         lying = s.flag is FlagState.LOOSE
+        if self._behind(s) and s.time_left > 0.35:
+            return self._fall_back(bots)
         waiting = self._scheme == "trap" and not lying and s.time_left > 1.0 - self._mood.patience
         runners = self._part(RUN, bots)
         if not runners and not waiting:
@@ -177,11 +191,13 @@ class PointCommander:
 
     # ---------- They have it ----------
     def _stop_them(self, s: Situation, bots: List[Mate]) -> Dict[int, Order]:
-        away = math.dist(s.flag_spot[:2], s.ground.point[:2])
         hunt = Order(Job.HUNT, lane=Lane(int(Route.MIDDLE)), stance=Stance.RUSH)
-        if s.capture_in is not None or away < CLOSE:
+        if s.capture_in is not None:
             self.plan = f"{self._scheme}: stop the capture"
             return {m.pid: hunt for m in bots}
+        near = math.dist(s.flag_spot[:2], s.ground.point[:2]) < 2 * CLOSE
+        if self._behind(s) or near:  # they are about to walk into it, so keep still
+            return self._fall_back(bots)
         self.plan = f"{self._scheme}: stop the carrier"
         theirs = sum(e.alive for e in s.enemies)
         hunters = self._mood.hunters + max(0, len(bots) - theirs)  # with more bots left there is less to fear

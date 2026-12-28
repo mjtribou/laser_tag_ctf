@@ -20,6 +20,12 @@ from world.map_adapter import TacticalGraph, TacticalNode, TacticalLink
 def _wrap_pi(a: float) -> float:
     return ((a + math.pi) % (2 * math.pi)) - math.pi
 
+def _faces(player: Any, other: Any) -> bool:
+    """Return True if a player looks as good as straight at another."""
+    way = math.atan2(-(other.x - player.x), other.y - player.y)
+    return abs(_wrap_pi(way - player.yaw_rad)) <= SPOTTED
+
+
 def _turn_toward(curr: float, target: float, step: float) -> float:
     return curr + max(-step, min(step, _wrap_pi(target - curr)))
 
@@ -248,7 +254,9 @@ ESCORT_GAP = 3.0  # metres kept behind the carrier
 AIM_TOLERANCE = math.radians(1.5)  # how far off a shot at a distant enemy may be
 MAX_TURN_STEP = 0.1  # seconds of turning at most in one go
 LOOK_AROUND = math.radians(40.0)  # either way, while standing guard
+WATCHING = math.radians(8.0)  # the same, for a bot that knows which way to look
 AMBUSH_RANGE = 14.0  # metres; how close enemies may come before an ambush opens fire
+SPOTTED = math.radians(8.0)  # an ambush is over once an enemy in sight faces it this closely
 FAR_AWAY = 60.0  # metres; it takes twice as long to notice someone there
 FORGET_SECONDS = 1.0  # out of view, before someone has to be noticed again
 STRAY_SECONDS = 0.35  # before an unsteady aim drifts elsewhere
@@ -453,6 +461,7 @@ class AStarBotBrain:
         self._stray_until = 0.0
         self._seen_parts: Dict[int, Tuple[float, float, float]] = {}  # by pid, what to aim at
         self._outlooks: Dict[Any, Tuple[float, float, float]] = {}
+        self._steady = False
         self._glance = random.uniform(0.0, 2.0 * math.pi)
         self.order: Optional[Order] = None  # from the team's commander; without one, bots choose for themselves
         self._order_turn = 0  # among bots with the same order
@@ -733,6 +742,7 @@ class AStarBotBrain:
 
     def _follow_order(self, ctx: BotContext) -> BotDecision:
         order, me, flag = self.order, ctx.me, ctx.objective_flag()
+        self._steady = False
         self.mover.prefer((1 - order.lane) * self._ground.side(self.team))
         carrier = ctx.gs.players.get(flag.carried_by) if flag is not None and flag.carried_by is not None else None
         if carrier is None:
@@ -763,9 +773,10 @@ class AStarBotBrain:
         if getattr(ctx.mapdata, "capture_point", None) is None or math.dist((ctx.me.x, ctx.me.y), ctx.goal[:2]) > 1.5:
             return self._as_ordered("return_flag", ctx.goal, rush=True)
         # Stay on the point until the round is won, low, and with an eye on the ways in.
-        ways_in = [self._ground.spot(self.team, n) for n in (9, 10, 11)]
+        self._steady = True
+        ways_in = self._ground.ways_in(self.team)
         eye = ways_in[int(ctx.now / 1.6) % len(ways_in)]
-        decision = BotDecision("hold_point", 100.0, tuple(ctx.goal), focus=(eye[0], eye[1], eye[2] + 1.0),
+        decision = BotDecision("hold_point", 100.0, tuple(ctx.goal), focus=eye,
                                metadata={"tactic": "hold", "order": self._ground.tell(self.order)})
         decision.crouch = True
         return decision
@@ -777,7 +788,15 @@ class AStarBotBrain:
     def _go_there(self, ctx: BotContext, order: Order) -> BotDecision:
         spot = self._ground.spot(self.team, order.place, self._order_turn)
         there = math.dist((ctx.me.x, ctx.me.y), spot[:2]) < 3.0
-        decision = self._as_ordered("hold_place" if there else "go_to_place", spot, self._outlook_from(ctx, spot) if there else None)
+        watch = None
+        if there:
+            flag = ctx.objective_flag()
+            carrier = ctx.gs.players.get(flag.carried_by) if flag is not None and flag.carried_by is not None else None
+            coming = self._carrier_spot(ctx, carrier) if carrier is not None and carrier.team != self.team else None
+            watch = self._ground.watch(self.team, order.place, self._order_turn, coming)
+        self._steady = watch is not None
+        focus = (watch or self._outlook_from(ctx, spot)) if there else None
+        decision = self._as_ordered("hold_place" if there else "go_to_place", spot, focus)
         decision.crouch = there and order.stance is not Stance.RUSH
         return decision
 
@@ -1291,7 +1310,7 @@ class AStarBotBrain:
             away = math.dist((enemy.x, enemy.y), (me.x, me.y))
             self._may_fire = away <= self._engagement_range
             if decision.name == "hold_place" and self.order is not None and self.order.stance is Stance.AMBUSH:
-                self._may_fire = away <= AMBUSH_RANGE or enemy.carrying_flag is not None
+                self._may_fire = away <= AMBUSH_RANGE or enemy.carrying_flag is not None or _faces(enemy, me)
                 inputs["crouch"] = not self._may_fire
         elif self._micro_state == "peek" and self._micro_target:
             inputs["crouch"] = False
@@ -1343,7 +1362,7 @@ class AStarBotBrain:
             self._stray_until = now + STRAY_SECONDS
         yaw, pitch = self._angles_to(me, aim)
         if yaw is not None and self._on_guard and not moving:
-            yaw += LOOK_AROUND * math.sin(0.9 * now + self._glance)
+            yaw += (WATCHING if self._steady else LOOK_AROUND) * math.sin(0.9 * now + self._glance)
         step = self._aim_rate * dt
         me.yaw_rad = _turn_toward(me.yaw_rad, me.yaw_rad if yaw is None else yaw, step)
         me.pitch_rad = _turn_toward(me.pitch_rad, pitch, step)

@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import math
 from enum import IntEnum
-from typing import Any, Dict, Iterable, List, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from game.bot_vision import open_between
-from game.constants import TEAM_RED
+from game.constants import PLAYER_HEIGHT, TEAM_RED
+from game.shooting import EYE_HEIGHT
 
 from .orders import SPOTS, Job, Lane, Order, Stance
 
@@ -48,6 +49,8 @@ class Route(IntEnum):
 
 FRONT, SIDE, BACK = 0.35, 11.0, 8.0  # share of the way to the crossing, metres to a side, metres behind
 FAR = 16.0  # metres
+STRETCH = 20  # steps of 2 m before the flag or the point to keep an eye on
+NEAREST = 7.0  # metres; watching anything closer means looking away from where enemies come from
 
 
 def go(place: Place, stance: Stance = Stance.STEADY, by: Route = Route.MIDDLE) -> Order:
@@ -64,8 +67,14 @@ class PointGround:
         self._all, self._seen = cover, {}
         self._spots: List[List[Point]] = []
         self._centres: List[Point] = []
+        self._watch: List[List[List[Tuple[Point, Sequence[Point]]]]] = []  # what to keep an eye on from each spot
+        theirs = (-self.base[0], *self.base[1:])
+        ways = {"FLAG": self._ways(theirs, self.flag), "POINT": self._ways(self.flag, self.point)}
+        self._ways_in = [p for p, _ in self._outlooks(self.point, ways["POINT"])]
         for place, (x, y) in self._targets().items():
-            near = sorted((p for p in cover if math.dist(p[:2], (x, y)) <= 9.0), key=self._in_view)
+            worth = ways.get(place.name.split("_")[0], [])
+            near = sorted((p for p in cover if math.dist(p[:2], (x, y)) <= 9.0),
+                          key=lambda p: (-len(self._outlooks(p, worth)), self._in_view(p)))
             spots: List[Point] = []
             for p in near:
                 if len(spots) < SPOTS and all(math.dist(p, q) >= 3.0 for q in spots):
@@ -74,7 +83,49 @@ class PointGround:
                 cell = nav.nearest((x, y, 0.0), reach=20)
                 spots = [nav.point(cell) if cell is not None else self.base]
             self._spots.append(spots)
+            self._watch.append([self._outlooks(p, worth) for p in spots])
             self._centres.append((x, y, spots[0][2]))
+
+    def _ways(self, start: Point, goal: Point) -> List[List[Point]]:
+        """Return the last stretch of each way to somewhere, in steps, from the goal back."""
+        ways = []
+        for lane in (-1, 0, 1):
+            here, way = goal, []
+            for pos in [*(s.pos for s in reversed(self.nav.route(start, goal, lane))), start]:
+                steps = max(1, round(math.dist(here, pos) / 2.0))
+                way.extend(tuple(a + (b - a) * i / steps for a, b in zip(here, pos)) for i in range(1, steps + 1))
+                here = pos
+            ways.append([(x, y, z + 1.2) for x, y, z in way[:STRETCH]])
+        return ways
+
+    def _outlooks(self, spot: Point, ways: Sequence[Sequence[Point]]) -> List[Tuple[Point, Sequence[Point]]]:
+        """Return where someone would first come into sight from a spot, and on which way. Ways out of sight are left out."""
+        eye = (spot[0], spot[1], spot[2] + (0.5 + EYE_HEIGHT) * PLAYER_HEIGHT)
+        found: List[Tuple[Point, Sequence[Point]]] = []
+        for way in ways:
+            first = next((p for p in reversed(way) if math.dist(p, eye) >= NEAREST and open_between(self.nav.solid, self.nav.cube, eye, p)), None)
+            if first is not None and all(math.dist(first, p) > 3.0 for p, _ in found):
+                found.append((first, way))
+        return found
+
+    def watch(self, team: int, number: int, turn: int = 0, coming: Optional[Sequence[float]] = None) -> Optional[Point]:
+        """Return what to look at from a spot. There is nothing special to see from some.
+
+        ``coming`` is where the enemy with the flag is thought to be. Every other bot looks that way.
+        """
+        options = self._watch[number][turn % len(self._watch[number])]
+        if not options:
+            return None
+        if coming is not None and (number + turn) % 2 == 0:
+            seen = self.seen_by(team, *coming)
+            x, y, z = min(options, key=lambda o: min(math.dist(p[:2], seen[:2]) for p in o[1]))[0]
+        else:
+            x, y, z = options[(number + turn) % len(options)][0]
+        return (x if team == TEAM_RED else -x), y, z
+
+    def ways_in(self, team: int) -> List[Point]:
+        """Return where enemies come from when they want the point."""
+        return [((x if team == TEAM_RED else -x), y, z) for x, y, z in self._ways_in]
 
     def _in_view(self, spot: Point) -> int:
         """Return from how many places far away someone in this spot can be seen. Lying in wait takes few."""

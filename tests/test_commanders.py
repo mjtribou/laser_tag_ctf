@@ -182,14 +182,15 @@ def test_an_ambush_waits_until_they_are_close(play, run_ticks):
     server.bot_brains.pop(enemy.pid)
     x, y, z = server.commander_desk.ground.spot(TEAM_RED, place(2, Lane.LEFT), 0)
     fired = {}
-    for away in (25.0, 8.0):
+    for away, facing in ((25.0, False), (8.0, False), (25.0, True)):
         server.move_player(me.pid, x, y, z + 0.9)
         enemy.x, enemy.y, enemy.z, enemy.alive = x + away, y, z + 0.9, True
         me.yaw_rad = -math.pi / 2
+        enemy.yaw_rad = math.pi / 2 if facing else 0.0
         brain._clear_view = lambda mapdata: (lambda a, b: True)
         brain.decide(me, server.gs, server.mapdata)
-        fired[away] = brain._may_fire
-    assert fired == {25.0: False, 8.0: True}
+        fired[away, facing] = brain._may_fire
+    assert fired == {(25.0, False): False, (8.0, False): True, (25.0, True): True}  # unless they have been spotted
 
 
 def test_escorts_surround_the_carrier(play, run_ticks):

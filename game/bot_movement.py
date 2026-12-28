@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import random
+from types import SimpleNamespace
 from typing import Any, Generator, List, Optional, Sequence, Tuple
 
 from game.constants import PLAYER_HEIGHT
@@ -68,7 +69,7 @@ class RouteFollower:
         if not getattr(me, "on_ground", True) or self._committed(me) or not self.nav.take_turn(now):
             return
         self._search_goal, self._search_start = goal, (me.x, me.y, feet)
-        self._search = self.nav.search(self._search_start, goal, self.lane)
+        self._search = self.nav.search(self._search_start, self._near_side(goal, me), self.lane)
         self._carry_on(me, now)
 
     def _carry_on(self, me: Any, now: float) -> None:
@@ -86,7 +87,7 @@ class RouteFollower:
         self.steps, self.index = self._found, 0
         self._search = self._found = None
         # Finish at the goal itself rather than the middle of its cell, but never over an edge.
-        end = self.nav.nearest(goal)
+        end = self.nav.nearest(self._near_side(goal, SimpleNamespace(x=start[0], y=start[1])))
         if end is not None and (self.steps or self.nav.nearest(start) == end):
             x, y, z = self.nav.point(end)
             reach = 0.3 * self.nav.cube
@@ -95,6 +96,12 @@ class RouteFollower:
             self.steps = [*self.steps, Step((x, y, z), "walk")]
         self._replan_at = now + 2.5
         self._reset_progress(now)
+
+    @staticmethod
+    def _near_side(goal: Point, start: Any) -> Point:
+        """Return a goal such that one on the line between two cells is in the nearer, whichever side a bot comes from."""
+        x, y, z = goal
+        return x + math.copysign(0.01, start.x - x), y + math.copysign(0.01, start.y - y), z
 
     @staticmethod
     def _feet(me: Any) -> float:

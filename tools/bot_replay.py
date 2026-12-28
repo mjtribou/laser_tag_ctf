@@ -116,7 +116,10 @@ class Recorder:
         self.frames = 0
         self._last_shot = start - 1.0
         self._carrier = {t: f.carried_by for t, f in server.gs.flags.items()}
-        self._kills = 0
+        # In modes with rounds: every phase as [when, round, phase, red's rounds, blue's rounds], and who was on the
+        # capture point as [when, team, or None for nobody].
+        self.rounds: List[Any] = []
+        self.capturing: List[Any] = []
 
     def after_tick(self, t: float) -> None:
         """Collect everything that happens between frames."""
@@ -128,15 +131,34 @@ class Recorder:
             self._last_shot = max(b["t"] for b in new)
         for e in self.server.take_effects():
             self.effects.append([when, e["kind"], round(e["x"], 1), round(e["y"], 1)])
+        self._follow_rounds(when)
         for team, flag in self.server.gs.flags.items():
             before, now_ = self._carrier.get(team), flag.carried_by
             if before == now_:
                 continue
             if now_ is not None:
                 self._event(when, "pickup", now_)
-            else:
+            elif not (flag.at_base and self.rounds):  # it is only put back for the next round
                 self._event(when, "capture" if flag.at_base else "drop", before)
             self._carrier[team] = now_
+
+    def _follow_rounds(self, when: float) -> None:
+        mode = self.server.game_mode
+        state = mode.snapshot(time.time())
+        if not state:
+            return
+        score = [self.server.team_captures[t] for t in (TEAM_RED, TEAM_BLUE)]
+        if not self.rounds or self.rounds[-1][1:3] != [state["round"], state["phase"]]:
+            self.rounds.append([when, state["round"], state["phase"], *score])
+            if state["phase"] in ("over", "complete"):
+                team, why = mode.result["team"], mode.result["why"]
+                if why == "capture":
+                    self._event(when, "capture", self._carrier[next(iter(self._carrier))])
+                self.counts["rounds"] += 1
+                self.events.append([when, "round", None, None, team, why])
+        team = state["capture"]["team"] if state["capture"] else None
+        if team != (self.capturing[-1][1] if self.capturing else None):
+            self.capturing.append([when, team])
 
     def tagged(self, t: float, victim: int, attacker: Optional[int]) -> None:
         self._event(round(t - self.start, 2), "fall" if attacker is None else "tag", attacker, victim)
@@ -254,6 +276,7 @@ def record(
         "fov": cfg["server"]["bot"]["fov_deg"][0],
         "frames": recorder.frames,
         "map": {**heights, "bases": [m.red_base[:2], m.blue_base[:2]],
+                "point": list(m.capture_point[:2]) if m.capture_point else None,
                 "pads": [pad.pos[:2] for pad in m.pads], "portals": [[p.a[:2], p.b[:2]] for p in m.portals]},
         "nav": [[round(v, 1) for v in n.pos[:2]] for n in (m.nav_nodes or ())],
         "players": recorder.players,
@@ -261,6 +284,8 @@ def record(
         "shots": recorder.shots,
         "effects": recorder.effects,
         "events": recorder.events,
+        "rounds": recorder.rounds,
+        "capturing": recorder.capturing,
         "counts": dict(recorder.counts),
         "errors": [line for line in match.log.getvalue().splitlines() if "error" in line.lower()][:20],
     }
@@ -281,9 +306,11 @@ def _summary(replay: Dict[str, Any], name: str, made: float, code: str) -> Dict[
     """Return what the page's list shows about a replay."""
     teams = {pid: p["team"] for pid, p in ((int(k), p) for k, p in replay["players"].items())}
     captures = [0, 0]
-    for _, kind, who, _ in replay["events"]:
+    for _, kind, who, *_ in replay["events"]:
         if kind == "capture" and who in teams:
             captures[teams[who]] += 1
+    if replay.get("rounds"):
+        captures = replay["rounds"][-1][3:5]
     return {
         "name": name,
         "title": replay["title"],

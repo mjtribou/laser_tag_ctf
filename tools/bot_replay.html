@@ -181,6 +181,7 @@ function drawGround() {  // once for each map, one block of pixels per cell, lig
     }
   }));
 }
+const since = (list, now) => list?.findLast(e => e[0] <= now);  // the last thing to have happened
 let scale = 1, ox = 0, oy = 0;
 const X = x => ox + (x - M.x) * scale, Y = y => oy + (M.y + rows * M.cube - y) * scale;
 const ring = (x, y, r) => { g.beginPath(); g.arc(X(x), Y(y), r, 0, 7); };
@@ -219,6 +220,10 @@ function draw() {
   for (const [x, y] of M.pads) for (const r of [0.3, 0.7]) { ring(x, y, r * scale); g.stroke(); }
   M.portals.forEach((ends, i) => { g.strokeStyle = g.fillStyle = ['#a4f', '#2f9', '#f4b', '#ddf'][i % 4]; for (const [x, y] of ends) { g.globalAlpha = 0.35; ring(x, y, 0.8 * scale); g.fill(); g.globalAlpha = 1; g.stroke(); } });
   M.bases.forEach(([x, y], t) => { g.strokeStyle = COLORS[t]; g.lineWidth = 2; ring(x, y, Math.max(4, 2 * scale)); g.stroke(); });
+  if (M.point) {  // where the flag has to be held, and who is doing so
+    const team = since(R.capturing, now)?.[1], [x, y] = M.point; g.strokeStyle = g.fillStyle = COLORS[team] ?? '#6be38a'; ring(x, y, Math.max(6, 3 * scale));
+    g.globalAlpha = team == null ? 0.12 : 0.4; g.fill(); g.globalAlpha = 1; g.stroke();
+  }
   for (const [t, kind, x, y] of R.effects) {
     const age = now - t; if (age < 0) break; if (age > 0.4) continue;
     g.globalAlpha = 1 - age / 0.4; g.strokeStyle = kind === 'launch' ? '#bf6' : '#d9f'; g.lineWidth = 2; ring(x, y, (0.8 + age * 5) * scale); g.stroke(); g.globalAlpha = 1;
@@ -296,7 +301,12 @@ function fillPanels() {
     b.onclick = () => { picked = picked === id ? null : id; refresh(); }; $('roster').append(b); return { id, b, job };
   });
   const totals = {};
-  eventRows = R.events.map(([t, kind, who, other]) => {
+  eventRows = R.events.map(([t, kind, who, other, team, why]) => {
+    if (kind === 'round') {
+      const b = make('button'), text = make('span', team === null ? 'Round drawn' : `${team ? 'Blue' : 'Red'} wins the round: ${{ capture:'flag captured', elimination:'everyone else is out' }[why]}`);
+      text.style.color = COLORS[team] ?? '#e6e8f0'; b.append(make('time', clockText(t)), text); b.onclick = () => { at = Math.max(0, (t - 1.5) * R.fps); refresh(); }; $('events').append(b);
+      const m = make('b'); m.style.left = `${100 * t * R.fps / last}%`; m.style.background = COLORS[team] ?? '#e6e8f0'; $('marks').append(m); return { t, b };
+    }
     if (kind === 'tag' && who === null) kind = 'fall';  // how old replays put it
     const actor = kind === 'fall' ? other : who, [color, does] = EVENT[kind] ?? ['#7a819c', words(kind)];
     (totals[kind] ??= [0, 0])[R.players[actor]?.team ?? 0]++;
@@ -315,7 +325,7 @@ function detail() {
   const box = $('detail'); box.replaceChildren(); const head = make('h2'); box.append(head);
   const d = picked && plan(picked, Math.floor(at)), s = picked && state(picked, at);
   if (!picked) { head.textContent = 'Pick a player to see what they are thinking'; return; }
-  head.textContent = R.players[picked].name; if (!s?.[4]) { box.append('Waiting to respawn'); return; } if (!d) return;
+  head.textContent = R.players[picked].name; if (!s?.[4]) { box.append(R.rounds?.length ? 'Out for the rest of this round' : 'Waiting to respawn'); return; } if (!d) return;
   const table = make('table'); box.append(table);
   const row = (a, b) => { const r = table.insertRow(); r.insertCell().append(a); r.insertCell().append(b); };
   row('Job', words(d.job)); if (d.order) row('Order', d.order); const skill = R.players[picked].skill; if (skill) row('Skills', Object.entries(skill).map(([k, v]) => `${k} ${Math.round(v * 100)}`).join(', ')); row('Role', d.role ? words(d.role).toLowerCase() : 'none'); if (d.state) row('Stance', words(d.state)); row('Enemies seen', Array.isArray(d.sees) ? d.sees.map(nameOf).join(', ') || 'nobody' : String(d.sees));
@@ -328,6 +338,7 @@ function detail() {
 // ---------- Playing ----------
 function plansNow() {  // what each commander is up to
   const box = $('plans-now'); box.replaceChildren(); if (!R.commanders) return;
+  const r = since(R.rounds, at / R.fps); if (r) box.append(`Round ${r[1]}, `, make('span', r[3], 'red'), '–', make('span', r[4], 'blue'), { ready:', get ready', live:'', over:', over', complete:', match over' }[r[2]]);
   for (const [team, c] of Object.entries(R.commanders)) {
     const said = c.plans.findLast(p => p[0] <= at); box.append(box.childNodes.length ? ' · ' : '');
     const e = make('span', `${c.name}: ${said?.[1] || 'waiting'}`, team === '0' ? 'red' : 'blue'); e.title = c.about; box.append(e);
