@@ -808,6 +808,16 @@ class LaserTagServer:
         self._grenades[gid] = {"owner": owner.pid, "np": np, "node": node, "explode_at": now() + fuse, "entity": entity}
         print(f'[grenade] spawn gid={gid} owner={owner.pid} power={power:.2f}')
 
+    def _blast_reaches(self, origin: Tuple[float, float, float], player: PlayerView) -> bool:
+        """Return True if the player's head, body or feet are not behind a wall."""
+        if self._voxel_query is None:
+            return True
+        height = float(self.cfg["gameplay"]["player_height"])
+        return any(
+            not self._voxel_query.ray_hits_solid(origin, (player.x, player.y, player.z + offset * height))
+            for offset in (0.3, 0.0, -0.4)
+        )
+
     def _update_grenades(self):
         radius = float(self.cfg["gameplay"].get("grenade_radius", 5.0))
         tnow = now()
@@ -824,7 +834,7 @@ class LaserTagServer:
                         continue
                     dx, dy, dz = pl.x - pos.x, pl.y - pos.y, pl.z - pos.z
                     dist = (dx*dx + dy*dy + dz*dz) ** 0.5
-                    if dist <= radius:
+                    if dist <= radius and self._blast_reaches((pos.x, pos.y, pos.z), pl):
                         k = float(self.cfg["gameplay"].get("grenade_knockback", 3.0))
                         self._handle_player_death(pid, attacker=g["owner"], hit_point=(pl.x, pl.y, pl.z), shot_dir=(dx, dy, dz), cause="grenade", impulse_mult=k)
                         print(f'[grenade] kill gid={gid} victim={pid} by={g["owner"]}')

@@ -53,3 +53,37 @@ def test_client_throw_spawns_exactly_one_grenade_that_travels(setup, run_ticks):
     run_ticks(server, 0.4)
     assert len(server._grenades) == 1
     assert server.build_snapshot()["grenades"][0]["x"] > start + 5.0
+
+
+# ai_test has a 5 m high block spanning x=-24..-16, y=-6..6.
+@pytest.mark.parametrize(
+    "victim_y, z, survives",
+    [
+        (0.0, 1.3, True),  # block fully between them
+        (7.5, 1.3, False),  # same distance away, but past the corner
+        (0.0, 7.5, True),  # above the roof, victim tucked against the wall
+    ],
+)
+def test_walls_block_the_blast(setup, place, run_ticks, victim_y, z, survives):
+    server, pids = setup(grenade_radius=14.0)
+    enemy = place(server, pids["enemy"], -15.5, victim_y, settle=0.0)
+    server._spawn_grenade(server.gs.players[pids["thrower"]], 0.0)
+    grenade = next(iter(server._grenades.values()))
+    grenade["node"].setMass(0.0)
+    grenade["np"].setPos(-25.0, victim_y, z)
+    run_ticks(server, 1.1)
+    assert not server._grenades
+    assert enemy.alive is survives
+
+
+def test_low_cover_does_not_protect_an_exposed_head(setup):
+    server, pids = setup()
+    enemy = server.gs.players[pids["enemy"]]
+
+    class LowWall:
+        @staticmethod
+        def ray_hits_solid(start, end, **_):
+            return end[2] < enemy.z + 0.4
+
+    server._voxel_query = LowWall()
+    assert server._blast_reaches((enemy.x - 2.0, enemy.y, enemy.z), enemy)
