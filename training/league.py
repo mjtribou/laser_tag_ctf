@@ -218,7 +218,8 @@ class League:
     def _teach(self, learner: Learner, traces: list, entries: List[Dict[str, Any]]) -> None:
         if not traces:
             return
-        log = improve(self.nets[learner.name], self.optimisers[learner.name], pack(traces), self.recipe)
+        likes = STYLES[learner.style].likes if learner.style else None
+        log = improve(self.nets[learner.name], self.optimisers[learner.name], pack(traces), self.recipe, likes, self.indulge(learner))
         learner.updates += 1
         self._write(learner)
         habits = [e["habits"][side == "blue"] for e in entries for side in ("red", "blue") if e[side]["name"] == learner.name]
@@ -234,6 +235,10 @@ class League:
         since = learner.updates - learner.frozen_at
         if self.state.stage == "league" and (since >= self.plan.freeze_by or (since >= self.plan.freeze_after and mine[0] >= self.plan.better)):
             self._freeze(learner)
+
+    def indulge(self, learner: Learner) -> float:
+        """Return how much a learner may play to its own taste: only as much as it can afford."""
+        return float(np.clip((self.against_scripted(learner) - 0.55) / 0.15, 0.1, 1.0))
 
     def against_scripted(self, learner: Learner) -> float:
         return float(np.mean([self.score(learner.name, n) for n in PERSONALITIES]))
@@ -275,12 +280,13 @@ def main() -> None:
     parser.add_argument("--threads", type=int, default=8, help="for learning, while the workers rest")
     parser.add_argument("--matches", type=int, default=Plan.matches, help="in a round")
     parser.add_argument("--rate", type=float, default=Recipe.rate, help="how fast to learn")
+    parser.add_argument("--taste", type=float, default=Recipe.taste, help="how much their styles matter")
     parser.add_argument("--seed", type=int, default=1)
     args = parser.parse_args()
     torch.set_num_threads(args.threads)
     torch.manual_seed(args.seed)
     with Crew(args.workers) as crew:
-        league = League(journal.RUNS / args.run, Plan(matches=args.matches), Recipe(rate=args.rate), args.seed)
+        league = League(journal.RUNS / args.run, Plan(matches=args.matches), Recipe(rate=args.rate, taste=args.taste), args.seed)
         if not league.state.learners:
             league.begin(args.start)
         league.run(crew, args.hours, args.rounds)

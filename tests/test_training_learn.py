@@ -201,3 +201,47 @@ def test_practice_finds_what_pays():
 
 def test_all_heads_have_a_place_in_the_outputs():
     assert sum(HEADS.values()) == OUTPUTS == LAYERS["orders"][1] == 27
+
+
+# ---------- Style ----------
+def test_inclinations_match_the_habits_of_the_orders_given(played):
+    import torch
+
+    from training.net import Batch, Net
+    from training.taste import inclinations
+
+    data = rollout.pack(list(played.traces.values()))
+    b = {k: torch.from_numpy(v) for k, v in data.items()}
+    net = Net()
+    outputs, _ = net(Batch(b["mates"], b["is_mate"], b["enemies"], b["is_enemy"], b["whole"]))
+    leaning = inclinations(outputs, b["is_bot"])
+    assert set(leaning) == set(HABITS)
+    # An untrained network orders everything equally often
+    for habit, chance in {"rush": 1 / 3, "ambush": 1 / 3, "sides": 2 / 3, "guard": 0.1, "forward": 0.1, "escort": 0.25, "together": 1 / 3}.items():
+        assert leaning[habit].mean().item() == pytest.approx(chance, abs=0.03), habit
+
+
+@pytest.mark.parametrize("name", list(STYLES))
+def test_every_style_pulls_a_commander_towards_what_it_likes(played, name):
+    import torch
+
+    from training.learn import Recipe, improve
+    from training.net import Batch, Net
+    from training.taste import taste
+
+    torch.manual_seed(1)
+    data = rollout.pack(list(played.traces.values()))
+    data["likely"] = np.full(data["is_bot"].shape, -3.0, np.float32)
+    data["gain"] = np.zeros_like(data["returns"])
+    b = {k: torch.from_numpy(v) for k, v in data.items()}
+    views = Batch(b["mates"], b["is_mate"], b["enemies"], b["is_enemy"], b["whole"])
+
+    def enjoys(indulge):
+        torch.manual_seed(2)
+        net = Net()
+        optimiser = torch.optim.Adam(net.parameters(), 3e-3)
+        for _ in range(12):
+            improve(net, optimiser, data, Recipe(rounds=2, size=64, enough=1e9), STYLES[name].likes, indulge)
+        return taste(net(views)[0], b["is_bot"], STYLES[name].likes).item()
+
+    assert enjoys(1.0) > enjoys(0.0) + 0.05  # Mirage has the least room, as three lanes are never quite apart
