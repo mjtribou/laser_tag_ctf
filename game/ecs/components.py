@@ -72,7 +72,6 @@ class PlayerInput:
     yaw: float = 0.0  # degrees, mirrors client protocol
     pitch: float = 0.0  # degrees
     fire: bool = False
-    fire_timestamp: float = 0.0
     jump: bool = False
     crouch: bool = False
     walk: bool = False

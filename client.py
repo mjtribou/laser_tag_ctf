@@ -85,6 +85,7 @@ from game.arena_features import ArenaFeatures
 from game.player_movement import PlayerMover
 from game.prediction import CROUCH, JUMP, WALK, Move, Predictor
 from game.map_gen import load_from_file as load_map_from_file
+from game.rewind import teleported
 from engine.config import get as engine_config_get
 from tools import perf_dump
 from world.map_adapter import load_map_to_voxels, TacticalGraph
@@ -1043,12 +1044,6 @@ class SpectatorRole(ClientRole):
     def update_post_render(self, dt: float, latest_snapshot: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         self.app._update_spectator_controls(dt)
         return None
-TELEPORT_DISTANCE = 3.0  # metres between two snapshots
-
-
-def _teleported(before: Dict[str, Any], after: Dict[str, Any]) -> bool:
-    """Return True if a player moved too far between two snapshots to have run or fallen."""
-    return math.dist([before[k] for k in "xyz"], [after[k] for k in "xyz"]) > TELEPORT_DISTANCE
 
 
 def map_file_from_server(host: str, port: int, timeout: float = 3.0) -> Optional[str]:
@@ -2794,7 +2789,7 @@ class GameApp(ShowBase):
                 roll = p0["roll"]
                 pitch = p0["pitch"]
                 yaw = p0["yaw"]
-            elif _teleported(p0, p1):
+            elif teleported(p0, p1):
                 px, py, pz = p1["x"], p1["y"], p1["z"]
                 roll, pitch, yaw = p1["roll"], p1["pitch"], p1["yaw"]
             else:
@@ -2956,7 +2951,7 @@ class GameApp(ShowBase):
                     px, py, pz = me1["x"], me1["y"], me1["z"]
                 elif me1 is None:
                     px, py, pz = me0["x"], me0["y"], me0["z"]
-                elif _teleported(me0, me1):
+                elif teleported(me0, me1):
                     px, py, pz = me1["x"], me1["y"], me1["z"]
                 else:
                     px = (1 - a) * me0["x"] + a * me1["x"]

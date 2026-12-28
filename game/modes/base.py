@@ -66,6 +66,7 @@ class GameMode:
             self.server.world,
             voxel_query=self.server._voxel_query,
             now_fn=time.time,
+            sent_updates=self.server.sent_updates,
         )
         collision = CollisionSystem(self.server.ecs, self.server.player_mover)
         return ModeSystems(

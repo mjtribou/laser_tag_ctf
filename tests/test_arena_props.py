@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 from panda3d.core import NodePath
 
-from client import _teleported
+from game.rewind import teleported
 from render.arena_props import FLASH_SECONDS, ArenaProps
 
 
@@ -12,9 +12,9 @@ def _at(x, z=0.9):
 
 
 def test_only_teleports_skip_smoothing():
-    assert _teleported(_at(-20.0), _at(20.0))
-    assert not _teleported(_at(0.0), _at(0.7))  # running, with two snapshots lost
-    assert not _teleported(_at(0.0, 9.0), _at(0.0, 7.0))  # falling fast
+    assert teleported(_at(-20.0), _at(20.0))
+    assert not teleported(_at(0.0), _at(0.7))  # running, with two snapshots lost
+    assert not teleported(_at(0.0, 9.0), _at(0.0, 7.0))  # falling fast
 
 
 def test_each_use_flashes_once_and_fades():

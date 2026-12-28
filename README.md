@@ -161,6 +161,7 @@ laser_tag_ctf/
     bot_movement.py      # Moves a bot along its route
     arena_features.py    # Launch pads and portals
     prediction.py        # Moves you at once, then agrees with the server
+    rewind.py            # Checks shots against what the shooter saw
   render/                # Chunk meshes, block textures, arena themes
   tests/                 # Unit and integration tests
   tools/                 # Development scripts/utilities
