@@ -43,25 +43,16 @@ class Controls {
     }
 }
 
-/** A shot to draw. [from] is null for your own, which start from your blaster. */
-class Shot(val team: Int, val owner: Int?, val from: Vec?, val to: Vec, val hit: Boolean, val age: Double)
-
 /**
  * The game as you see it: moves you, fires, and works out what to show. Call [update] once a
  * frame. Knows nothing about screens, so that it can be tested against a real server.
  */
-class Game(private val session: Session, private val controls: Controls) {
-    val arena get() = session.arena
-    val rules get() = session.rules
-    val pid get() = session.pid
+class Game(session: Session, private val controls: Controls) : Match(session) {
     val team get() = session.team
 
-    val timeline = Timeline()
     private val mover = PlayerMover(arena.blocks, rules)
     val predictor = Predictor(mover, ArenaFeatures(arena, mover.height))
     val watching = Watching()
-    private val tagFeed = Feed(5, 5.0)
-    private val newsFeed = Feed(4, 5.0)
 
     var yaw = 0.0
         private set
@@ -73,14 +64,7 @@ class Game(private val session: Session, private val controls: Controls) {
     /** Where you are, and whether that is as a living player. */
     var me: Vec? = null
         private set
-    var alive = false
-        private set
-
-    /** The updates being shown, or null before the first. */
-    var view: Timeline.Pair? = null
-        private set
-    /** Everyone in them, with where they appear now. */
-    var players: List<ShownPlayer> = emptyList()
+    override var alive = false
         private set
 
     /** How many players you have tagged so far, and who tagged you last. */
@@ -88,13 +72,8 @@ class Game(private val session: Session, private val controls: Controls) {
         private set
     private var taggedBy: String? = null
 
-    // What happened since the last frame, for the screen to show.
-    val shots = ArrayList<Shot>()
-    val explosions = ArrayList<Vec>()
-    private val newExplosions = NewExplosions()
-    val effects = ArrayList<Effect>()
-
     private var own: OwnState? = null
+    private val pulled = ArrayList<List<Any>>()  // not told to the server yet
     private var lastShot = -1
     private var lastFired = 0.0
     private var recoil = 0.0  // kept in step with the server, for spread
@@ -103,8 +82,6 @@ class Game(private val session: Session, private val controls: Controls) {
     private var grenadeSince: Double? = null
     private var hasGrenade = true
     private var nextGrenadeAt = 0.0  // by our clock
-    private var newestBeam = 0.0
-    private val beams = ArrayDeque<Beam>()  // received but not shown yet, oldest first
     private var lastSent = 0.0
     private var facedRound: Int? = null
     private var wasOut = true
@@ -117,10 +94,11 @@ class Game(private val session: Session, private val controls: Controls) {
     var arenaSeemsWrong = false
         private set
 
-    fun update(now: Double, dt: Double) {
+    override fun update(now: Double, dt: Double) {
         shots.clear(); explosions.clear(); effects.clear()
         receive()
         timeline.advance(now, dt)
+        watchConnection(now, dt, predictor.waitingFor)
         val view = timeline.pair() ?: return
         this.view = view
         players = view.players()
@@ -145,29 +123,23 @@ class Game(private val session: Session, private val controls: Controls) {
         val threw = holdGrenade(now, data)
         if (moves.isNotEmpty() || fired || threw || now - lastSent > 0.05) {
             lastSent = now
-            session.send(mapOf("type" to "input", "time" to timeline.serverTime(now), "data" to data))
+            val message = linkedMapOf<String, Any?>("type" to "input", "time" to timeline.serverTime(now), "seen" to session.seen, "data" to data)
+            if (pulled.isNotEmpty()) message["pulled"] = pulled.toList()
+            pulled.clear()
+            session.send(message)
         }
-        showEvents(view)
+        showEvents()
         readFeeds(now)
+        if (alive) taggedBy = null
     }
 
     // ---------- What the server says ----------
     private fun receive() {
-        var latest: Snapshot? = null
-        while (true) {
-            val update = session.inbox.poll() ?: break
-            val s = update.snapshot
-            timeline.add(s, update.arrived)
-            latest = s
-            // Each shot is in a few updates, so take it once.
-            val new = s.beams.filter { it.time > newestBeam }.sortedBy { it.time }
-            if (new.isNotEmpty()) newestBeam = new.last().time
-            beams.addAll(new)
-        }
-        if (latest == null) return
+        val latest = takeUpdates() ?: return
         own = latest.you
         val you = latest.you
         if (you == null) predictor.stop() else predictor.check(you)
+        notePulls()
         countCorrections()
 
         val state = latest.player(pid) ?: return
@@ -176,6 +148,16 @@ class Game(private val session: Session, private val controls: Controls) {
         nextGrenadeAt = if (state.grenadeIn > 0.0) latest.time + state.grenadeIn - timeline.serverTime(0.0) else 0.0
         // By our clock, this is when the server will be done or a little later.
         if (state.reload > 0.0) reloadUntil = latest.time + state.reload - timeline.serverTime(0.0)
+    }
+
+    /** Remembers when you were pulled back, to tell the server for its log. */
+    private fun notePulls() {
+        for (p in predictor.takePulls()) {
+            val metres = Math.round(100 * p.metres) / 100.0
+            pulled.add(listOf(metres, p.moves, Math.round(1000 * updateGap) / 1000.0))
+            val at = predictor.position()
+            session.note("Pulled back $metres m to (%.1f, %.1f, %.1f): ${p.moves} moves without an answer, ${ms(updateGap)} between the last two updates".format(java.util.Locale.ROOT, at.x, at.y, at.z))
+        }
     }
 
     /** Bumping into others is corrected now and then. Different walls are corrected all the time. */
@@ -270,42 +252,24 @@ class Game(private val session: Session, private val controls: Controls) {
     fun eye(): Vec? = me?.let { it + Vec(0.0, 0.0, Shooting.EYE_HEIGHT * rules.height) }
 
     // ---------- What to show ----------
-    private fun showEvents(view: Timeline.Pair) {
-        while (beams.isNotEmpty() && beams.first().time <= timeline.time) {
-            val b = beams.removeFirst()
-            val age = timeline.time - b.time
-            if (age > 0.5 || b.owner == pid) continue  // from before a long pause, or drawn when you fired
-            shots.add(Shot(b.team, b.owner, b.from, b.to, b.hit, age))
-        }
-        for (s in timeline.passed()) {
-            newExplosions.of(s.explosions).mapTo(explosions) { it.at }
-            effects.addAll(s.effects)
-        }
+    override val followed get() = watching.pid
+
+    override val camera: Camera? get() {
+        val watched = players.firstOrNull { it.state.pid == watching.pid }
+        val eye = if (watched != null) Watching.cameraBehind(watched.at, yaw, pitch, arena.blocks) else eye()
+        return eye?.let { Camera(it, yaw, pitch) }
     }
 
-    private fun readFeeds(now: Double) {
-        val shown = view!!.after
-        val teamOf = { who: Int? -> shown.player(who)?.team }
-        for (t in shown.tags) tagFeed.add(now, listOf(t.time, t.attacker, t.victim)) {
-            if (t.attacker == pid && t.victim != pid) hits++
-            if (t.victim == pid) taggedBy = t.attackerName.takeIf { t.cause != "fall" }
-            Words.tag(t, teamOf)
-        }
-        if (alive) taggedBy = null
-        for (n in shown.news) newsFeed.add(now, listOf(n.time, n.actor, n.event)) { Words.news(n, arena.capturePoints.size, teamOf) }
+    override fun tagged(t: Tag) {
+        if (t.attacker == pid && t.victim != pid) hits++
+        if (t.victim == pid) taggedBy = t.attackerName.takeIf { t.cause != "fall" }
     }
 
-    fun hud(now: Double): HudState {
+    override fun hud(now: Double): HudState {
         val s = view?.after ?: return HudState(team = team, ammo = ammo, magazine = rules.magazine)
-        val (banner, bannerTeam) = Words.banner(s, arena.capturePoints.size)
-        val (timer, below, hurry) = Words.clock(s)
-        val capture = s.rounds?.capture
         val watched = s.player(watching.pid)
         val left = reloadUntil - now
-        return HudState(
-            team = team, score = s.rounds?.wins ?: s.captures, timer = timer, hurry = hurry, below = below,
-            banner = banner, bannerTeam = bannerTeam,
-            capturing = capture?.let { (1.0 - it.seconds / max(0.1, it.of)).coerceIn(0.0, 1.0).toFloat() },
+        return matchHud(now, s, team).copy(
             hint = when {
                 watched != null -> "Watching ${watched.name}. Fire for the next"
                 !alive && taggedBy != null -> "Tagged by $taggedBy"
@@ -323,7 +287,6 @@ class Game(private val session: Session, private val controls: Controls) {
             grenade = grenadeSince?.let { min(1.0, (now - it) / rules.grenadeCharge).toFloat() },
             hasGrenade = hasGrenade,
             grenadeIn = if (!hasGrenade && nextGrenadeAt > now) ceil(nextGrenadeAt - now).toInt() else null,
-            tags = tagFeed.shown(now), news = newsFeed.shown(now),
             ping = s.player(pid)?.ping ?: 0,
         )
     }

@@ -32,6 +32,17 @@ Copy the APK to the phone and open it there. Android asks once whether that app 
 
 If you leave the app for more than a few seconds it leaves the match, and joins again when you return. If the game stutters, set Graphics to Fast.
 
+## Watch
+**Watch** in the menu shows a match without taking a place in it. The button on the right changes the view:
+
+| View | Touch | Gamepad |
+|---|---|---|
+| Follow a robot | Arrows for the previous and next one, drag to look around it | L1 and R1, right stick |
+| From above | Pinch to zoom, drag to move | |
+| Fly, through walls too | As when playing, with arrows for up and down | Sticks, A and B |
+
+X on a gamepad also changes the view. While **Find the action** is on, the camera goes to whoever is capturing, has a flag or is shooting. It turns off when you pick a robot yourself. On the view from above, a yellow ring and a flag mark whoever has a flag, a faint flag cannot be picked up now, and a cross is where someone was tagged out.
+
 ## Test
 ```bash
 ./gradlew :core:test -PlaserTag.python=/path/to/venv/bin/python
@@ -42,6 +53,7 @@ To play a match without a phone or a screen, with a simple bot at the controls:
 ```bash
 ./gradlew :core:headless --args="HOST PORT SECONDS"
 ```
+Add `watch` after the seconds to watch instead.
 
 ## Layout
 - `core`: everything that does not need Android. The connection, prediction, interpolation, HUD texts and meshes.

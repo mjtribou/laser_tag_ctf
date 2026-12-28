@@ -18,13 +18,17 @@ class GameRenderer(
     private val assets: AssetManager,
     private val settings: Settings,
     private val controls: Controls,
+    /** Set to watch the match instead of playing in it. */
+    private val watch: WatchControls?,
     private val show: (HudState, List<PlayerState>, Int) -> Unit,
     private val felt: (Feel) -> Unit,
+    private val note: (String) -> Unit,
 ) : GLSurfaceView.Renderer {
     enum class Feel { TAGGED_SOMEONE, OUT }
 
     private val look = Look(text("configs/defaults.json"))
     private val theme = Theme.load(text("configs/themes.json"), look.theme)
+    val usualRules get() = look.gameplay
     private val scenes = ConcurrentHashMap<Arena, Scene>()
     @Volatile var client: GameClient? = null
 
@@ -53,6 +57,7 @@ class GameRenderer(
     private lateinit var arm: Arm
     private lateinit var flagSkin: Skin
     private lateinit var lights: GlowShapes
+    private lateinit var marks: Marks
     private var emptyArray = 0
     private var robotMiddle = 0.0
     private var pictures: PictureLoader? = null
@@ -73,6 +78,7 @@ class GameRenderer(
         arm = Arm(robot.model)
         flagSkin = Skin(plainTexture(255, 255, 255, 255), plainTexture(128, 128, 150, 0), plainTexture(150, 0, 0, 0))
         lights = GlowShapes()
+        marks = Marks()
         emptyArray = newVertexArray()
         textures.clear(); signs.clear()
         sceneShapes = null
@@ -86,12 +92,19 @@ class GameRenderer(
 
     override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) { width = max(1, w); height = max(1, h) }
 
+    /** How high the screen is in dp, for things that should stay readable. */
+    @Volatile var screenHeight = 400.0
+
+    @Volatile private var paused = false
+    /** Call before the picture stops for a while. */
+    fun pause() { paused = true }
+
     fun stop() { pictures?.stop() }
 
     // ---------- Every frame ----------
     private var last = 0.0
     private var session: Session? = null
-    private var game: Game? = null
+    private var game: Match? = null
     private val tracers = Tracers()
     private val flashes = ArrayList<Pair<Effect, Double>>()  // launches and warps, and when they were
     private val blasts = ArrayList<Pair<Vec, Double>>()  // grenades that went off, and when
@@ -109,7 +122,9 @@ class GameRenderer(
 
     override fun onDrawFrame(gl: GL10?) {
         val now = seconds()
+        if (paused) { paused = false; last = 0.0 }
         val dt = if (last == 0.0) 0.0 else (now - last).coerceIn(0.0, 0.25)
+        if (last != 0.0 && now - last > 0.25) note("The picture stood still for ${(1000 * (now - last)).toInt()} ms")
         last = now
         countFrames(now)
         pictures?.ready?.poll()?.let { textures[it.name] = upload(it) }
@@ -117,7 +132,7 @@ class GameRenderer(
         val joined = client?.session
         if (joined !== session) {
             session = joined
-            game = joined?.let { Game(it, controls) }
+            game = joined?.let { if (watch != null) Spectator(it, controls, watch) else Game(it, controls) }
             tracers.clear(); flashes.clear(); blasts.clear(); bearings.clear(); robots.clear()
             hits = 0; wasAlive = false
             arm.hide()
@@ -125,6 +140,7 @@ class GameRenderer(
         val g = game
         if (g != null && joined?.closed == false) {
             controls.turn(padTurnYaw * dt, padTurnPitch * dt)
+            if (g is Spectator) g.aspect = width.toDouble() / height
             g.update(now, dt)
         }
         val ready = g?.view != null && textures.size == PictureLoader.COUNT
@@ -137,7 +153,7 @@ class GameRenderer(
         }
         if (g != null && ready) {
             show(g.hud(now), g.timeline.latest?.players ?: emptyList(), rate)
-            if (g.hits > hits) { hits = g.hits; hitAt = now; felt(Feel.TAGGED_SOMEONE) }
+            if (g is Game && g.hits > hits) { hits = g.hits; hitAt = now; felt(Feel.TAGGED_SOMEONE) }
             if (wasAlive && !g.alive) { controls.crouch = false; felt(Feel.OUT) }
             wasAlive = g.alive
         }
@@ -153,25 +169,32 @@ class GameRenderer(
 
     private fun color(team: Int) = look.team.getOrElse(team) { look.neutral }
 
-    private fun draw(g: Game, now: Double, dt: Double) {
+    private var fov = 60.0  // from the bottom to the top of the picture, in degrees
+    private var fog = 1f  // how much of the arena's own fog to show
+
+    private fun draw(g: Match, now: Double, dt: Double) {
         val scene = sceneShapes?.takeIf { it.scene.arena === g.arena } ?: run {
             sceneShapes?.delete()
             val most = IntArray(1).also { glGetIntegerv(GL_MAX_TEXTURE_SIZE, it, 0) }[0]
             SceneShapes(scenes[g.arena] ?: Scene(g.arena, look, theme), theme, shadowProgram, minOf(most, if (settings.quality == 0) 2048 else 4096))
                 .also { sceneShapes = it }
         }
-        val watched = g.players.firstOrNull { it.state.pid == g.watching.pid }
-        val eye = if (watched != null) Watching.cameraBehind(watched.at, g.yaw, g.pitch, g.arena.blocks) else g.eye() ?: return
+        val from = g.camera ?: return
+        val eye = from.eye
         val aspect = width.toDouble() / height
-        val fov = settings.verticalFov
-        val camera = Mat4.times(Mat4.perspective(fov, aspect, 0.03, 400.0), Mat4.view(eye, g.yaw, g.pitch))
-        val yaw = Math.toRadians(g.yaw); val pitch = Math.toRadians(g.pitch)
+        val above = (g as? Spectator)?.above?.takeIf { watch?.way == Way.ABOVE }
+        fov = if (above != null) AboveView.FOV else settings.verticalFov
+        // From above everything is far away, so there is no need to see what is near, nor for fog.
+        val lens = if (above != null) Mat4.perspective(fov, aspect, 1.0, 1500.0) else Mat4.perspective(fov, aspect, 0.03, 400.0)
+        fog = if (above != null) 0.1f else 1f
+        val camera = Mat4.times(lens, Mat4.view(eye, from.yaw, from.pitch))
+        val yaw = Math.toRadians(from.yaw); val pitch = Math.toRadians(from.pitch)
         val right = Vec(kotlin.math.cos(yaw), kotlin.math.sin(yaw), 0.0)
         val ahead = Vec.forward(yaw, pitch)
         val up = Vec(right.y * ahead.z, -right.x * ahead.z, right.x * ahead.y - right.y * ahead.x)
 
         poseRobots(g, now, dt)
-        if (g.alive) arm.update(dt, eye, g.yaw, g.pitch, g.predictor.velocity()) else arm.hide()
+        if (g is Game && g.alive) arm.update(dt, eye, g.yaw, g.pitch, g.predictor.velocity()) else arm.hide()
         startEffects(g, now, eye)
         tracers.update(dt, eye, right, up)
 
@@ -179,19 +202,19 @@ class GameRenderer(
         glViewport(0, 0, width, height)
         glDepthMask(true)
         glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
-        drawSky(eye, g)
+        drawSky(from)
         glEnable(GL_DEPTH_TEST)
         glDepthFunc(GL_LEQUAL)
         glDisable(GL_BLEND)
         drawBlocks(scene, camera, eye)
         drawModels(scene, g, camera, eye)
         drawLights(scene, g, camera, eye, now)
-        drawSigns(scene, g, camera, eye, right, up)
-        drawCrosshair(g, now, aspect, fov)
+        if (above != null) drawMarks(g, camera, above, right, up, now) else drawSigns(scene, g, camera, eye, right, up)
+        if (g is Game) drawCrosshair(g, now, aspect, fov)
     }
 
     // ---------- Working out where things are ----------
-    private fun poseRobots(g: Game, now: Double, dt: Double) {
+    private fun poseRobots(g: Match, now: Double, dt: Double) {
         val model = robot.model
         val base = model.find("Base"); val head = model.find("Head"); val shoulder = model.find("Shoulder.R")
         val posed = HashMap<Int, List<FloatArray>>()
@@ -211,7 +234,7 @@ class GameRenderer(
         robots = posed
     }
 
-    private fun startEffects(g: Game, now: Double, eye: Vec) {
+    private fun startEffects(g: Match, now: Double, eye: Vec) {
         val blaster = robot.model.find("Blaster")
         for (s in g.shots) {
             val color = color(s.team)
@@ -249,7 +272,7 @@ class GameRenderer(
         program.vectors("uLightColor", FloatArray(6) { i -> two.getOrNull(i / 3)?.color?.get(i % 3) ?: 0f })
         program.vectors("uAmbient", theme.ambient)
         program.vectors("uFog", theme.fog)
-        program.set("uFogDensity", theme.fogDensity)
+        program.set("uFogDensity", theme.fogDensity * fog)
         bind(3, GL_TEXTURE_2D, scene.shadow)
         program.set("uShadow", 3)
     }
@@ -259,12 +282,12 @@ class GameRenderer(
         glowProgram.set("uTint", tint[0], tint[1], tint[2], alpha)
     }
 
-    private fun drawSky(eye: Vec, g: Game) {
+    private fun drawSky(from: Camera) {
         glDisable(GL_DEPTH_TEST)
         glDisable(GL_CULL_FACE)
         glDisable(GL_BLEND)
         glDepthMask(false)
-        val turned = Mat4.times(Mat4.perspective(settings.verticalFov, width.toDouble() / height, 1.0, 400.0), Mat4.view(Vec.ZERO, g.yaw, g.pitch))
+        val turned = Mat4.times(Mat4.perspective(fov, width.toDouble() / height, 1.0, 400.0), Mat4.view(Vec.ZERO, from.yaw, from.pitch))
         glowProgram.use()
         glowProgram.set("uPoint", max(2f, height / 400f))
         glow(turned)
@@ -304,7 +327,7 @@ class GameRenderer(
 
     private fun skin(name: String) = Skin(textures["$name.base"]!!, textures["$name.detail"]!!, textures["$name.glow"]!!)
 
-    private fun drawModels(scene: SceneShapes, g: Game, camera: FloatArray, eye: Vec) {
+    private fun drawModels(scene: SceneShapes, g: Match, camera: FloatArray, eye: Vec) {
         light(modelProgram, scene, camera, eye)
         modelProgram.set("uBase", 0); modelProgram.set("uDetail", 1); modelProgram.set("uGlow", 2)
         modelProgram.set("uAlpha", 1f)
@@ -325,7 +348,7 @@ class GameRenderer(
             hats.draw(modelProgram, hat, Mat4.times(robots[p.state.pid]!![hatPlace], hats.model.nodes[hat].local), wires = !p.state.alive)
         }
         if (g.alive) {
-            wear(robotSkin, color(g.team))
+            wear(robotSkin, color((g as Game).team))
             modelProgram.set("uFlash", 1.5f * arm.glare)
             glDepthRangef(0f, 0.05f)  // so that walls never cut into it
             for (n in arm.nodes) robot.draw(modelProgram, n, arm.places[n])
@@ -335,7 +358,7 @@ class GameRenderer(
         drawFlags(g)
     }
 
-    private fun drawFlags(g: Game) {
+    private fun drawFlags(g: Match) {
         val view = g.view!!
         val carried = view.after.flags.any { it.carriedBy != null }
         wear(flagSkin, look.neutral)
@@ -343,7 +366,7 @@ class GameRenderer(
         for (f in view.after.flags.sortedBy { it.backIn > 0 || carried && it.carriedBy == null }) {
             val before = view.before.flags.firstOrNull { it.key == f.key } ?: f
             val at = when {
-                f.carriedBy == g.pid && g.predictor.active -> g.predictor.position() + Vec(0.0, 0.0, FLAG_CARRY_HEIGHT)
+                g is Game && f.carriedBy == g.pid && g.predictor.active -> g.predictor.position() + Vec(0.0, 0.0, FLAG_CARRY_HEIGHT)
                 (before.at - f.at).length() > TELEPORT_DISTANCE -> f.at
                 else -> before.at.mix(f.at, view.share)
             }
@@ -361,7 +384,7 @@ class GameRenderer(
         }
     }
 
-    private fun drawLights(scene: SceneShapes, g: Game, camera: FloatArray, eye: Vec, now: Double) {
+    private fun drawLights(scene: SceneShapes, g: Match, camera: FloatArray, eye: Vec, now: Double) {
         glowProgram.use()
         val view = g.view!!
         for (after in view.after.grenades) {
@@ -416,7 +439,7 @@ class GameRenderer(
     }
 
     /** Draws a soft dark spot on the floor under a player, which shows how high they are. */
-    private fun drawSpot(g: Game, camera: FloatArray, at: Vec) {
+    private fun drawSpot(g: Match, camera: FloatArray, at: Vec) {
         val feet = at.z - 0.5 * g.rules.height
         val drop = Shooting.distanceToWall(g.arena.blocks, Vec(at.x, at.y, feet + 0.3), Vec(0.0, 0.0, -1.0), 6.0) ?: return
         val size = (0.75 + 0.1 * drop).toFloat()
@@ -424,7 +447,8 @@ class GameRenderer(
         stencils.spot.draw()
     }
 
-    private fun drawSigns(scene: SceneShapes, g: Game, camera: FloatArray, eye: Vec, right: Vec, up: Vec) {
+    /** Gets ready to hang pictures that face the eye. */
+    private fun beginSigns(camera: FloatArray) {
         signProgram.use()
         signProgram.matrix("uCamera", camera)
         signProgram.set("uPicture", 0)
@@ -432,32 +456,99 @@ class GameRenderer(
         glEnable(GL_BLEND)
         glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
         glDepthMask(false)
-        fun hang(sign: Sign, at: Vec, height: Double, alpha: Float) {
-            bind(0, GL_TEXTURE_2D, sign.id)
-            val r = right * (height * sign.shape); val u = up * height
-            signProgram.set("uCentre", at.x.toFloat(), at.y.toFloat(), at.z.toFloat())
-            signProgram.set("uRight", r.x.toFloat(), r.y.toFloat(), r.z.toFloat())
-            signProgram.set("uUp", u.x.toFloat(), u.y.toFloat(), u.z.toFloat())
-            signProgram.set("uTint", alpha, alpha, alpha, alpha)
-            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4)
-        }
-        for ((at, letter) in scene.letters) hang(letter, at + Vec(0.0, 0.0, 6.5), 3.0, 1f)
-        // Your own team's names show through walls.
-        glDisable(GL_DEPTH_TEST)
-        val names = HashSet<String>()
-        for (p in g.players) {
-            if (p.state.team != g.team || p.state.pid == g.pid || !p.state.alive || p.state.pid == g.watching.pid) continue
-            names.add(p.state.name)
-            val far = (p.at - eye).length()
-            val alpha = ((90.0 - far) / 40.0).coerceIn(0.0, 0.9).toFloat()
-            if (alpha <= 0f) continue
-            val sign = signs.getOrPut(p.state.name) { Sign(p.state.name, 0, 44f, true) }
-            hang(sign, p.at + Vec(0.0, 0.0, 1.35), max(0.45, 0.034 * far), alpha)
-        }
-        signs.entries.removeAll { (name, sign) -> (name !in names && signs.size > 16).also { if (it) sign.delete() } }
+    }
+
+    private fun endSigns() {
         glBindVertexArray(0)
         glDepthMask(true)
         glDisable(GL_BLEND)
+    }
+
+    /** Hangs a picture with the middle of its lower edge at a place. */
+    private fun hang(sign: Sign, at: Vec, height: Double, alpha: Float, right: Vec, up: Vec) {
+        bind(0, GL_TEXTURE_2D, sign.id)
+        val r = right * (height * sign.shape); val u = up * height
+        signProgram.set("uCentre", at.x.toFloat(), at.y.toFloat(), at.z.toFloat())
+        signProgram.set("uRight", r.x.toFloat(), r.y.toFloat(), r.z.toFloat())
+        signProgram.set("uUp", u.x.toFloat(), u.y.toFloat(), u.z.toFloat())
+        signProgram.set("uTint", alpha, alpha, alpha, alpha)
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4)
+    }
+
+    /** Marks everything that matters on the view from above, as large as is easy to see. */
+    private fun drawMarks(g: Match, camera: FloatArray, above: AboveView, right: Vec, up: Vec, now: Double) {
+        val s = g.view!!.after; val before = g.view!!.before; val share = g.view!!.share
+        val dp = above.metresPerHeight / screenHeight  // in metres
+        val used = HashSet<String>()
+        fun sign(key: String, make: () -> Sign) = signs.getOrPut(key, make).also { used.add(key) }
+        fun mark(sign: Sign, at: Vec, size: Double, alpha: Float = 1f, turned: Double = 0.0, lift: Double = 0.0) {
+            val a = Math.toRadians(turned)
+            val r = right * kotlin.math.cos(a) + up * kotlin.math.sin(a); val u = up * kotlin.math.cos(a) - right * kotlin.math.sin(a)
+            hang(sign, at + up * lift - u * (0.5 * size), size, alpha, r, u)
+        }
+        beginSigns(camera)
+        glDisable(GL_DEPTH_TEST)
+        val capture = s.rounds?.capture
+        for ((i, at) in g.arena.capturePoints.withIndex()) {
+            val team = capture?.takeIf { (it.point ?: 0) == i && (now * 4).toInt() % 2 == 0 }?.team
+            mark(sign("point $i $team") { marks.point(Words.point(i)!!, team) }, at, 26 * dp)
+        }
+        if (g.arena.capturePoints.isEmpty()) for (team in 0..1) hang(sign("base $team") { marks.word("BASE", teamLight(team)) }, g.arena.base(team), 15 * dp, 1f, right, up)
+
+        val carriers = s.flags.mapNotNull { it.carriedBy }.toSet()
+        for (f in s.flags) if (f.carriedBy == null) {
+            val was = before.flags.firstOrNull { it.key == f.key }?.at ?: f.at
+            val at = if ((was - f.at).length() > TELEPORT_DISTANCE) f.at else was.mix(f.at, share)
+            mark(marks.flag, at, 23 * dp, if (f.backIn > 0.0 || carriers.isNotEmpty()) 0.4f else 1f, lift = 8 * dp)
+        }
+        // Those who matter most last, so that they are on top.
+        val order = g.players.sortedBy { (if (it.state.alive) 1 else 0) + (if (it.state.pid in carriers) 1 else 0) }
+        val size = max(20 * dp, 1.6)
+        for (p in order) {
+            val team = p.state.team.coerceIn(0, 1)
+            if (!p.state.alive) { mark(marks.out[team], p.at, 0.7 * size, 0.7f); continue }
+            if (p.state.pid in carriers) mark(marks.halo, p.at, 1.55 * size)
+            mark(marks.robots[team], p.at, size, turned = p.yaw)
+            if (p.state.pid in carriers) mark(marks.flag, p.at, 21 * dp, lift = 0.75 * size + 9 * dp)
+        }
+        // Names go below, unless there is one already.
+        val taken = ArrayList<DoubleArray>()
+        for (p in order.reversed()) if (p.state.alive) {
+            val name = sign("map ${p.state.team} ${p.state.name}") { marks.word(p.state.name, teamLight(p.state.team)) }
+            val high = 12.5 * dp; val wide = high * name.shape
+            val at = p.at - up * (0.5 * size * (if (p.state.pid in carriers) 1.5 else 1.0) + high)
+            val x = at.x; val y = at.y * up.y + at.z * up.z  // on the screen
+            if (taken.any { kotlin.math.abs(it[0] - x) < 0.45 * (it[1] + wide) && kotlin.math.abs(it[2] - y) < 0.8 * high }) continue
+            taken.add(doubleArrayOf(x, wide, y))
+            hang(name, at, high, 1f, right, up)
+        }
+        forgetSigns(used)
+        endSigns()
+    }
+
+    /** Lets go of names that are no longer on the screen, once there are many. */
+    private fun forgetSigns(used: Set<String>) {
+        if (signs.size > 40) signs.entries.removeAll { (name, sign) -> (name !in used).also { if (it) sign.delete() } }
+    }
+
+    private fun drawSigns(scene: SceneShapes, g: Match, camera: FloatArray, eye: Vec, right: Vec, up: Vec) {
+        beginSigns(camera)
+        for ((at, letter) in scene.letters) hang(letter, at + Vec(0.0, 0.0, 6.5), 3.0, 1f, right, up)
+        // Your own team's names show through walls. If you only watch, everyone's do.
+        glDisable(GL_DEPTH_TEST)
+        val names = HashSet<String>()
+        for (p in g.players) {
+            if ((g is Game && p.state.team != g.team) || p.state.pid == g.pid || !p.state.alive || p.state.pid == g.followed) continue
+            val key = if (g is Game) p.state.name else "${p.state.team} ${p.state.name}"
+            names.add(key)
+            val far = (p.at - eye).length()
+            val alpha = ((90.0 - far) / 40.0).coerceIn(0.0, 0.9).toFloat()
+            if (alpha <= 0f) continue
+            val sign = signs.getOrPut(key) { Sign(p.state.name, if (g is Game) 0 else teamLight(p.state.team), 44f, true) }
+            hang(sign, p.at + Vec(0.0, 0.0, 1.35), max(0.45, 0.034 * far), alpha, right, up)
+        }
+        forgetSigns(names)
+        endSigns()
     }
 
     private val crosshair = GlowMesh()

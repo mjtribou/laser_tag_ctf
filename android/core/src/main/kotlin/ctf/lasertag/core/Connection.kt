@@ -1,6 +1,5 @@
 package ctf.lasertag.core
 
-import java.io.BufferedReader
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -12,11 +11,12 @@ import java.util.concurrent.LinkedBlockingQueue
 fun seconds(): Double = System.nanoTime() / 1e9
 
 private const val CONNECT_TIMEOUT = 5000  // milliseconds
-private const val SILENCE = 5000  // milliseconds without an update before giving up on the server
+private const val ANSWER_TIMEOUT = 5000  // milliseconds for the server to let us in
+private const val SILENCE = 10000  // and without an update before giving up on it
 
 private fun connect(host: String, port: Int): Socket = Socket().apply {
     tcpNoDelay = true  // every move matters, so do not wait to fill a packet
-    soTimeout = SILENCE
+    soTimeout = ANSWER_TIMEOUT
     try {
         connect(InetSocketAddress(host, port), CONNECT_TIMEOUT)
     } catch (e: Exception) {
@@ -25,27 +25,44 @@ private fun connect(host: String, port: Int): Socket = Socket().apply {
     }
 }
 
-private fun Socket.lines(): BufferedReader = getInputStream().bufferedReader(Charsets.UTF_8)
-
 /** Asks a server which arena it is playing. */
 fun askForArena(host: String, port: Int): String? = connect(host, port).use { socket ->
     socket.getOutputStream().write("{\"type\": \"info\"}\n".toByteArray())
-    val name = Json.parseObject(socket.lines().readLine() ?: "{}")["map"] as? String
+    val name = Json.parseObject(PackedLines(socket.getInputStream()).readLine() ?: "{}")["map"] as? String
     // The name comes from another computer, so only accept a plain one.
     name?.takeIf { Regex("[\\w-]+").matches(it) }
 }
 
+/** How to join a server: under which name, and whether to [watch] only, which takes no place in a team. */
+class Visit(
+    val name: String, val watch: Boolean = false,
+    /** The rules to go by when the server does not say. */
+    val usualRules: Map<String, Any?> = emptyMap(),
+    /** Takes notes on how the connection does. They never say where the server is. */
+    val note: (String) -> Unit = {},
+)
+
 /** One stay on a server, from joining to leaving. */
-class Session private constructor(private val socket: Socket, val arena: Arena, welcome: Map<String, Any?>, private val reader: BufferedReader) {
+class Session private constructor(
+    private val socket: Socket, val arena: Arena, welcome: Map<String, Any?>, private val reader: PackedLines, visit: Visit,
+) {
     class Update(val snapshot: Snapshot, val arrived: Double)
 
-    val pid: Int = requireNotNull(welcome.intOrNull("pid")) { "the server gave no player number" }
-    val team: Int = welcome.int("team")
-    val rules = Rules(welcome["gameplay"].asMap())
+    val pid: Int = if (visit.watch) Match.NOBODY else requireNotNull(welcome.intOrNull("pid")) { "the server gave no player number" }
+    val team: Int = if (visit.watch) NEUTRAL else welcome.int("team")
+    // Those who watch are not told the rules, and only need them for things like how big a blast looks.
+    val rules = Rules(welcome["gameplay"].asMap().ifEmpty { visit.usualRules })
     val friendlyFire = welcome.bool("friendly_fire")
 
     /** Updates that have arrived, for the game to take. */
     val inbox = ConcurrentLinkedQueue<Update>()
+    val note = visit.note
+    private val watching = visit.watch
+    val joinedAt = seconds()
+
+    /** The time of the newest update, by the server's clock. Telling the server lets it send fewer if the connection is slow. */
+    @Volatile var seen: Double? = null
+        private set
     @Volatile var closed = false
         private set
     private val outbox = LinkedBlockingQueue<String>(600)
@@ -62,12 +79,16 @@ class Session private constructor(private val socket: Socket, val arena: Arena, 
                 val line = reader.readLine() ?: throw IOException("The server closed the connection")
                 val message = Json.parseObject(line)
                 if (message["type"] != "state") continue
-                inbox.add(Update(Snapshot.parse(message), seconds()))
+                val update = Update(Snapshot.parse(message), seconds())
+                seen = update.snapshot.time
+                inbox.add(update)
+                if (watching) send(mapOf("type" to "seen", "seen" to seen))
                 while (inbox.size > 300) inbox.poll()  // nobody is playing just now
             }
         } finally {
             close()
             sender.interrupt()
+            reader.close()
         }
     }
 
@@ -91,15 +112,17 @@ class Session private constructor(private val socket: Socket, val arena: Arena, 
     }
 
     companion object {
-        fun join(host: String, port: Int, name: String, arena: Arena): Session {
+        fun join(host: String, port: Int, arena: Arena, visit: Visit): Session {
             val socket = connect(host, port)
             try {
-                val hello = mapOf("type" to "hello", "name" to name, "team_preference" to "auto", "hat" to null, "spectator" to false)
+                val hello = mapOf("type" to "hello", "name" to visit.name, "team_preference" to "auto", "hat" to null, "spectator" to visit.watch, "packed" to true)
                 socket.getOutputStream().write((Json.write(hello) + "\n").toByteArray())
-                val reader = socket.lines()
+                val reader = PackedLines(socket.getInputStream())
                 val welcome = Json.parseObject(reader.readLine() ?: throw IOException("The server closed the connection"))
                 if (welcome["type"] != "welcome") throw IOException("This is not a laser tag server")
-                return Session(socket, arena, welcome, reader)
+                socket.soTimeout = SILENCE
+                visit.note("Joined ${arena.name} to ${if (visit.watch) "watch" else "play"}${if (reader.isPacked) "" else ", and the server does not pack"}")
+                return Session(socket, arena, welcome, reader, visit)
             } catch (e: Exception) {
                 socket.close()
                 throw e
@@ -124,7 +147,7 @@ sealed class Status {
  * the network's own thread, before joining, so it may take its time.
  */
 class GameClient(
-    private val host: String, private val port: Int, private val name: String,
+    private val host: String, private val port: Int, private val visit: Visit,
     private val loadArena: (String) -> Arena?,
 ) {
     @Volatile var status: Status = Status.Connecting(1)
@@ -150,7 +173,7 @@ class GameClient(
             var final = false
             val why = try {
                 val arena = arena()
-                val joined = Session.join(host, port, name, arena)
+                val joined = Session.join(host, port, arena, visit)
                 session = joined
                 if (leaving) joined.close()
                 failures = 0
@@ -166,13 +189,18 @@ class GameClient(
             session?.close()
             if (leaving) break
             failures++
+            if (failures <= 3 || failures % 20 == 0) visit.note("Not connected (try $failures): ${withoutAddress(why)}")
             val wait = minOf(8.0, 0.5 * (1 shl minOf(failures, 5)))
             status = Status.Lost(why, seconds() + wait, final)
             if (final) return
             try { Thread.sleep((wait * 1000).toLong()) } catch (_: InterruptedException) {}
         }
         status = Status.Left
+        visit.note("Left")
     }
+
+    private fun withoutAddress(why: String) =
+        why.replace(host, "the server", ignoreCase = true).replace(Regex("[0-9a-fA-F]*[.:][0-9a-fA-F]+[.:][0-9a-fA-F.:]+"), "(address)")
 
     /** Something that trying again will not help with. */
     private class Hopeless(why: String) : Exception(why)

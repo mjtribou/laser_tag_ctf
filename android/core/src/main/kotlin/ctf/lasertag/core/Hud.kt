@@ -30,6 +30,12 @@ data class HudState(
     val tags: List<List<Bit>> = emptyList(),
     val news: List<List<Bit>> = emptyList(),
     val ping: Int = 0,
+    /** How long the server takes to answer, in milliseconds, while that is too long to play well. */
+    val trouble: Int? = null,
+    /** Updates that arrived in the last second. */
+    val updates: Int = 0,
+    /** Set while you only watch the match. */
+    val watching: WatchHud? = null,
 )
 
 /** What the messages from the server mean, in words. */

@@ -153,33 +153,39 @@ fun plainTexture(r: Int, g: Int, b: Int, a: Int): Int {
     return id
 }
 
-/** Text on a picture, to hang in the arena. */
-class Sign(text: String, color: Int, size: Float, marker: Boolean) {
-    val id: Int
+/** A picture to hang in the arena. */
+class Sign(bitmap: Bitmap) {
+    val id = newTexture(GL_TEXTURE_2D)
     /** Its width for a height of 1. */
-    val shape: Float
+    val shape = bitmap.width.toFloat() / bitmap.height
 
     init {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = size
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            textAlign = Paint.Align.CENTER
-            setShadowLayer(size * 0.08f, 0f, size * 0.04f, Color.BLACK)
-        }
-        val width = (paint.measureText(text) + size * 0.4f).toInt().coerceAtLeast(8)
-        val height = (size * (if (marker) 1.9f else 1.3f)).toInt()
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        paint.color = Color.WHITE
-        if (color != 0) paint.color = color
-        canvas.drawText(text, width / 2f, size, paint)
-        if (marker) canvas.drawText("▾", width / 2f, size * 1.75f, paint)
-        id = newTexture(GL_TEXTURE_2D)
         GLUtils.texImage2D(GL_TEXTURE_2D, 0, bitmap, 0)
         smooth(GL_TEXTURE_2D, repeat = false, mipmaps = true)
-        shape = width.toFloat() / height
         bitmap.recycle()
     }
 
+    /** Text, with a small arrow below it if it is a [marker]. */
+    constructor(text: String, color: Int, size: Float, marker: Boolean) : this(write(text, color, size, marker))
+
     fun delete() = glDeleteTextures(1, intArrayOf(id), 0)
+
+    private companion object {
+        fun write(text: String, color: Int, size: Float, marker: Boolean): Bitmap {
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = size
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+                setShadowLayer(size * 0.08f, 0f, size * 0.04f, Color.BLACK)
+            }
+            val width = (paint.measureText(text) + size * 0.4f).toInt().coerceAtLeast(8)
+            val height = (size * (if (marker) 1.9f else 1.3f)).toInt()
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            paint.color = if (color != 0) color else Color.WHITE
+            canvas.drawText(text, width / 2f, size, paint)
+            if (marker) canvas.drawText("▾", width / 2f, size * 1.75f, paint)
+            return bitmap
+        }
+    }
 }
