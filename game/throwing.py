@@ -16,6 +16,7 @@ SLIDING = 0.25  # friction with the blocks
 ROLLING = 5.0 / 7.0  # of its speed is left once a ball rolls instead of sliding
 AHEAD = 0.65  # it leaves the hand this far in front of the thrower
 EYES = 0.3  # of the player's height above their middle
+LEEWAY = math.radians(2.5)  # to either side
 PITCHES = (0.1, 0.4, 0.7, 1.0, 1.25)  # radians, to try out
 
 
@@ -95,6 +96,14 @@ def aim(arm: Arm, solid: Set[Cell], cube: float, at: Point, target: Point, reach
     ``at`` is the middle of the thrower. The flattest throw that works is the best,
     as it is the easiest. ``good`` has the last word on where it goes off.
     """
+    def lands(turned: float, pitch: float, power: float) -> Tuple[Point, Point]:
+        start, speed = arm.leaves(at, turned, pitch, power)
+        return start, flight(solid, cube, start, speed, arm.fuse, arm.gravity)[-1]
+
+    def safe(pitch: float, power: float) -> bool:
+        """Return whether it still gets there if it is a little off, and does not just scrape through a gap."""
+        return all(math.dist(lands(yaw + turn, pitch, power)[1], target) <= 1.5 * reach for turn in (-LEEWAY, LEEWAY))
+
     yaw = math.atan2(-(target[0] - at[0]), target[1] - at[1])
     far = math.dist(at[:2], target[:2]) - AHEAD
     if far <= 0.0:
@@ -103,10 +112,9 @@ def aim(arm: Arm, solid: Set[Cell], cube: float, at: Point, target: Point, reach
     for pitch in PITCHES:
         power = _power(arm, far, pitch, at[2] + arm.eyes - target[2])
         for _ in range(3):  # what it runs into on the way is hard to know without trying
-            start, speed = arm.leaves(at, yaw, pitch, power)
-            end = flight(solid, cube, start, speed, arm.fuse, arm.gravity)[-1]
+            start, end = lands(yaw, pitch, power)
             off = math.dist(end, target)
-            if off <= reach and (best is None or off < best[0]) and good(end):
+            if off <= reach and (best is None or off < best[0]) and good(end) and safe(pitch, power):
                 best = off, Throw(yaw, pitch, power, end)
             came = (end[0] - start[0]) * -math.sin(yaw) + (end[1] - start[1]) * math.cos(yaw)
             if off < 0.35 * reach or came < 1.0:

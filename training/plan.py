@@ -33,7 +33,7 @@ KINDS: Dict[str, Kind] = {
     # The long arenas are where commanders matter most.
     "classic": Kind(CLASSIC, PERSONALITIES, {"frontier": 3, "switchback": 3, "canyon": 3, "trench": 1, "reactor": 1, "skyline": 1, "pinball": 1},
                     ("dockyard", "ziggurat", "warp_works"), ("canyon", "frontier", "switchback")),
-    "rounds": Kind(POINTS, POINT_PERSONALITIES, {"crossroads": 1, "carousel": 1, "bearpit": 1, "stockyard": 1}, seconds=120.0, to_win=5, pauses=False),
+    "rounds": Kind(POINTS, POINT_PERSONALITIES, {"crossroads": 1, "carousel": 1, "bearpit": 1, "stockyard": 1, "wormhole": 1}, seconds=120.0, to_win=5, pauses=False),
 }
 
 

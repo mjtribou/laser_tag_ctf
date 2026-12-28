@@ -583,7 +583,6 @@ def dockyard() -> Arena:
     return a
 
 
-# ---------- Arenas for rounds: one flag, one capture point ----------
 # ---------- Arenas for rounds ----------
 # The teams start at the west and east ends of a street. North and south of its middle are the two flags,
 # and beyond each a hall with a capture point. A hall is drawn as the one in the south.
@@ -713,6 +712,29 @@ def square_stacks(a: Arena) -> Iterator[None]:
             a.box(-23, -20, -22, -20, 0, 3, CRATE)
 
 
+def square_gates(a: Arena) -> Iterator[None]:
+    """Not much to hide behind, and a portal in each corner. It takes you to the hall at the other end."""
+    _streets(a)
+    yield
+    _gate(a)
+    a.disc(0, 0, 0, 4.2, 0, 2, TECH)
+    a.disc(0, 0, 0, 2.4, 2, 6, PANEL)
+    for side in (1, -1):
+        with a.drawn(side):
+            a.box(-14, -13, -21, -20, 0, 5, TECH)  # a gate of two posts and a beam around the portal
+            a.box(-14, -13, -25, -24, 0, 5, TECH)
+            a.box(-14, -13, -25, -20, 5, 6, TECH)
+            a.box(-4, 4, -25, -24, 0, 6, PANEL)
+            a.box(-8, -6, -13, -10, 0, 2, CRATE)
+            a.box(-24, -21, -18, -17, 0, 3, PANEL)
+            a.box(-22, -19, -25, -24, 0, 3, PANEL)
+    a.box(-29, -28, -4, 4, 0, 4, PANEL)
+    a.box(-21, -20, 1, 9, 0, 3, TECH)
+    a.box(-18, -17, -9, -2, 0, 3, PANEL)
+    a.box(-12, -10, -2, 2, 0, 2, CRATE)
+    a.box(-36, -34, 4, 6, 0, 2, CRATE)
+
+
 def gallery(a: Arena) -> Iterator[None]:
     """Open in front, a door on each side, and a gallery at the back."""
     a.floor([(-17, 17, -59, -35), (-37, -13, -47, -40), (-37, -29, -47, -30), (-25, -10, -36, -29)])
@@ -806,6 +828,25 @@ def yard(a: Arena) -> Iterator[None]:
     a.box(-36, -32, -51, -50, 0, 3, PANEL)
 
 
+def terminal(a: Arena) -> Iterator[None]:
+    """The point is inside a ring of columns, with a stage on either side at the back to look down from."""
+    a.floor([(-24, 24, -67, -29), (-39, -22, -50, -43), (-39, -29, -50, -30)])
+    yield
+    a.box(-24, -5, -37, -36, 0, 4, PANEL)
+    a.box(-18, -14, -37, -36, 0, 4, None)  # a second way in from the front
+    a.disc(0, -48, 0, 3.6, 0, 1, TECH)
+    for turn in (112, 157, 202, 247):
+        a.disc(6.6 * math.cos(math.radians(turn)), -48 + 6.6 * math.sin(math.radians(turn)), 0, 1.25, 0, 5, PANEL)
+    a.box(-23, -17, -65, -59, 0, 1, TECH)
+    a.box(-23, -22, -65, -59, 1, 4, PANEL)  # its back
+    a.box(-16, -13, -57, -55, 0, 2, CRATE)
+    a.box(-9, -6, -62, -61, 0, 3, PANEL)
+    a.box(-2, 0, -59, -57, 0, 3, TECH)
+    a.box(-17, -16, -52, -46, 0, 3, PANEL)
+    a.box(-13, -10, -42, -40, 0, 2, CRATE)
+    a.box(-36, -32, -40, -39, 0, 3, PANEL)
+
+
 def crossroads() -> Arena:
     return round_arena("Crossroads", "Two streets and a tower where they meet. A hall with a gallery at one end, and a yard full of containers at the other.",
                        square_block, gallery, yard)
@@ -826,9 +867,18 @@ def stockyard() -> Arena:
                        square_stacks, yard, pit)
 
 
+def wormhole() -> Arena:
+    a = round_arena("Wormhole", "Beside each flag is a portal to the other end. It saves you the walk, and drops you in a corridor where somebody may be waiting.",
+                    square_gates, terminal, gallery)
+    # They come out beside the halls rather than in them. Otherwise everyone gets to both points in no time, and nobody can hold one.
+    a.portal((-12, 22, 0), (-35, -46, 0))  # from the northern flag to the southern hall
+    a.portal((-12, -23, 0), (-36, 46, 0))  # and the other way
+    return a
+
+
 ARENAS = {f.__name__: f for f in (
     reactor, skyline, ziggurat, pinball, trench, warp_works, frontier, switchback, canyon, dockyard,
-    crossroads, carousel, bearpit, stockyard,
+    crossroads, carousel, bearpit, stockyard, wormhole,
 )}
 
 

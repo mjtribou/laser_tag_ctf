@@ -18,7 +18,7 @@ from .situation import FlagState, Situation
 HEADS = {"keep": 2, "job": len(Job), "place": len(Place), "lane": len(Lane), "stance": len(Stance), "end": len(End),
          "grenade": 2, "together": 2}
 MATTERS = {"place": (Job.GO,), "end": (Job.TAKE, Job.ESCORT, Job.HUNT), "grenade": (Job.TAKE, Job.HUNT, Job.GO), "together": (Job.TAKE, Job.GO)}
-MATE, ENEMY, WHOLE = 38, 11, 47
+MATE, ENEMY, WHOLE = 38, 11, 49
 
 
 def _end(end: int, mirror: bool) -> int:
