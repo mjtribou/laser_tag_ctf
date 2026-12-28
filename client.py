@@ -69,7 +69,6 @@ class HudFeed:
                 changed = True
         if changed and self._nodes:
             self._layout()
-from panda3d.core import MaterialAttrib, ColorScaleAttrib, Material
 from panda3d.core import CompassEffect, BillboardEffect, LColor
 from panda3d.core import GeomNode, GeomVertexReader, GeomVertexWriter, GeomTriangles, GeomVertexFormat
 from panda3d.core import loadPrcFileData
@@ -88,6 +87,7 @@ from world.chunks import ChunkIndex, ChunkKey
 from world.chunk_manager import WorldChunkManager
 from render.arena_theme import apply_lighting, load_theme, make_glow, make_sky, make_trim
 from render.block_textures import load_block_textures
+from render.robot_skin import RobotSkin
 from render.chunk_mesher import ChunkMesher
 
 # ========== Cosmetics Manager ==========
@@ -1230,12 +1230,15 @@ class GameApp(ShowBase):
         self.robot_template = None
         self._robot_bounds = None  # (min_v, max_v) in template local space
         try:
-            self.robot_template = self.loader.loadModel("models/robot.glb")
+            self.robot_template = self.loader.loadModel("models/robot_textured.glb")
+            self.robot_skin = RobotSkin()
+            for team in (TEAM_RED, TEAM_BLUE):  # build now, not when a robot first appears
+                self.robot_skin.state_for(self._get_flag_color(team))
             b = self.robot_template.getTightBounds()
             if b is not None:
                 self._robot_bounds = (b[0], b[1])
         except Exception as e:
-            print(f"[init] Could not load models/robot.glb: {e}. Falling back to box.")
+            print(f"[init] Could not load the robot model: {e}. Falling back to box.")
             self.robot_template = None
 
         # player representations
@@ -2576,60 +2579,6 @@ class GameApp(ShowBase):
             except Exception:
                 pass
 
-    def _apply_robot_team_tint(self, model_np: NodePath, team: int):
-        """Apply team tint to the robot model's tintable materials only.
-
-        Materials expected in the glTF: MatBodyNeutral, Mat_TeamTint, Mat_WheelRubber, Mat_Emissive.
-        Team tinting:
-          - Mat_TeamTint: multiply with team color via ColorScale
-          - Mat_DarkTeamTint: multiply with team color via ColorScale
-          - Mat_Emissive: set Material emission color to team color
-        """
-        team_color = self._get_flag_color(team)
-        # Traverse geoms and apply per-material rules
-        for np in model_np.findAllMatches("**/+GeomNode"):
-            gnode = np.node()
-            for i in range(gnode.getNumGeoms()):
-                state = gnode.getGeomState(i)
-                try:
-                    ma = state.getAttrib(MaterialAttrib)
-                except Exception:
-                    ma = None
-                if not ma:
-                    continue
-                try:
-                    mat = ma.getMaterial()
-                    mname = mat.getName() if mat is not None else ""
-                except Exception:
-                    mname = ""
-                base_name = mname.split('.')[0] if mname else ""
-                if base_name == "Mat_TeamTint":
-                    new_state = state.addAttrib(ColorScaleAttrib.make(team_color))
-                    gnode.setGeomState(i, new_state)
-                if base_name == "Mat_DarkTeamTint":
-                    new_state = state.addAttrib(ColorScaleAttrib.make(team_color))
-                    gnode.setGeomState(i, new_state)
-                elif base_name == "Mat_Emissive":
-                    # Override emission color on the material
-                    try:
-                        r = float(team_color[0]); g = float(team_color[1]); b = float(team_color[2])
-                    except Exception:
-                        r, g, b = float(team_color.x), float(team_color.y), float(team_color.z)
-                    try:
-                        mat2 = mat.makeCopy() if mat is not None else Material()
-                    except Exception:
-                        mat2 = Material()
-                    try:
-                        mat2.setEmission(LColor(r, g, b, 1.0))
-                    except Exception:
-                        pass
-                    try:
-                        mat2.setName(f"{base_name}_tinted")
-                    except Exception:
-                        pass
-                    new_state = state.setAttrib(MaterialAttrib.make(mat2))
-                    gnode.setGeomState(i, new_state)
-
     def _render_flags(self, s0, s1, alpha):
         f0 = {f.get("team"): f for f in (s0.get("flags", []) if s0 else [])}
         f1 = {f.get("team"): f for f in (s1.get("flags", []) if s1 else [])}
@@ -2847,7 +2796,7 @@ class GameApp(ShowBase):
                             model.setZ(-0.5 * ph)
                         # Apply team tint to specific materials on the copied model
                         try:
-                            self._apply_robot_team_tint(model, team)
+                            self.robot_skin.apply(model, self._get_flag_color(team))
                         except Exception as e:
                             print(f"[players] tinting materials failed: {e}")
                         # Cache references to articulated parts by name for later animation
@@ -3011,7 +2960,7 @@ class GameApp(ShowBase):
                             # Tint to team
                             try:
                                 team_local = self.local_team if self.local_team is not None else self.client.team
-                                self._apply_robot_team_tint(model, team_local)
+                                self.robot_skin.apply(model, self._get_flag_color(team_local))
                             except Exception:
                                 pass
                             # Cache parts
