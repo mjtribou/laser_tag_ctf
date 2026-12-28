@@ -74,7 +74,11 @@ def test_client_connects_plays_and_draws_the_world(tmp_path):
     assert seen["moved_while_walking"]
     assert seen["predicting"] and seen["view_error"] < 0.05
     assert seen["fired"]
-    assert seen["blaster_shown"] and seen["beam_from_muzzle"]
+    assert seen["blaster_shown"] and seen["tracers_from_muzzle"] and seen["tracers_cleared"]
+    # Each shot is drawn once, at once, and ends where the server decided that it did.
+    assert seen["drawn_before_server_knew"]
+    assert seen["shots_drawn"] == seen["shots_decided"] > 20
+    assert sorted(seen["tracer_errors"])[-3] < 0.6, seen["tracer_errors"]
 
     assert "TEAM WINS" in seen["banner"] and "Next match in" in seen["banner"]
     assert "Smoke" in seen["scoreboard"]

@@ -63,8 +63,8 @@ class GameMode:
             self.server.ecs,
             gameplay_cfg,
             server_cfg,
-            self.server.world,
-            voxel_query=self.server._voxel_query,
+            self.server.nav.solid,
+            self.server.nav.cube,
             now_fn=time.time,
             sent_updates=self.server.sent_updates,
         )

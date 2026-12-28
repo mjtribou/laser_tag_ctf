@@ -86,6 +86,7 @@ INPUT_RANGES = {
     "pitch": (-90.0, 90.0),
     "grenade": (0.0, 60.0),
     "fire_t": (0.0, 1e12),
+    "shot": (0.0, 1e12),
 }
 INPUT_FLAGS = ("fire", "jump", "crouch", "walk", "interact")
 
@@ -221,8 +222,6 @@ class LaserTagServer:
         self._pre_physics_systems = [sys for sys in systems.pre_physics if sys is not None]
         self._post_physics_systems = [sys for sys in systems.post_physics if sys is not None]
 
-        if self.combat_system is not None:
-            self.combat_system.voxel_query = self._voxel_query
         self._init_flag_entities()
         self.game_mode.setup()
 
@@ -706,6 +705,7 @@ class LaserTagServer:
         current.update(sanitize_input(data))
         fire = bool(current.pop("fire", False))
         fire_t = current.pop("fire_t", None)
+        number = current.pop("shot", None)
         entity = self.pid_to_entity.get(pid)
         comp = self.ecs.get_component(entity, ECSPlayerInput) if entity is not None else None
         if comp is None:
@@ -723,6 +723,7 @@ class LaserTagServer:
                 pitch=float(current.get("pitch", comp.pitch)),
                 fire_timestamp=float(received_at if fire_t is None else fire_t),
                 received_at=received_at,
+                number=None if number is None else int(number),
             )
         )
 
@@ -1074,9 +1075,14 @@ class LaserTagServer:
         comp = self.ecs.get_component(entity, ECSPlayerInput) if entity is not None else None
         if comp is None or comp.moves is None or not self.gs.players[pid].alive:
             return None
-        return own_state(
-            comp.moves, self.ecs.get_component(entity, ECSPosition), self.ecs.get_component(entity, ECSPhysics)
-        )
+        weapon = self.ecs.get_component(entity, Weapon)
+        return {
+            **own_state(
+                comp.moves, self.ecs.get_component(entity, ECSPosition), self.ecs.get_component(entity, ECSPhysics)
+            ),
+            "shot": weapon.last_number,
+            "ammo": weapon.shots_remaining,
+        }
 
     # ---------- Networking ----------
     async def handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
@@ -1119,7 +1125,8 @@ class LaserTagServer:
         pid = self.add_player(name, is_bot=False)
         self.clients[pid] = writer
 
-        await send_json(writer, {"type": "welcome", "pid": pid, "team": self.gs.players[pid].team, "spectator": False, "gameplay": self.cfg["gameplay"]})
+        await send_json(writer, {"type": "welcome", "pid": pid, "team": self.gs.players[pid].team, "spectator": False,
+                                 "gameplay": self.cfg["gameplay"], "friendly_fire": bool(self.cfg["server"].get("friendly_fire", False))})
 
         try:
             while True:

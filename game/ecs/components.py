@@ -50,6 +50,7 @@ class Weapon:
     shots_per_mag: int = 0
     reload_end: float = 0.0
     last_fire_time: float = 0.0
+    last_number: int = -1  # of the client's shots, the last one fired or dropped
     cooldown: float = 0.0
     spread_deg: float = 0.0
     recoil_accum: float = 0.0
@@ -62,6 +63,7 @@ class QueuedShot:
     pitch: float  # degrees
     fire_timestamp: float
     received_at: float
+    number: Optional[int] = None  # decides its spread
 
 
 @dataclass

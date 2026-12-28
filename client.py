@@ -85,7 +85,10 @@ from game.arena_features import ArenaFeatures
 from game.player_movement import PlayerMover
 from game.prediction import CROUCH, JUMP, WALK, Move, Predictor
 from game.map_gen import load_from_file as load_map_from_file
-from game.rewind import teleported
+from game.rewind import shown_between, teleported
+from game.shooting import (
+    EYE_HEIGHT, recoil_after_shot, recoil_after_time, shot_chance, shot_direction, spread_degrees, trace,
+)
 from engine.config import get as engine_config_get
 from tools import perf_dump
 from world.map_adapter import load_map_to_voxels, TacticalGraph
@@ -96,6 +99,7 @@ from render.arena_theme import apply_lighting, load_theme, make_glow, make_sky, 
 from render.block_textures import load_block_textures
 from render.hats import HatRack, choose_hat
 from render.robot_skin import RobotSkin
+from render.tracers import Tracers
 from render.view_model import BlasterView
 from render.chunk_mesher import ChunkMesher
 
@@ -884,6 +888,7 @@ class NetworkClient:
         self.state = None
         self.last_input = {}
         self.gameplay: Optional[Dict[str, Any]] = None  # the server's own settings, from its welcome
+        self.friendly_fire = False
         self.spectator = bool(spectator)
 
     async def connect(self, host: str, port: int):
@@ -901,6 +906,7 @@ class NetworkClient:
         self.pid = welcome.get("pid")
         self.team = welcome.get("team")
         self.gameplay = welcome.get("gameplay")
+        self.friendly_fire = bool(welcome.get("friendly_fire", False))
         print(f"[net] connected. pid={self.pid} team={self.team}")
 
     async def recv_state_loop(self, on_state):
@@ -941,6 +947,7 @@ class ClientRole:
 
 class PlayerRole(ClientRole):
     def setup(self) -> None:
+        self.last_shot, self._recoil = -1, 0.0  # both kept in step with the server, for spread
         self.app.crosshair.show()
         self.app.ammo_text.show()
 
@@ -967,7 +974,10 @@ class PlayerRole(ClientRole):
         app = self.app
         mx, mz, jump, crouch, walk = self.wanted_movement()
 
-        fire_pressed = app.mouseWatcherNode.is_button_down(MouseButton.one())
+        # No shots while out, or they would be drawn but never happen.
+        out = app.predictor is not None and not app.predictor.active
+        fire_pressed = app.mouseWatcherNode.is_button_down(MouseButton.one()) and not out
+        self._recoil = recoil_after_time(app.client.gameplay or app.cfg["gameplay"], self._recoil, dt)
         reloading_now = app.render_time < app.reload_end
 
         actively_shooting = fire_pressed and not reloading_now and app.shots_left > 0
@@ -1008,12 +1018,17 @@ class PlayerRole(ClientRole):
         min_dt = 1.0 / max(1e-6, app.rapid_fire_rate)
         if fire_pressed and app.render_time >= app.reload_end and app.shots_left > 0 and (app.render_time - app.last_local_fire) >= min_dt:
             app._apply_recoil()
-            if app.blaster_view is not None:
-                app.blaster_view.fire()
             data["fire"] = True
             data["fire_t"] = app.render_time
             data["yaw"] = app.yaw + app.aim_yaw_offset
             data["pitch"] = app.pitch + app.aim_pitch_offset
+            self.last_shot += 1
+            data["shot"] = self.last_shot
+            rules = app.client.gameplay or app.cfg["gameplay"]
+            app.show_own_shot(
+                self.last_shot, data["yaw"], data["pitch"], spread_degrees(rules, mx, mz, crouch, self._recoil)
+            )
+            self._recoil = recoil_after_shot(rules, self._recoil)
             app.shots_left -= 1
             app.last_local_fire = app.render_time
             if app.shots_left == 0:
@@ -1139,7 +1154,9 @@ class GameApp(ShowBase):
         self.predictor: Optional[Predictor] = None
         self.new_moves: List[Move] = []
         self._solid_cells: Set[Tuple[int, int, int]] = set()
+        self._cube = 1.0
         self._own_states: deque = deque(maxlen=1)  # the server's latest word on where you are
+        self._own_ammo: Optional[Tuple[int, int]] = None  # last shot the server handled, and shots left then
         self._own_shown: Optional[Tuple[float, float, float]] = None
         self._own_gap = (0.0, 0.0, 0.0)
 
@@ -1211,8 +1228,10 @@ class GameApp(ShowBase):
 
         self.arena_props = ArenaProps(self.render, self.mapdata)
 
-        # beams root (cleared and rebuilt each frame)
-        self.beam_group = make_glow(self.render.attachNewNode("beams"))
+        self.tracers = Tracers(
+            self.render, self.camera, {t: self._get_flag_color(t) for t in (TEAM_RED, TEAM_BLUE)}, cfg.get("laser_visual", {})
+        )
+        self._beams_shown: Dict[Tuple[Any, float], None] = {}  # oldest first
 
         # --- Player/Bot visuals ---
         # Try to load the robot GLB once (requires panda3d-gltf)
@@ -1508,7 +1527,7 @@ class GameApp(ShowBase):
                     if opaque:
                         solid_voxels.add((wx, wy, wz))
 
-        self._solid_cells = solid_voxels
+        self._solid_cells, self._cube = solid_voxels, cube_size
 
         def is_solid(wx: int, wy: int, wz: int) -> bool:
             return (wx, wy, wz) in solid_voxels
@@ -2428,7 +2447,7 @@ class GameApp(ShowBase):
         if self.spectator or not self.client.gameplay:
             return
         if self.predictor is None:
-            mover = PlayerMover(self._solid_cells, float(getattr(self.mapdata, "cube_size", 1.0) or 1.0), self.client.gameplay)
+            mover = PlayerMover(self._solid_cells, self._cube, self.client.gameplay)
             self.predictor = Predictor(mover, ArenaFeatures(self.mapdata, mover.height))
         if self._own_states:
             state = self._own_states.popleft()
@@ -2436,6 +2455,7 @@ class GameApp(ShowBase):
                 self.predictor.stop()
             else:
                 self.predictor.check(state)
+                self._own_ammo = (state["shot"], state["ammo"])
         mx, mz, jump, crouch, walk = self.role.wanted_movement()
         keys = JUMP * jump + WALK * walk + CROUCH * crouch
         self.new_moves = self.predictor.advance(dt, mx, mz, self.yaw, keys)
@@ -2455,95 +2475,49 @@ class GameApp(ShowBase):
 
     # --- Render helpers ---------------------------------------------------
 
-    def _render_beams(self, s0, s1, alpha):
-        # Clear previous frame's beams
-        for child in self.beam_group.getChildren():
-            child.removeNode()
-        if not s0 and not s1:
+    def _render_beams(self, s0, s1, dt: float) -> None:
+        """Start a tracer for each shot others have fired by now, and move all of them on."""
+        self.tracers.update(dt)
+        for state in (s0, s1) if s1 is not s0 else (s0,):
+            for beam in (state or {}).get("beams", []):
+                key = (beam.get("owner"), beam["t"])
+                age = self.render_time - beam["t"]
+                if key in self._beams_shown or age < 0.0:
+                    continue
+                self._beams_shown[key] = None
+                if beam.get("owner") == self.client.pid and self.predictor is not None:
+                    continue  # already drawn, the moment it was fired
+                start = (beam["sx"], beam["sy"], beam["sz"])
+                blaster = self.robot_parts.get(beam.get("owner"), {}).get("blaster")
+                if blaster is not None:
+                    start = blaster.getPos(self.render)
+                self.tracers.fire(beam.get("team"), start, (beam["ex"], beam["ey"], beam["ez"]), beam.get("hit", True), age)
+        while len(self._beams_shown) > 200:
+            del self._beams_shown[next(iter(self._beams_shown))]
+
+    def show_own_shot(self, number: int, yaw: float, pitch: float, spread_deg: float) -> None:
+        """Draw a shot of yours at once, ending where the server will find that it does."""
+        if self.blaster_view is not None:
+            self.blaster_view.fire()
+        if self.predictor is None or not self.predictor.active:
             return
-
-        # Combine beams from the two snapshots we’re blending between
-        beams0 = s0.get("beams", []) if s0 else []
-        beams1 = s1.get("beams", []) if (s1 is not s0 and s1) else []
-        beams = beams0 + beams1
-
-        # Config
-        vis = self.cfg.get("laser_visual", {})
-        speed = float(vis.get("projectile_speed_mps", 180.0))
-        streak_len = float(vis.get("streak_length_m", 2.0))
-        thickness = float(vis.get("beam_thickness_px", 3.0))
-
-        # Render clock (server-time) that our interpolation already uses
-        render_time = self.render_time  # same clock as get_snapshots_for_render()
-
-        col_red  = self.cfg["colors"]["team_red"]
-        col_blue = self.cfg["colors"]["team_blue"]
-
-        seen = set()
-        for b in beams:
-            key = (round(b["sx"],2), round(b["sy"],2), round(b["sz"],2),
-                   round(b["ex"],2), round(b["ey"],2), round(b["ez"],2),
-                   b.get("team", -1), int(b.get("t", 0.0) * 20))
-            if key in seen:
-                continue
-            seen.add(key)
-
-            # Time-of-flight progress
-            t0 = float(b.get("t", 0.0))
-            elapsed = render_time - t0
-            if elapsed <= 0.0:
-                continue
-
-            ex, ey, ez = b["ex"], b["ey"], b["ez"]
-            sx_orig, sy_orig, sz_orig = b["sx"], b["sy"], b["sz"]
-            L_orig = float(b.get("len", math.sqrt((ex - sx_orig)**2 + (ey - sy_orig)**2 + (ez - sz_orig)**2)))
-            # Try to replace start with the shooter's Blaster anchor if we can
-            sx, sy, sz = sx_orig, sy_orig, sz_orig
-            owner = b.get("owner")
-            if owner is not None and owner == self.client.pid:
-                if self.blaster_view is not None and self.blaster_view.visible:
-                    sx, sy, sz = self.blaster_view.muzzle(self.render)
-            elif owner is not None:
-                parts = self.robot_parts.get(owner)
-                if parts is not None:
-                    blaster = parts.get("blaster")
-                    try:
-                        if blaster is not None and not blaster.isEmpty():
-                            pos_w = blaster.getPos(self.render)
-                            sx, sy, sz = float(pos_w.x), float(pos_w.y), float(pos_w.z)
-                    except Exception:
-                        pass
-
-            dx, dy, dz = (ex - sx), (ey - sy), (ez - sz)
-            L_new = math.sqrt(dx*dx + dy*dy + dz*dz)
-            if L_new <= 1e-6:
-                continue
-
-            head = min(L_orig, elapsed * speed)
-            tail = max(0.0, head - streak_len)
-
-            if head <= 0.0:
-                continue
-
-            # Segment endpoints for the visible streak
-            ux, uy, uz = (dx / L_new), (dy / L_new), (dz / L_new)
-            head_c = min(head, L_new)
-            x0 = sx + ux * tail
-            y0 = sy + uy * tail
-            z0 = sz + uz * tail
-            x1 = sx + ux * head_c
-            y1 = sy + uy * head_c
-            z1 = sz + uz * head_c
-
-            segs = LineSegs()
-            segs.setThickness(thickness)
-            if b.get("team") == TEAM_RED:
-                segs.setColor(col_red[0], col_red[1], col_red[2], 1.0)
-            else:
-                segs.setColor(col_blue[0], col_blue[1], col_blue[2], 1.0)
-            segs.moveTo(x0, y0, z0)
-            segs.drawTo(x1, y1, z1)
-            self.beam_group.attachNewNode(segs.create())
+        gameplay = self.client.gameplay
+        height = float(gameplay["player_height"])
+        x, y, z = self.predictor.position()
+        eye = (x, y, z + EYE_HEIGHT * height)
+        direction = shot_direction(math.radians(yaw), math.radians(pitch), spread_deg, shot_chance(self.client.pid, number))
+        s0, s1, share = self._get_interp_pair()
+        before, after = ({p["pid"]: p for p in (s or {}).get("players", [])} for s in (s0, s1))
+        targets = [
+            (pid, place) for pid, place in shown_between(before, after, share).items()
+            if pid != self.client.pid and (self.client.friendly_fire or (after.get(pid) or before[pid])["team"] != self.client.team)
+        ]
+        end, _, hit = trace(
+            self._solid_cells, self._cube, eye, direction, float(gameplay.get("laser_range_m", 80.0)),
+            targets, float(gameplay["player_radius"]), height,
+        )
+        shown = self.blaster_view is not None and self.blaster_view.visible
+        self.tracers.fire(self.client.team, self.blaster_view.muzzle(self.render) if shown else eye, end, hit)
 
     def _get_flag_color(self, team: int) -> LColor:
         colors = self.cfg.get("colors", {})
@@ -2994,7 +2968,7 @@ class GameApp(ShowBase):
                         self.blaster_view.hide()
 
         # draw recent beams from the current snapshots
-        self._render_beams(s0, s1, a)
+        self._render_beams(s0, s1, dt)
         # draw flags (neutral/team)
         self._render_flags(s0, s1, a)
 
@@ -3102,6 +3076,10 @@ class GameApp(ShowBase):
             me_latest = next((p for p in latest.get("players", [] ) if p["pid"] == my_pid), None)
             if me_latest:
                 self.shots_left = int(me_latest.get("shots", self.shots_left))
+                if self._own_ammo is not None:
+                    # Leave out shots the server has yet to hear about, or they could be fired twice.
+                    done, left = self._own_ammo
+                    self.shots_left = max(0, left - (self.role.last_shot - done))
                 reload_left = float(me_latest.get("reload", 0.0))
                 if reload_left > 0:
                     self.reload_end = self.render_time + reload_left

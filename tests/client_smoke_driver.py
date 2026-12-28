@@ -12,8 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 
-from panda3d.core import GeomVertexReader as client_vertices
-from panda3d.core import KeyboardButton, MouseButton, PNMImage, getModelPath, loadPrcFileData
+from panda3d.core import KeyboardButton, MouseButton, PNMImage, Point3, getModelPath, loadPrcFileData
 
 loadPrcFileData("", "win-size 640 360\naudio-library-name null\nsync-video false")
 getModelPath().prependDirectory(str(ROOT))
@@ -79,27 +78,41 @@ eye = app.camera.getPos()
 out["predicting"] = app.predictor is not None and app.predictor.active
 out["view_error"] = ((eye.x - me()["x"]) ** 2 + (eye.y - me()["y"]) ** 2) ** 0.5
 
-shots = me()["shots"]
-keyboard.buttonDown(MouseButton.one())
-out["fired"] = run_until(lambda: me()["shots"] < shots)
+drawn, decided = [], {}
+draw = app.tracers.fire
 
 
-def beam_miss():
-    """Return how far the line of the nearest beam passes from the muzzle on screen."""
-    nearest = 99.0
+def note(team, start, end, hit, age=0.0):
     muzzle = app.blaster_view.muzzle(app.render)
-    for beam in app.beam_group.getChildren():
-        points = beam.node().getGeom(0).getVertexData()
-        reader = client_vertices(points, "vertex")
-        a, b = reader.getData3(), reader.getData3()
-        along = (b - a).normalized()
-        nearest = min(nearest, (muzzle - a - along * (muzzle - a).dot(along)).length())
-    return nearest
+    out.setdefault("drawn_before_server_knew", me()["shots"] == shots)
+    drawn.append((tuple(end), (muzzle - Point3(*start)).length()))
+    draw(team, start, end, hit, age)
 
 
+def note_decided():
+    for beam in (app.client.state or {}).get("beams", []):
+        if beam["owner"] == app.client.pid:
+            decided.setdefault(beam["t"], (beam["ex"], beam["ey"], beam["ez"]))
+
+
+app.tracers.fire = note
+shots = me()["shots"]
 out["blaster_shown"] = app.blaster_view is not None and app.blaster_view.visible
-out["beam_from_muzzle"] = run_until(lambda: beam_miss() < 0.15, 5)
+keyboard.buttonDown(MouseButton.one())
+keyboard.buttonDown(w_key)  # moving, so that shots stray more
+out["fired"] = run_until(lambda: me()["shots"] < shots)
+run_until(lambda: note_decided(), 0.7)
+keyboard.buttonUp(w_key)  # before running off the edge
+# Through the end of a magazine and into the next.
+run_until(lambda: note_decided() or len(decided) >= shots + 3, 12)
 keyboard.buttonUp(MouseButton.one())
+run_until(lambda: note_decided(), 0.7)
+out["shots_drawn"], out["shots_decided"] = len(drawn), len(decided)
+out["tracer_errors"] = [
+    sum((a - b) ** 2 for a, b in zip(mine[0], real)) ** 0.5 for mine, real in zip(drawn, decided.values())
+]
+out["tracers_from_muzzle"] = all(gap < 0.01 for _, gap in drawn)
+out["tracers_cleared"] = run_until(lambda: not app.tracers.shots, 3)
 
 keyboard.buttonDown(KeyboardButton.tab())
 run_until(lambda: app.scoreboard.nodes, 3)
