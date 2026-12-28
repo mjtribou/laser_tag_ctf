@@ -220,6 +220,10 @@ class Predictor:
     def _numbers(s: MoverState) -> Sequence[float]:
         return (s.x, s.y, s.z, s.vx, s.vy, s.vz)
 
+    def velocity(self) -> Tuple[float, float, float]:
+        """Return your velocity, which passes through portals and corrections without a jump."""
+        return (self._now.vx, self._now.vy, self._now.vz) if self._now is not None else (0.0, 0.0, 0.0)
+
     def position(self) -> Tuple[float, float, float]:
         """Return where to show the player: between the last two moves, so it looks smooth."""
         a, b = self._spot(self._before), self._spot(self._now)
