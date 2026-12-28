@@ -123,7 +123,7 @@ class Match:
         self.clock += self._dt
         self._note_events()
         if self.server.headless:
-            for shown in (self.server.recent_beams, self.server._recent_effects, self.server.messagefeed):
+            for shown in (self.server.recent_beams, self.server._recent_effects, self.server._recent_explosions, self.server.messagefeed):
                 shown.clear()
         self.over = self.server.match_over or self.elapsed >= self.setup.seconds - 1e-6
 

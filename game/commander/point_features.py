@@ -15,8 +15,10 @@ from .orders import Job, Lane, Order, Stance
 from .point_ground import End, Place, at, end_of, other_end
 from .situation import FlagState, Situation
 
-HEADS = {"keep": 2, "job": len(Job), "place": len(Place), "lane": len(Lane), "stance": len(Stance), "end": len(End)}
-MATE, ENEMY, WHOLE = 35, 11, 47
+HEADS = {"keep": 2, "job": len(Job), "place": len(Place), "lane": len(Lane), "stance": len(Stance), "end": len(End),
+         "grenade": 2, "together": 2}
+MATTERS = {"place": (Job.GO,), "end": (Job.TAKE, Job.ESCORT, Job.HUNT), "grenade": (Job.TAKE, Job.HUNT, Job.GO), "together": (Job.TAKE, Job.GO)}
+MATE, ENEMY, WHOLE = 38, 11, 47
 
 
 def _end(end: int, mirror: bool) -> int:
@@ -65,6 +67,7 @@ def see(s: Situation, mirror: bool = False) -> View:
             apart(m.spot, there), float(going and math.dist(m.spot[:2], there[:2]) < 9.0),
             *(float(end is e) for e in ends),
             *(apart(m.spot, s.flags[e][1]) for e in ends), *(apart(m.spot, ground.points[e]) for e in ends),
+            m.grenade, float(order is not None and order.grenade), float(order is not None and order.together),
         ])
     enemies = [[
         float(e.alive), float(e.spot is not None), *(spot(e.spot) if e.spot is not None else (0.0, 0.0)),
@@ -97,18 +100,18 @@ def see(s: Situation, mirror: bool = False) -> View:
 
 
 def to_order(action: Sequence[int], current: Order, mirror: bool = False) -> Order:
-    keep, job, place, lane, stance, end = (int(a) for a in action)
+    keep, job, place, lane, stance, end, grenade, together = (int(a) for a in action)
     if keep and current is not None:
         return current
     where = _place(place, mirror) if job == Job.GO else int(at(End(_end(end, mirror)), "FLAG_OURS"))
-    return Order(Job(job), where, Lane(lane), Stance(stance))
+    return Order(Job(job), where, Lane(lane), Stance(stance), bool(grenade) and job in MATTERS["grenade"], bool(together) and job in MATTERS["together"])
 
 
 def to_action(order: Order, current: Order, mirror: bool = False) -> Action:
     """Return the outputs that give an order. The opposite of ``to_order``."""
     end = end_of(order.place)
     return (int(order == current), int(order.job), _place(order.place, mirror), int(order.lane), int(order.stance),
-            _end(end, mirror) if end is not None else 0)
+            _end(end, mirror) if end is not None else 0, int(order.grenade), int(order.together))
 
 
 def describe(orders: Dict[int, Order]) -> str:
@@ -123,7 +126,9 @@ def describe(orders: Dict[int, Order]) -> str:
         else:
             what = {Job.TAKE: "flag", Job.ESCORT: "escort", Job.HUNT: "hunt"}[order.job] + f" {letter}"
         counts[what] = counts.get(what, 0) + 1
-    return ", ".join(f"{n} {what}" for what, n in sorted(counts.items(), key=lambda c: (-c[1], c[0]))[:3])
+    said = [f"{n} {what}" for what, n in sorted(counts.items(), key=lambda c: (-c[1], c[0]))[:3]]
+    grenades = sum(o.grenade for o in orders.values())
+    return ", ".join(said + ([f"{grenades} with grenades"] if grenades else []))
 
 
-POINTS = Layout("rounds", 2, HEADS, MATE, ENEMY, WHOLE, see, to_order, to_action, describe, only_alive=True)
+POINTS = Layout("rounds", 2, HEADS, MATE, ENEMY, WHOLE, see, to_order, to_action, describe, MATTERS, only_alive=True)

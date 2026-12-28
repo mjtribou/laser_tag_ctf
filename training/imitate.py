@@ -35,7 +35,7 @@ def main() -> None:
     torch.manual_seed(args.seed)
     games = [Game(setup(dice, args.seconds, args.kind), *(Player(n) for n in dice.sample(names, 2)), keep=(TEAM_RED, TEAM_BLUE)) for _ in range(args.matches)]
     traces, start = [], time.time()
-    with Crew(args.workers) as crew:
+    with Crew(args.workers, kind=args.kind) as crew:
         for i, played in enumerate(crew.play(games), 1):
             traces += played.traces.values()
             if i % 50 == 0:

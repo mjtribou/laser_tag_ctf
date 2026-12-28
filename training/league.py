@@ -293,8 +293,8 @@ def main() -> None:
     args = parser.parse_args()
     torch.set_num_threads(args.threads)
     torch.manual_seed(args.seed)
-    with Crew(args.workers) as crew:
-        league = League(journal.RUNS / args.run, Plan(matches=args.matches), Recipe(rate=args.rate, taste=args.taste), args.seed, args.kind)
+    league = League(journal.RUNS / args.run, Plan(matches=args.matches), Recipe(rate=args.rate, taste=args.taste), args.seed, args.kind)
+    with Crew(args.workers, kind=league.state.kind) as crew:
         if not league.state.learners:
             league.begin(args.start)
         league.run(crew, args.hours, args.rounds)

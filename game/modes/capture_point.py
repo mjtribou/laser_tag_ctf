@@ -1,8 +1,8 @@
-"""Rounds without respawns: bring the one flag to the one capture point, and hold it there."""
+"""Rounds without respawns: bring a flag to a capture point, and hold it there."""
 from __future__ import annotations
 
 import time
-from typing import Any, Dict, Optional, Set, TYPE_CHECKING
+from typing import Any, Dict, Optional, Set, Tuple, TYPE_CHECKING
 
 from game.bot_ai import forget_all_enemies, report_carrier
 from game.constants import CAPTURE_POINT_RADIUS, TEAM_BLUE, TEAM_NEUTRAL, TEAM_RED
@@ -16,7 +16,7 @@ TEAMS = (TEAM_RED, TEAM_BLUE)
 
 
 class CapturePointMode(GameMode):
-    """Either team can take the flag, and there is one place to take it.
+    """There are two flags and two capture points. Either team can take either flag to either point, but one at a time.
 
     A round is won by staying on the capture point with the flag for a few
     seconds, or by being the only team left. It is a draw if time runs out, or
@@ -58,6 +58,7 @@ class CapturePointMode(GameMode):
         self.round += 1
         self.phase, self.ends_at = "ready", time.time() + self.ready_seconds
         self.holder, self.held, self.at = None, 0.0, None
+        self.server.clear_grenades()
         for flag in self.server.gs.flags.values():
             flag.carried_by, flag.at_base, flag.dropped_at_time = None, True, 0.0
             flag.x, flag.y, flag.z = self.server._flag_home_pos(flag)
@@ -142,6 +143,11 @@ class CapturePointMode(GameMode):
         if self.phase != "ready":
             self.server.sit_out(pid)
         return pid
+
+    def capture_under_way(self) -> Optional[Tuple[int, int, float]]:
+        if self.holder is None:
+            return None
+        return self.server.gs.players[self.holder].team, self.at, max(0.0, self.hold_seconds - self.held)
 
     # ---------- What clients are told ----------
     def snapshot(self, now_t: float) -> Dict[str, Any]:

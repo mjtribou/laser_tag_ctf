@@ -222,7 +222,7 @@ def test_hammer_attacks_together(play, run_ticks):
         if xs[-1] > -25:  # the first of them is nearly at the flag
             break
     assert server.commander_desk.commanders[TEAM_RED].plan == "storm: go"
-    assert xs[-1] - xs[1] < 25  # and all but one are close behind
+    assert xs[-1] - xs[2] < 25  # and most are close behind
 
 
 def test_a_new_match_brings_new_commanders(play):

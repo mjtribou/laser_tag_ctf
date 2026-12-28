@@ -53,12 +53,13 @@ def test_a_mirrored_view_swaps_the_ends(situation):
     for a in (29, 31, 33):  # which end the order is for, and how far off the flags and points are: A, then B
         assert np.allclose(plain.mates[:, [a, a + 1]], mirrored.mates[:, [a + 1, a]], atol=1e-5)
     assert plain.mates[0, 29:31].tolist() == [1.0, 0.0]
-    assert to_order((0, int(Job.GO), int(other_end(where)), int(Lane.LEFT), int(Stance.AMBUSH), 0), None, mirror=True) == order
+    assert to_order((0, int(Job.GO), int(other_end(where)), int(Lane.LEFT), int(Stance.AMBUSH), 0, 0, 0), None, mirror=True) == order
 
 
 @pytest.mark.parametrize("mirror", [False, True])
 def test_every_order_can_be_given(mirror):
     orders = [Order(Job.GO, int(p), lane, Stance.RUSH) for p in Place for lane in Lane]
+    orders += [replace(orders[0], grenade=True), replace(orders[1], together=True), replace(flag_job(Job.TAKE, End.B), grenade=True, together=True)]
     orders += [flag_job(job, end) for job in (Job.TAKE, Job.ESCORT, Job.HUNT) for end in End]
     for order in orders:
         again = to_order(to_action(order, None, mirror), None, mirror)

@@ -50,6 +50,14 @@ class RouteFollower:
     def path(self) -> List[Tuple[float, float]]:
         return [step.pos[:2] for step in self.steps[self.index:]]
 
+    def left(self, me: Any) -> float:
+        """Return how far it is to the end of the route."""
+        at, total = (me.x, me.y), 0.0
+        for spot in self.path:
+            total += math.dist(at, spot)
+            at = spot
+        return total
+
     # ---------- Planning ----------
     def set_goal(self, me: Any, goal: Sequence[float], now: float) -> None:
         """Head for ``goal``, planning again only when it is needed and safe to."""
@@ -124,6 +132,14 @@ class RouteFollower:
     def _committed(self, me: Any) -> bool:
         step = self._step()
         return step is not None and step.move in COMMITTED and math.dist((me.x, me.y), self._before()[:2]) < 1.0
+
+    def rest(self, now: float) -> None:
+        """Stand still on purpose, which is not the same as being stuck."""
+        self._best_at = now
+
+    def busy(self, me: Any) -> bool:
+        """Return True in the middle of something that cannot be stopped, such as a jump."""
+        return self._committed(me)
 
     def _lost(self, me: Any, feet: float) -> bool:
         """Return True if the bot is no longer on its route."""

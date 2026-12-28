@@ -250,6 +250,10 @@ class PointGround:
         return min(Place, key=lambda n: math.dist((x, y), self._centres[n][:2]))
 
     @staticmethod
+    def at_point(place: int) -> bool:
+        return Place(place).name.startswith("POINT")
+
+    @staticmethod
     def end_of(place: int) -> Optional[int]:
         return end_of(place)
 
@@ -264,4 +268,4 @@ class PointGround:
         else:
             what = {Job.TAKE: f"flag {letter}, or bring it to {letter}", Job.ESCORT: f"escort towards {letter}", Job.HUNT: f"stop them on the way to {letter}"}[order.job]
         way = {Route.OURS: "our side", Route.MIDDLE: "the middle", Route.THEIRS: "their side"}[Route(int(order.lane))]
-        return f"{what} (by {way}, {order.stance.name.lower()})"
+        return f"{what} (by {way}, {order.stance.name.lower()}{order.extras})"

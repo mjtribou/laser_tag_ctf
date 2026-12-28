@@ -98,6 +98,7 @@ from world.chunks import ChunkIndex, ChunkKey
 from world.chunk_manager import WorldChunkManager
 from render.arena_props import ArenaProps
 from render.arena_theme import apply_lighting, load_theme, make_glow, make_sky, make_trim
+from render.blast import Blast
 from render.block_textures import load_block_textures
 from render.hats import HatRack
 from render.robot_skin import RobotSkin
@@ -948,6 +949,7 @@ class PlayerRole(ClientRole):
         self.last_shot, self._recoil = -1, 0.0  # both kept in step with the server, for spread
         self.app.crosshair.show()
         self.app.ammo_text.show()
+        self.app.grenade_text.show()
 
     def on_connected(self, welcome: Dict[str, Any]) -> None:
         self.app.local_team = self.app.client.team
@@ -1053,6 +1055,7 @@ class SpectatorRole(ClientRole):
     def setup(self) -> None:
         self.app.crosshair.hide()
         self.app.ammo_text.hide()
+        self.app.grenade_text.hide()
 
     def on_connected(self, welcome: Dict[str, Any]) -> None:
         self.app.local_team = None
@@ -1276,8 +1279,9 @@ class GameApp(ShowBase):
         self._prev_pos = {}     # pid -> (x, y)
         self._last_base_h = {}  # pid -> float last computed base heading
         self.grenade_nodes = {}  # gid -> NodePath
+        self._seen_explosions = set()  # their numbers
         self._grenade_hold_start = None
-        self.explosion_nodes = []  # list of {"node": NodePath, "expire": float}
+        self.blasts = []
 
         # flag visuals
         self.flag_template = None
@@ -1416,9 +1420,11 @@ class GameApp(ShowBase):
         self.reload_end = 0.0
         self.last_local_fire = 0.0
         self.ammo_text = OnscreenText(text=str(self.shots_left), pos=(1.25, -0.95), fg=(1,1,1,1), align=TextNode.ARight, scale=0.07, mayChange=True)
+        self.grenade_text = OnscreenText(text="", pos=(1.25, -0.86), fg=(1, 1, 1, 1), align=TextNode.ARight, scale=0.045, mayChange=True)
         if self.spectator:
             self.crosshair.hide()
             self.ammo_text.hide()
+            self.grenade_text.hide()
         self.scoreboard = Scoreboard(self)
         self._bot_debug_state: Dict[str, Any] = {}
         self._bot_debug_enabled = bool(int(os.environ.get("BOT_DEBUG", "0")))
@@ -2918,10 +2924,10 @@ class GameApp(ShowBase):
                 gid = g.get("id")
                 node = self.grenade_nodes.get(gid)
                 if node is None:
-                    node = self.loader.loadModel("models/box")
-                    node.setScale(0.4)
-                    col = (1, 0, 0, 1) if g.get("team") == TEAM_RED else (0, 0, 1, 1)
-                    node.setColor(*col)
+                    node = self.loader.loadModel("models/misc/sphere")
+                    node.setScale(0.2)
+                    node.setColor(*((1.0, 0.25, 0.2, 1.0) if g.get("team") == TEAM_RED else (0.25, 0.5, 1.0, 1.0)))
+                    make_glow(node)
                     node.reparentTo(self.render)
                     self.grenade_nodes[gid] = node
                 node.setPos(g.get("x",0.0), g.get("y",0.0), g.get("z",0.0))
@@ -2935,18 +2941,12 @@ class GameApp(ShowBase):
         if latest:
             self.arena_props.update(time.time(), latest)
             for e in latest.get("explosions", []):
-                node = self.loader.loadModel("models/box")
-                radius = float(self.cfg.get("gameplay", {}).get("grenade_radius", 5.0))
-                node.setScale(radius)
-                node.setColor(1, 0.5, 0, 0.7)
-                node.setTransparency(TransparencyAttrib.M_alpha)
-                node.setPos(e.get("x",0.0), e.get("y",0.0), e.get("z",0.0))
-                node.reparentTo(self.render)
-                self.explosion_nodes.append({"node": node, "expire": self.render_time + 0.3})
-        for ent in list(self.explosion_nodes):
-            if self.render_time >= ent["expire"]:
-                ent["node"].removeNode()
-                self.explosion_nodes.remove(ent)
+                if e.get("id") in self._seen_explosions:
+                    continue
+                self._seen_explosions = {*sorted(self._seen_explosions)[-20:], e.get("id")}  # each is in many updates
+                reach = float(self.cfg.get("gameplay", {}).get("grenade_radius", 5.0))
+                self.blasts.append(Blast(self.render, (e.get("x", 0.0), e.get("y", 0.0), e.get("z", 0.0)), reach, self.render_time, make_glow))
+        self.blasts = [b for b in self.blasts if b.update(self.render_time)]
 
         # Smooth camera **position** using our interpolated "me" (orientation from live mouse)
         if my_pid is not None:
@@ -3076,6 +3076,9 @@ class GameApp(ShowBase):
                     # Leave out shots the server has yet to hear about, or they could be fired twice.
                     done, left = self._own_ammo
                     self.shots_left = max(0, left - (self.role.last_shot - done))
+                ready, wait = int(me_latest.get("grenades", 0)), float(me_latest.get("grenade_in", 0.0))
+                self.grenade_text.setText("GRENADE" if ready == 1 else f"GRENADES {ready}" if ready else f"GRENADE IN {math.ceil(wait)}")
+                self.grenade_text.setFg((1.0, 1.0, 1.0, 1.0) if ready else (1.0, 1.0, 1.0, 0.45))
                 reload_left = float(me_latest.get("reload", 0.0))
                 if reload_left > 0:
                     self.reload_end = self.render_time + reload_left

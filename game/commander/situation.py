@@ -33,6 +33,7 @@ class Mate:
     ammo: float  # share of a full magazine; 0 while reloading
     order: Optional[Order]
     skill: BotSkill = PERFECT  # for people, only a guess
+    grenade: float = 1.0  # 1 if they have one to throw, or how near they are to getting the next
 
 
 @dataclass(frozen=True)
@@ -120,6 +121,7 @@ def look(
     def ours(x: float, y: float, z: float) -> Point:
         return ground.seen_by(team, x, y, z)
 
+    wait = float(server.cfg.get("gameplay", {}).get("grenade_wait_seconds", 15.0)) or 1.0
     mates, enemies = [], []
     for pid, p in server.gs.players.items():
         if p.team == team:
@@ -129,7 +131,7 @@ def look(
                 pid, brain is not None, bool(p.alive), 0.0 if p.alive else max(0.0, p.respawn_at - now),
                 ours(p.x, p.y, p.z), p.carrying_flag is not None, len(brain.last_visible) if brain is not None and p.alive else 0,
                 0.0 if p.reload_end > now else min(1.0, p.shots_remaining / size), orders.get(pid),
-                brain.skill if brain is not None else GUESS,
+                brain.skill if brain is not None else GUESS, 1.0 if p.grenades > 0 else max(0.0, 1.0 - (p.next_grenade_at - now) / wait),
             ))
         else:
             where, when = sightings.get(pid, (None, -math.inf))

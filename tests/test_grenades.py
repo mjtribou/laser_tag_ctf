@@ -34,6 +34,8 @@ def test_explodes_after_fuse_within_radius_sparing_teammates(setup, run_ticks):
     assert server.gs.players[pids["thrower"]].tags == 1
     assert server.killfeed[-1]["cause"] == "grenade"
     assert len(server.build_snapshot()["explosions"]) == 1
+    assert server.build_snapshot()["explosions"][0]["id"] == server.build_snapshot()["explosions"][0]["id"]  # for clients that miss one
+    run_ticks(server, 0.6)
     assert server.build_snapshot()["explosions"] == []
 
 

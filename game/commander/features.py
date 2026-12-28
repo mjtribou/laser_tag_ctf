@@ -61,6 +61,7 @@ class Layout:
     to_order: Callable[..., Order]
     to_action: Callable[..., Tuple[int, ...]]
     describe: Callable[[Dict[int, Order]], str]
+    matters: Mapping[str, Tuple[Job, ...]]  # for heads that only matter for some jobs
     only_alive: bool = False  # whether those who are out get no orders, as they stay out
 
     @property
@@ -163,4 +164,4 @@ def describe(orders: Dict[int, Order]) -> str:
     return ", ".join(f"{n} {what}" for what, n in sorted(counts.items(), key=lambda c: (-c[1], c[0]))[:3])
 
 
-CLASSIC = Layout("classic", VERSION, HEADS, MATE, ENEMY, WHOLE, see, to_order, to_action, describe)
+CLASSIC = Layout("classic", VERSION, HEADS, MATE, ENEMY, WHOLE, see, to_order, to_action, describe, {"place": (Job.GO,)})

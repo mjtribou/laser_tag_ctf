@@ -1,4 +1,6 @@
 """Rounds with two flags, two capture points and no respawns."""
+import math
+
 import pytest
 
 from game.constants import TEAM_BLUE, TEAM_NEUTRAL, TEAM_RED
@@ -45,7 +47,7 @@ def test_everyone_waits_for_the_start(make_server, run_ticks):
     run_ticks(server, 0.5)
     assert (me.x, me.y) == pytest.approx(was, abs=0.05) and not server.recent_beams
     run_ticks(server, 1.0)
-    assert me.x > was[0] + 2.0
+    assert math.dist((me.x, me.y), was) > 0.9  # there may be a wall right ahead
 
 
 @pytest.mark.parametrize("team, flag, point", [(TEAM_RED, 0, 0), (TEAM_BLUE, 0, 1), (TEAM_RED, 1, 0), (TEAM_BLUE, 1, 1)])

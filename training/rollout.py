@@ -168,12 +168,13 @@ class Crew:
     machine ran out of memory for example, its match is given up and the rest go on.
     """
 
-    def __init__(self, workers: int, matches_each: int = 10, patience: float = 240.0) -> None:
+    def __init__(self, workers: int, matches_each: int = 10, patience: float = 240.0, kind: Optional[str] = "classic") -> None:
         import multiprocessing
 
         for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
             os.environ[name] = "1"  # read by the workers when they start
-        os.environ["LASER_TAG_WARM"] = "1"
+        # The arenas of this kind of game are loaded beforehand
+        os.environ["LASER_TAG_WARM"] = ",".join((*KINDS[kind].arenas, *KINDS[kind].held_back)) if kind else ""
         self._context = multiprocessing.get_context("forkserver")
         self._context.set_forkserver_preload(["training.warm"])
         self._workers, self._each, self._patience = workers, matches_each, patience

@@ -61,8 +61,8 @@ def _log_shares(outputs: np.ndarray) -> np.ndarray:
 def choose(outputs: np.ndarray, may_keep: np.ndarray, dice: np.random.Generator, warmth: float = 1.0, layout: Layout = CLASSIC) -> Tuple[np.ndarray, np.ndarray]:
     """Pick an action for every bot, and return how likely each was (as a logarithm).
 
-    Outputs that make no difference do not count: a place unless the job is to go
-    to one, an end if it is, and everything else when the bot keeps the order it has.
+    Outputs that make no difference do not count: those that do not matter for the
+    job, and everything else when the bot keeps the order it has.
     """
     actions = np.zeros((len(outputs), len(layout.heads)), np.int64)
     likely: Dict[str, np.ndarray] = {}
@@ -73,7 +73,8 @@ def choose(outputs: np.ndarray, may_keep: np.ndarray, dice: np.random.Generator,
         noise = -np.log(-np.log(dice.random(logs.shape) * (1 - 2e-12) + 1e-12))
         actions[:, i] = np.argmax(logs + noise, axis=1)
         likely[name] = np.take_along_axis(logs, actions[:, i:i + 1], axis=1)[:, 0]
-    rest = likely["job"] + likely["lane"] + likely["stance"] + np.where(actions[:, 1] == Job.GO, likely["place"], likely.get("end", 0.0))
+    rest = sum(np.where(np.isin(actions[:, 1], layout.matters[name]), part, 0.0) if name in layout.matters else part
+               for name, part in likely.items() if name != "keep")
     return actions, likely["keep"] + np.where(actions[:, 0] == 1, 0.0, rest)
 
 

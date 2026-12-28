@@ -126,6 +126,7 @@ class GameMode:
             cooldown=0.0,
             spread_deg=float(gameplay.get("base_spread_deg", 1.0)),
             recoil_accum=0.0,
+            grenades=int(gameplay.get("grenade_supply", 1)),
         )
 
     def create_health(self, team: int, is_bot: bool) -> Health:
@@ -136,6 +137,10 @@ class GameMode:
 
     def create_flag_carrier(self) -> FlagCarrier:
         return FlagCarrier(flag_team=None)
+
+    def capture_under_way(self) -> Optional[Tuple[int, int, float]]:
+        """Return which team is on a capture point with a flag, which point, and the seconds left, in modes that have them."""
+        return None
 
     def bots_may_change(self) -> bool:
         """Return True if bots may be added or removed right now, to make up the teams."""
@@ -236,6 +241,7 @@ class GameMode:
             target_acquire_range_m=target_acquire_range,
             fov_deg=bot_cfg.get("fov_deg", (90.0, 60.0)),
             skill=roll(self._skill_settings(bot_cfg, team)),
+            gameplay=self.server.cfg.get("gameplay", {}) if bot_cfg.get("grenades", True) else None,
         )
 
     @staticmethod
@@ -281,10 +287,13 @@ class GameMode:
         player.shots_remaining = int(weapon_state["shots_remaining"])
         player.reload_end = float(weapon_state["reload_end"])
         player.recoil_accum = float(weapon_state["recoil_accum"])
+        player.grenades = int(self.server.cfg.get("gameplay", {}).get("grenade_supply", 1))
 
         mover = getattr(self.server.bot_brains.get(pid), "mover", None)
         if mover is not None:
             mover.new_life()
+            if self.server.bot_brains[pid].hands is not None:
+                self.server.bot_brains[pid].hands.drop_it()
 
         entity = self.server.pid_to_entity.get(pid)
         if entity is not None:

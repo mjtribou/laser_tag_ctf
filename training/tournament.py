@@ -77,7 +77,7 @@ def main() -> None:
     games = schedule(who, arenas, args.each, args.seconds, args.seed, args.mixed, args.kind)
     print(f"{len(games)} matches between {len(who)} commanders", flush=True)
     entries, file = [], journal.RUNS / args.name / "matches.jsonl"
-    with Crew(args.workers) as crew:
+    with Crew(args.workers, kind=args.kind) as crew:
         for played in crew.play(games):
             entries.append(journal.match_entry(played, stage="tournament"))
             journal.add(file, entries[-1])

@@ -110,6 +110,8 @@ class Recorder:
         self.flags: List[List[Any]] = [[] for _ in server.gs.flags]  # frame by frame, for each flag
         self.shots: List[Any] = []
         self.effects: List[Any] = []
+        # [thrower, team, first frame, places frame by frame, when it went off, and where]; no time if it never did
+        self.grenades: Dict[int, List[Any]] = {}
         self.commanders: Dict[int, Dict[str, Any]] = {}
         self.events: List[Any] = []
         self.counts: Counter = Counter()
@@ -131,6 +133,7 @@ class Recorder:
             self._last_shot = max(b["t"] for b in new)
         for e in self.server.take_effects():
             self.effects.append([when, e["kind"], round(e["x"], 1), round(e["y"], 1)])
+        self._follow_grenades(when)
         self._follow_rounds(when)
         for team, flag in self.server.gs.flags.items():
             before, now_ = self._carrier.get(team), flag.carried_by
@@ -141,6 +144,15 @@ class Recorder:
             elif not (flag.at_base and self.rounds):  # it is only put back for the next round
                 self._event(when, "capture" if flag.at_base else "drop", before)
             self._carrier[team] = now_
+
+    def _follow_grenades(self, when: float) -> None:
+        for _, gid, x, y, _ in self.server.explosions():
+            if gid in self.grenades and self.grenades[gid][4] is None:
+                self.grenades[gid][4:] = [when, [round(x, 1), round(y, 1)]]
+        for g in self.server.thrown():
+            if g.gid not in self.grenades:
+                self.grenades[g.gid] = [g.owner, g.team, self.frames, [], None, None]
+                self.counts["grenade"] += 1
 
     def _follow_rounds(self, when: float) -> None:
         mode = self.server.game_mode
@@ -160,8 +172,10 @@ class Recorder:
         if now_ != (self.capturing[-1][1:] if self.capturing else [None, None]):
             self.capturing.append([when, *now_])
 
-    def tagged(self, t: float, victim: int, attacker: Optional[int]) -> None:
+    def tagged(self, t: float, victim: int, attacker: Optional[int], cause: str = "") -> None:
         self._event(round(t - self.start, 2), "fall" if attacker is None else "tag", attacker, victim)
+        if cause == "grenade" and attacker is not None:
+            self.events[-1] += [None, cause]
 
     def _event(self, when: float, kind: str, who: Optional[int], other: Optional[int] = None) -> None:
         self.counts[kind] += 1
@@ -179,6 +193,8 @@ class Recorder:
         for flag, track in zip(self.server.gs.flags.values(), self.flags):
             away = max(0.0, flag.away_until - time.time())
             track.append([round(flag.x, 2), round(flag.y, 2), flag.carried_by, *([round(away, 1)] if away else [])])
+        for g in self.server.thrown():
+            self.grenades[g.gid][3].append([round(g.spot[0], 1), round(g.spot[1], 1)])
         for team, commander in self.server.commander_desk.commanders.items():
             if commander is not None:
                 told = self.commanders.setdefault(team, {"name": commander.name, "about": _about(commander), "plans": []})
@@ -253,7 +269,7 @@ def record(
 
         def on_death(victim_pid, attacker=None, *args, **kwargs):
             handle_death(victim_pid, attacker, *args, **kwargs)
-            recorder.tagged(match.clock, victim_pid, attacker)
+            recorder.tagged(match.clock, victim_pid, attacker, kwargs.get("cause", ""))
 
         server._handle_player_death = on_death
         tick = 0
@@ -283,6 +299,8 @@ def record(
         "flags": recorder.flags,
         "shots": recorder.shots,
         "effects": recorder.effects,
+        "grenades": list(recorder.grenades.values()),
+        "blast": cfg["gameplay"]["grenade_radius"],
         "events": recorder.events,
         "rounds": recorder.rounds,
         "capturing": recorder.capturing,

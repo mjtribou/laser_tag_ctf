@@ -66,10 +66,16 @@ class Order:
     place: int = 7  # only matters for GO
     lane: Lane = Lane.CENTRE  # which way round to travel
     stance: Stance = Stance.RUSH
+    grenade: bool = False  # send one ahead, to where it is going
+    together: bool = False  # wait for the others who are going there, too
 
     def __str__(self) -> str:
         what = f"go to {place_name(self.place)}" if self.job is Job.GO else self.job.name.lower()
-        return f"{what} ({self.lane.name.lower()} lane, {self.stance.name.lower()})"
+        return f"{what} ({self.lane.name.lower()} lane, {self.stance.name.lower()}{self.extras})"
+
+    @property
+    def extras(self) -> str:
+        return (", grenade first" if self.grenade else "") + (", together" if self.together else "")
 
 
 def go(depth: int, lane: int, stance: Stance = Stance.STEADY, by: Optional[int] = None) -> Order:
@@ -146,6 +152,11 @@ class Ground:
     def watch(self, team: int, number: int, turn: int = 0, coming: Optional[Sequence[float]] = None) -> Optional[Point]:
         """Return what to look at from a spot, if it is not simply the flag."""
         return None
+
+    @staticmethod
+    def at_point(place: int) -> bool:
+        """Return whether this is around a capture point."""
+        return False
 
     @staticmethod
     def end_of(place: int) -> Optional[int]:
