@@ -3,7 +3,6 @@
 import gc
 import asyncio, json, math, time, random, argparse, signal, importlib, weakref
 from typing import Dict, Any, List, Tuple, Optional, Set, Type
-from bisect import bisect_right
 from pathlib import Path
 
 from common.net import read_json, send_joined, send_json, lan_discovery_server
@@ -16,6 +15,7 @@ from game.arena_features import ArenaFeatures
 from game.map_gen import load_from_file as load_map_from_file
 from game.player_movement import PlayerMover
 from game.prediction import MoveQueue, own_state
+from game.rewind import SentUpdates
 from game.surface_nav import SurfaceNav
 from game.transform import wrap_pi, deg_to_rad, rad_to_deg, forward_vector, heading_forward_xy
 from game.bot_ai import SimpleBotBrain, forget_all_enemies
@@ -176,7 +176,7 @@ class LaserTagServer:
             TEAM_BLUE: SquadCoordinator(team=TEAM_BLUE),
         }
         self.recent_beams: List[Dict[str, Any]] = []
-        self._state_history: List[Tuple[float, Dict[int, Tuple[float,float,float]]]] = []
+        self.sent_updates = SentUpdates()
         self.killfeed: List[Dict[str, Any]] = []
         self.messagefeed: List[Dict[str, Any]] = []
         self.nav_graph = None
@@ -607,196 +607,6 @@ class LaserTagServer:
     def _check_captures(self):
         self.game_mode.check_objectives()
 
-    # ---------- Lag-comp history ----------
-    def _record_history(self):
-        snap = {pid: (p.x, p.y, p.z) for pid, p in self.player_views.items()}
-        t = now()
-        self._state_history.append((t, snap))
-        # keep ~1s of history
-        while self._state_history and t - self._state_history[0][0] > 1.0:
-            self._state_history.pop(0)
-
-    def _positions_at(self, t: float) -> Dict[int, Tuple[float, float, float]]:
-        if not self._state_history:
-            return {pid: (p.x, p.y, p.z) for pid, p in self.player_views.items()}
-        times = [ts for ts, _ in self._state_history]
-        idx = bisect_right(times, t) - 1
-        if idx < 0:
-            return dict(self._state_history[0][1])
-        if idx >= len(self._state_history) - 1:
-            return dict(self._state_history[-1][1])
-        t0, s0 = self._state_history[idx]
-        t1, s1 = self._state_history[idx + 1]
-        if t1 <= t0:
-            return dict(s1)
-        a = (t - t0) / (t1 - t0)
-        pos = {}
-        keys = set(s0.keys()) | set(s1.keys())
-        for pid in keys:
-            p0 = s0.get(pid)
-            p1 = s1.get(pid)
-            if p0 and p1:
-                pos[pid] = (
-                    (1 - a) * p0[0] + a * p1[0],
-                    (1 - a) * p0[1] + a * p1[1],
-                    (1 - a) * p0[2] + a * p1[2],
-                )
-            else:
-                pos[pid] = p1 or p0
-        return pos
-
-    # ---------- Firing / hitscan ----------
-    def _add_beam(self, team: int, start: Tuple[float,float,float], end: Tuple[float,float,float], shooter_pid: int = None):
-        sx, sy, sz = start
-        ex, ey, ez = end
-        dx, dy, dz = (ex - sx), (ey - sy), (ez - sz)
-        length = math.sqrt(dx*dx + dy*dy + dz*dz)
-
-        self.recent_beams.append({
-            "team": team,
-            "sx": sx, "sy": sy, "sz": sz,
-            "ex": ex, "ey": ey, "ez": ez,
-            "len": length,          # <= for client projectile animation
-            "t": now(),             # shot start time
-            "owner": shooter_pid,
-        })
-
-    def _apply_hitscan(self, shooter: "PlayerView", spread_rad: float, fire_time: Optional[float] = None):
-        """
-        Fire one hitscan ray with cone spread.
-        Returns (victim_pid, hit_point_xyz, dir_xyz) or (None, None, None).
-        Also ALWAYS enqueues a beam for the client to draw.
-        """
-        import math, random
-
-        positions = (
-            self._positions_at(fire_time)
-            if fire_time is not None
-            else {pid: (p.x, p.y, p.z) for pid, p in self.player_views.items()}
-        )
-
-        # Shooter eye position (align with client camera)
-        ph = float(self.cfg["gameplay"]["player_height"])
-        sx, sy, sz = positions.get(shooter.pid, (shooter.x, shooter.y, shooter.z))
-        sx, sy, sz = sx, sy, sz + 0.30 * ph  # was +0.50
-
-        fx, fy, fz = forward_vector(shooter.yaw_rad, shooter.pitch_rad)
-
-        # Random spread within a small cone (no numpy needed)
-        if spread_rad and spread_rad > 1e-6:
-            # make a simple ONB around f
-            rx, ry, rz = (-fy, fx, 0.0)  # right ≈ perpendicular to f in XY
-            rlen = math.sqrt(rx*rx + ry*ry + rz*rz) or 1.0
-            rx, ry, rz = rx/rlen, ry/rlen, 0.0
-            # up = right × f
-            ux, uy, uz = (ry*fz - rz*fy, rz*fx - rx*fz, rx*fy - ry*fx)
-            ulen = math.sqrt(ux*ux + uy*uy + uz*uz) or 1.0
-            ux, uy, uz = ux/ulen, uy/ulen, uz/ulen
-
-            a = random.uniform(0.0, 2.0 * math.pi)
-            r = (random.uniform(0.0, 1.0) ** 0.5) * spread_rad
-            ca, sa, cr, sr = math.cos(a), math.sin(a), math.cos(r), math.sin(r)
-            fx, fy, fz = (
-                fx*cr + sr*(rx*ca + ux*sa),
-                fy*cr + sr*(ry*ca + uy*sa),
-                fz*cr + sr*(rz*ca + uz*sa),
-            )
-
-        # Ray end
-        max_range = float(self.cfg["gameplay"].get("laser_range_m", 80.0))
-        ex, ey, ez = sx + fx*max_range, sy + fy*max_range, sz + fz*max_range
-
-        Dx, Dy, Dz = (ex - sx), (ey - sy), (ez - sz)
-        Dlen2 = Dx*Dx + Dy*Dy + Dz*Dz
-        if Dlen2 <= 1e-12:
-            self._add_beam(shooter.team, (sx, sy, sz - 0.05 * ph), (ex, ey, ez), shooter_pid=shooter.pid)
-            return None, None, (fx, fy, fz)
-
-        # ---- Bullet wall-occlusion: first static block along the ray ----
-        # We filter hits to NodePaths tagged kind="static" by _attach_static_box()
-        t_wall = None
-        wall_point = None
-        EPS_HIT = 1e-4
-        need_bullet = True
-        if self._voxel_query is not None:
-            if not self._voxel_query.ray_hits_solid((sx, sy, sz), (ex, ey, ez), ignore_start=True, ignore_end=True):
-                need_bullet = False
-
-        if need_bullet:
-            try:
-                res = self.world.rayTestAll(LPoint3(sx, sy, sz), LPoint3(ex, ey, ez))
-                # Find the closest STATIC hit strictly after the start (avoid self-grazes)
-                for hit in res.getHits():
-                    np_hit = NodePath(hit.getNode())
-                    if np_hit.is_empty():
-                        continue
-                    if np_hit.getPythonTag("kind") != "static":
-                        continue  # ignore players, dynamic bodies, etc.
-                    frac = float(hit.getHitFraction())
-                    if frac <= EPS_HIT:
-                        continue
-                    if (t_wall is None) or (frac < t_wall):
-                        t_wall = frac
-                        wall_point = (sx + Dx*frac, sy + Dy*frac, sz + Dz*frac)
-            except Exception:
-                # If Bullet isn't available for some reason, we just treat as no wall
-                pass
-
-        # ---- Player AABB hit test (kept from your version) ----
-        friendly_fire = bool(self.cfg["gameplay"].get("friendly_fire", False))
-        r = float(self.cfg["gameplay"]["player_radius"])
-        hz = 0.5 * ph  # half-height
-        eps = 0.0
-        hx, hy, hz = max(0.0, r - eps), max(0.0, r - eps), max(0.0, hz - eps)
-
-        def hit_t_for_aabb(cx, cy, cz, hx, hy, hz):
-            # Slab method: find intersection interval t∈[0,1] across X,Y,Z slabs
-            tmin, tmax = 0.0, 1.0
-            for S, D, C, H in ((sx, Dx, cx, hx), (sy, Dy, cy, hy), (sz, Dz, cz, hz)):
-                if abs(D) < 1e-8:
-                    if abs(S - C) > H:
-                        return None  # ray parallel & outside slab
-                    continue
-                invD = 1.0 / D
-                t1 = ((C - H) - S) * invD
-                t2 = ((C + H) - S) * invD
-                if t1 > t2: t1, t2 = t2, t1
-                if t1 > tmin: tmin = t1
-                if t2 < tmax: tmax = t2
-                if tmax < tmin: return None
-            if tmax < 0.0 or tmin > 1.0:
-                return None
-            return max(tmin, 0.0)
-
-        victim_pid, t_player = None, None
-        for pid, v in self.player_views.items():
-            if pid == shooter.pid:               continue
-            if not v.alive:                      continue
-            if (not friendly_fire) and (v.team == shooter.team):  continue
-            vx, vy, vz = positions.get(pid, (v.x, v.y, v.z))
-            t = hit_t_for_aabb(vx, vy, vz, hx, hy, hz)
-            if t is not None and (t_player is None or t < t_player):
-                t_player, victim_pid = t, pid
-
-        # ---- Decide outcome with occlusion ----
-        if (t_player is not None) and ((t_wall is None) or (t_player <= t_wall - EPS_HIT)):
-            # Player is closer than any wall -> register hit
-            hit_point = (sx + Dx*t_player, sy + Dy*t_player, sz + Dz*t_player)
-            beam_end  = hit_point
-        else:
-            # Blocked by wall or no player -> stop beam on the wall or go full range
-            hit_point = None
-            beam_end  = wall_point if wall_point is not None else (ex, ey, ez)
-            victim_pid = None
-
-        # Always enqueue a beam so the client can draw it
-        self._add_beam(shooter.team, (sx, sy, sz - 0.05 * ph), beam_end, shooter_pid=shooter.pid)
-
-        # Return normalized direction (already nearly unit, but normalize anyway)
-        dlen = math.sqrt(fx*fx + fy*fy + fz*fz) or 1.0
-        return victim_pid, hit_point, (fx/dlen, fy/dlen, fz/dlen)
-
-    
     def _spawn_grenade(self, owner: PlayerView, power: float):
         gid = self._next_gid
         self._next_gid += 1
@@ -932,7 +742,6 @@ class LaserTagServer:
             comp.yaw = float(data.get("yaw", comp.yaw))
             comp.pitch = float(data.get("pitch", comp.pitch))
             comp.fire = bool(data.get("fire", False))
-            comp.fire_timestamp = float(data.get("fire_t", now_t))
             comp.jump = bool(data.get("jump", False))
             comp.crouch = bool(data.get("crouch", False))
             comp.walk = bool(data.get("walk", False))
@@ -1251,6 +1060,7 @@ class LaserTagServer:
             teams_state=self.game_mode.team_snapshot(),
             hud=self.game_mode.hud_snapshot(now_t),
         )
+        self.sent_updates.add(now_t, snapshot["players"])
         if self._match_restart_at is not None:
             snapshot["match_restart_in"] = max(0.0, self._match_restart_at - now_t)
         snapshot["effects"] = self._recent_effects
@@ -1515,7 +1325,6 @@ class LaserTagServer:
 
         # Grenades use the updated game state
         self._update_grenades()
-        self._record_history()
 
         # Interactions
         for pid, p in self.gs.players.items():

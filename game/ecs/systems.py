@@ -13,6 +13,7 @@ from panda3d.bullet import BulletWorld
 from game.arena_features import ArenaFeatures
 from game.player_movement import PlayerMover
 from game.prediction import carry_out
+from game.rewind import SentUpdates
 from game.transform import deg_to_rad, forward_vector, wrap_pi
 from world.voxel_query import VoxelQuery
 
@@ -107,6 +108,7 @@ class CombatSystem(System):
         bullet_world: BulletWorld,
         voxel_query: Optional[VoxelQuery] = None,
         now_fn = time.time,
+        sent_updates: Optional[SentUpdates] = None,
     ) -> None:
         super().__init__(world)
         self.gameplay_cfg = gameplay_cfg
@@ -114,6 +116,7 @@ class CombatSystem(System):
         self.bullet_world = bullet_world
         self.voxel_query = voxel_query
         self._now = now_fn
+        self.sent_updates = sent_updates
         self.respawn_seconds = float(server_cfg.get("respawn_seconds", 5.0))
         self.beam_events: List[Dict[str, float]] = []
         self.hit_events: List[HitEvent] = []
@@ -184,10 +187,11 @@ class CombatSystem(System):
                     # lower the average fire rate.
                     weapon.last_fire_time = max(weapon.last_fire_time + min_dt, now_t - 0.5 * min_dt)
                     aim = pos
-                    fire_time = float(inputs.fire_timestamp or now_t)
+                    shown = None  # bots react to where players are now
                     if inputs.shots:
                         shot = inputs.shots.pop(0)
-                        fire_time = shot.fire_timestamp
+                        if self.sent_updates is not None:
+                            shown = self.sent_updates.shown_at(shot.fire_timestamp, now_t)
                         aim = replace(pos, yaw=deg_to_rad(shot.yaw), pitch=deg_to_rad(shot.pitch))
                     weapon.shots_remaining = max(0, weapon.shots_remaining - 1)
 
@@ -196,7 +200,7 @@ class CombatSystem(System):
                         entity,
                         aim,
                         spread_rad,
-                        fire_time,
+                        shown,
                         max_range,
                         player_height,
                         player_radius,
@@ -234,7 +238,7 @@ class CombatSystem(System):
         shooter_entity: int,
         pos: Position,
         spread_rad: float,
-        fire_time: float,
+        shown: Optional[Dict[int, Tuple[float, float, float]]],
         max_range: float,
         player_height: float,
         player_radius: float,
@@ -328,6 +332,7 @@ class CombatSystem(System):
                 return None
             return max(tmin, 0.0)
 
+        moved_since = (0.0, 0.0, 0.0)
         victim_entity: Optional[int] = None
         t_player: Optional[float] = None
         for other_entity, (other_pos, other_health, other_info) in self.world.query(Position, Health, PlayerInfo):
@@ -337,14 +342,22 @@ class CombatSystem(System):
                 continue
             if (not friendly_fire) and shooter_team is not None and other_info.team == shooter_team:
                 continue
-            t = hit_t_for_aabb(other_pos.x, other_pos.y, other_pos.z)
+            at = (other_pos.x, other_pos.y, other_pos.z)
+            if shown is not None:
+                if other_info.pid not in shown:
+                    continue  # the shooter could not see them yet
+                at = shown[other_info.pid]
+            t = hit_t_for_aabb(*at)
             if t is not None and (t_player is None or t < t_player):
                 t_player = t
                 victim_entity = other_entity
+                moved_since = (other_pos.x - at[0], other_pos.y - at[1], other_pos.z - at[2])
 
         if (victim_entity is not None) and ((t_wall is None) or (t_player is not None and t_player <= t_wall - eps_hit)):
             hit_point = (sx + dx * t_player, sy + dy * t_player, sz + dz * t_player)
             beam_end = hit_point
+            # The ragdoll is knocked back from where the player is now.
+            hit_point = tuple(p + m for p, m in zip(hit_point, moved_since))
         else:
             hit_point = None
             beam_end = wall_point if wall_point is not None else (ex, ey, ez)
