@@ -831,55 +831,6 @@ class LaserTagServer:
                 comp.fire = comp.jump = False
                 comp.shots.clear()
 
-    def _sync_ecs_to_gamestate(self):
-        for pid, entity in self.pid_to_entity.items():
-            player = self.gs.players.get(pid)
-            if player is None:
-                continue
-
-            pos = self.ecs.get_component(entity, Position)
-            phys = self.ecs.get_component(entity, Physics)
-            move_state = self.ecs.get_component(entity, MovementState)
-            health = self.ecs.get_component(entity, Health)
-            weapon = self.ecs.get_component(entity, Weapon)
-
-            if pos:
-                player.x = pos.x
-                player.y = pos.y
-                player.z = pos.z
-                player.yaw_rad = pos.yaw
-                player.pitch_rad = pos.pitch
-            if phys:
-                player.vx = phys.vx
-                player.vy = phys.vy
-                player.vz = phys.vz
-                player.on_ground = phys.on_ground
-            if move_state:
-                player.walking = move_state.walking
-                player.crouching = move_state.crouching
-            if health:
-                player.alive = health.alive
-                player.respawn_at = health.respawn_at
-            if weapon:
-                player.shots_remaining = weapon.shots_remaining
-                player.reload_end = weapon.reload_end
-                player.recoil_accum = weapon.recoil_accum
-
-    def _sync_flags_to_components(self) -> None:
-        for team, flag in self.gs.flags.items():
-            entity = self.flag_entities.get(team)
-            if entity is None:
-                continue
-            pos_comp = self.ecs.get_component(entity, Position)
-            if pos_comp:
-                pos_comp.x = flag.x
-                pos_comp.y = flag.y
-                pos_comp.z = flag.z
-            flag_comp = self.ecs.get_component(entity, FlagState)
-            if flag_comp:
-                flag_comp.at_base = flag.at_base
-                flag_comp.carried_by = flag.carried_by
-
     def _process_system_events(self) -> None:
         if self.combat_system.beam_events:
             self.recent_beams.extend(self.combat_system.beam_events)
@@ -1430,17 +1381,12 @@ class LaserTagServer:
             system.late_update(tick_dt)
         self._sync_corpses()
 
-        # Ensure legacy GameState reflects physics before event processing
-        self._sync_ecs_to_gamestate()
-
         # Resolve movement/combat events (beams, deaths, grenades)
         self._process_system_events()
-        self._sync_ecs_to_gamestate()
 
         # Flags housekeeping
         self._carry_flags_update()
         self._dropped_flags_auto_return()
-        self._sync_flags_to_components()
 
         # Grenades use the updated game state
         self._update_grenades()
