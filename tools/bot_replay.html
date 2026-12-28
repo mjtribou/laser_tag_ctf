@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bot replay</title>
+<style>
+:root { --bg:#12141c; --panel:#1b1e2a; --line:#30354a; --text:#e6e8f0; --dim:#9aa0b8; --red:#ff6b57; --blue:#5aa9ff; --flag:#ffd34d; }
+* { box-sizing:border-box; }
+body { margin:0; height:100vh; display:grid; grid-template:auto 1fr auto / 1fr 300px; background:var(--bg); color:var(--text); font:14px/1.45 system-ui,sans-serif; }
+header { grid-column:1/-1; padding:10px 16px; border-bottom:1px solid var(--line); display:flex; gap:18px; align-items:baseline; flex-wrap:wrap; }
+h1 { font-size:16px; margin:0; } header p { margin:0; color:var(--dim); flex:1 1 300px; } #totals { color:var(--dim); }
+#stage { position:relative; min-width:0; min-height:0; overflow:hidden; }
+canvas { position:absolute; inset:0; width:100%; height:100%; cursor:grab; touch-action:none; }
+aside { border-left:1px solid var(--line); background:var(--panel); overflow:auto; padding:12px 14px; }
+aside h2 { font-size:12px; margin:0 0 6px; color:var(--dim); font-weight:600; } aside section { margin-bottom:18px; }
+#roster button, #events button { display:flex; width:100%; gap:8px; align-items:center; background:none; border:0; color:inherit; font:inherit; text-align:left; padding:3px 6px; border-radius:5px; cursor:pointer; }
+#roster button:hover, #events button:hover { background:#272b3b; } #roster button[aria-pressed=true] { background:#323851; } #roster .out { opacity:.4; }
+#roster i { width:10px; height:10px; border-radius:50%; flex:none; } #roster span:last-child { color:var(--dim); margin-left:auto; }
+#detail table { width:100%; border-collapse:collapse; } #detail td { padding:2px 0; vertical-align:top; } #detail td:first-child { color:var(--dim); width:84px; }
+.bar { height:5px; border-radius:3px; background:#5a6288; } .best .bar { background:var(--flag); }
+#events time { color:var(--dim); font-variant-numeric:tabular-nums; width:42px; flex:none; } #events .past { opacity:.55; }
+footer { grid-column:1/-1; border-top:1px solid var(--line); background:var(--panel); padding:8px 16px; display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
+footer button, footer select { background:#2a2f42; color:inherit; border:1px solid var(--line); border-radius:6px; padding:5px 12px; font:inherit; cursor:pointer; }
+#play { width:76px; } #track { flex:1 1 260px; position:relative; } #track input { width:100%; display:block; margin:0; accent-color:var(--flag); }
+#marks { position:relative; height:8px; margin:0 8px; } #marks b { position:absolute; width:3px; height:8px; border-radius:1px; transform:translateX(-1px); }
+#clock { font-variant-numeric:tabular-nums; min-width:96px; } label { color:var(--dim); cursor:pointer; white-space:nowrap; }
+:focus-visible { outline:2px solid var(--flag); outline-offset:1px; }
+@media (max-width:800px) { body { grid-template:auto 45vh 1fr auto / 1fr; height:auto; min-height:100vh; } aside { border-left:0; border-top:1px solid var(--line); } }
+</style>
+</head>
+<body>
+<header><h1 id="title"></h1><p id="about"></p><span id="totals"></span></header>
+<div id="stage"><canvas id="view" aria-label="Top-down view of the match"></canvas></div>
+<aside>
+  <section><h2>Players</h2><div id="roster"></div></section>
+  <section id="detail"></section>
+  <section><h2>Events</h2><div id="events"></div></section>
+</aside>
+<footer>
+  <button id="play">Play</button>
+  <select id="speed" aria-label="Speed"><option value="0.25">¼×</option><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+  <span id="clock"></span>
+  <div id="track"><input id="seek" type="range" min="0" value="0" aria-label="Time"><div id="marks"></div></div>
+  <label><input type="checkbox" id="plans" checked> Plans</label>
+  <label><input type="checkbox" id="trails"> Trails</label>
+  <label><input type="checkbox" id="nodes"> Nav points</label>
+</footer>
+<script>
+const R = /*REPLAY*/null;
+const $ = id => document.getElementById(id), COLORS = ['#ff6b57', '#5aa9ff'];
+const view = $('view'), g = view.getContext('2d'), ids = Object.keys(R.players), last = R.frames - 1;
+const EVENT = { pickup:['#ffd34d','took the flag'], drop:['#c98bff','dropped the flag'], capture:['#6be38a','captured'], tag:['#7a819c','tagged'] };
+let at = 0, playing = false, picked = null, zoom = 1, panX = 0, panY = 0, stamp = 0;
+
+const words = s => s.replaceAll('_', ' ');
+const clockText = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+const nameOf = pid => R.players[pid]?.name ?? 'World';
+function state(id, f) {
+  const p = R.players[id], i = f - p.from, a = p.pos[Math.floor(i)];
+  if (!a) return null;
+  const b = p.pos[Math.min(Math.floor(i) + 1, p.pos.length - 1)], t = i % 1;
+  if (!a[4] || !b[4] || Math.hypot(a[0] - b[0], a[1] - b[1]) > 3) return a;
+  const turn = Math.atan2(Math.sin(b[3] - a[3]), Math.cos(b[3] - a[3]));
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2], a[3] + turn * t, a[4]];
+}
+function plan(id, f) {
+  const list = R.players[id].plans; let lo = 0, hi = list.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid][0] <= f) lo = mid + 1; else hi = mid; }
+  return lo ? list[lo - 1][1] : null;
+}
+
+// The map is drawn once, one pixel block per cell, lighter where higher.
+const M = R.map, rows = M.rows.length, cols = M.rows[0].length, CELL = 8;
+const ground = document.createElement('canvas'); ground.width = cols * CELL; ground.height = rows * CELL;
+{
+  const c = ground.getContext('2d'), tops = M.rows.flat().filter(v => v !== null).sort((a, b) => a - b), floor = tops[tops.length >> 1];
+  M.rows.forEach((row, j) => row.forEach((h, i) => {
+    if (h === null) return;
+    const up = h - floor, y = (rows - 1 - j) * CELL;
+    c.fillStyle = up > 0.01 ? `hsl(228 16% ${Math.min(66, 32 + up * 7)}%)` : up < -0.01 ? 'hsl(228 26% 8%)' : 'hsl(228 18% 16%)';
+    c.fillRect(i * CELL, y, CELL, CELL);
+    c.fillStyle = 'rgba(0,0,0,.45)';  // outline drops
+    const side = (jj, ii) => (M.rows[jj]?.[ii] ?? -99) < h - 0.01;
+    if (up > 0.01) {
+      if (side(j, i - 1)) c.fillRect(i * CELL, y, 1, CELL);
+      if (side(j, i + 1)) c.fillRect(i * CELL + CELL - 1, y, 1, CELL);
+      if (side(j + 1, i)) c.fillRect(i * CELL, y, CELL, 1);
+      if (side(j - 1, i)) c.fillRect(i * CELL, y + CELL - 1, CELL, 1);
+    }
+  }));
+}
+let scale = 1, ox = 0, oy = 0;
+const X = x => ox + (x - M.x) * scale, Y = y => oy + (M.y + rows * M.cube - y) * scale;
+
+function draw() {
+  const w = view.clientWidth, h = view.clientHeight, dpr = devicePixelRatio || 1;
+  if (view.width !== Math.round(w * dpr) || view.height !== Math.round(h * dpr)) { view.width = Math.round(w * dpr); view.height = Math.round(h * dpr); }
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  const wide = cols * M.cube, tall = rows * M.cube;
+  scale = Math.min((w - 24) / wide, (h - 24) / tall) * zoom;
+  ox = (w - wide * scale) / 2 + panX; oy = (h - tall * scale) / 2 + panY;
+  g.imageSmoothingEnabled = false; g.drawImage(ground, ox, oy, wide * scale, tall * scale);
+  const size = Math.max(5, 0.55 * scale), now = at / R.fps, whole = Math.floor(at);
+  if ($('nodes').checked) { g.fillStyle = 'rgba(150,230,170,.6)'; for (const [x, y] of R.nav) g.fillRect(X(x) - 1.5, Y(y) - 1.5, 3, 3); }
+  M.bases.forEach(([x, y], t) => { g.strokeStyle = COLORS[t]; g.lineWidth = 2; g.beginPath(); g.arc(X(x), Y(y), Math.max(4, 2 * scale), 0, 7); g.stroke(); });
+
+  for (const [t, team, sx, sy, ex, ey] of R.shots) {
+    const age = now - t; if (age < 0) break; if (age > 0.15) continue;
+    g.globalAlpha = 0.75 * (1 - age / 0.15); g.strokeStyle = COLORS[team]; g.lineWidth = 1.5;
+    g.beginPath(); g.moveTo(X(sx), Y(sy)); g.lineTo(X(ex), Y(ey)); g.stroke();
+  }
+  g.globalAlpha = 1;
+  for (const id of ids) {
+    const s = state(id, at); if (!s) continue;
+    const p = R.players[id], color = COLORS[p.team], x = X(s[0]), y = Y(s[1]), mine = picked === id;
+    if ($('trails').checked || mine) {
+      g.strokeStyle = color; g.globalAlpha = 0.45; g.lineWidth = 1.5; g.beginPath(); let pen = false;
+      for (let f = Math.max(p.from, whole - R.fps * 5); f <= whole; f++) { const q = p.pos[f - p.from]; if (!q || !q[4]) { pen = false; continue; } pen ? g.lineTo(X(q[0]), Y(q[1])) : g.moveTo(X(q[0]), Y(q[1])); pen = true; }
+      g.stroke(); g.globalAlpha = 1;
+    }
+    const d = s[4] && plan(id, whole);
+    if (d && ($('plans').checked || mine)) {
+      g.strokeStyle = color; g.globalAlpha = mine ? 1 : 0.35; g.lineWidth = mine ? 2 : 1; g.setLineDash(mine ? [] : [4, 4]);
+      g.beginPath(); g.moveTo(x, y); for (const [a, b] of d.path) g.lineTo(X(a), Y(b)); g.stroke(); g.setLineDash([]);
+      const tx = X(d.target[0]), ty = Y(d.target[1]); g.beginPath(); g.moveTo(tx - 4, ty - 4); g.lineTo(tx + 4, ty + 4); g.moveTo(tx + 4, ty - 4); g.lineTo(tx - 4, ty + 4); g.stroke(); g.globalAlpha = 1;
+    }
+  }
+  const [fx, fy, holder] = R.flag[whole];
+  const labels = [];
+  for (const id of ids) {
+    const s = state(id, at); if (!s) continue;
+    const color = COLORS[R.players[id].team], x = X(s[0]), y = Y(s[1]);
+    if (!s[4]) { g.strokeStyle = color; g.globalAlpha = 0.5; g.lineWidth = 2; g.beginPath(); g.moveTo(x - 4, y - 4); g.lineTo(x + 4, y + 4); g.moveTo(x + 4, y - 4); g.lineTo(x - 4, y + 4); g.stroke(); g.globalAlpha = 1; continue; }
+    const dx = -Math.sin(s[3]), dy = -Math.cos(s[3]);
+    g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.moveTo(x, y); g.lineTo(x + dx * size * 2, y + dy * size * 2); g.stroke();
+    g.fillStyle = color; g.beginPath(); g.arc(x, y, size, 0, 7); g.fill();
+    if (picked === id) { g.strokeStyle = '#fff'; g.beginPath(); g.arc(x, y, size + 4, 0, 7); g.stroke(); }
+    const d = plan(id, whole);
+    labels.push([x, y, R.players[id].name, d ? words(d.job) : '']);
+  }
+  const lx = holder === null ? X(fx) : X((state(holder, at) ?? [fx])[0]), ly = holder === null ? Y(fy) : Y((state(holder, at) ?? [0, fy])[1]);
+  g.strokeStyle = g.fillStyle = '#ffd34d'; g.lineWidth = 2.5;
+  if (holder !== null) { g.beginPath(); g.arc(lx, ly, size + 3, 0, 7); g.stroke(); }
+  g.beginPath(); g.moveTo(lx, ly); g.lineTo(lx, ly - size * 3.2); g.stroke(); g.beginPath(); g.moveTo(lx, ly - size * 3.2); g.lineTo(lx + size * 1.7, ly - size * 2.5); g.lineTo(lx, ly - size * 1.8); g.fill();
+  // Labels, nudged down where they would overlap.
+  g.font = '12px system-ui,sans-serif'; g.textAlign = 'center'; const used = [];
+  for (const [x, y, name, job] of labels.sort((a, b) => a[1] - b[1])) {
+    const text = job ? `${name} ${job}` : name, half = g.measureText(text).width / 2 + 3; let ty = y + size + 14;
+    while (used.some(u => Math.abs(u[0] - x) < u[2] + half && Math.abs(u[1] - ty) < 14)) ty += 14;
+    used.push([x, ty, half]); g.lineWidth = 3; g.strokeStyle = 'rgba(12,14,20,.85)'; g.strokeText(text, x, ty); g.fillStyle = '#e6e8f0'; g.fillText(text, x, ty);
+  }
+}
+
+const roster = ids.map(id => {
+  const b = document.createElement('button'), dot = document.createElement('i'), name = document.createElement('span'), job = document.createElement('span');
+  dot.style.background = COLORS[R.players[id].team]; name.textContent = R.players[id].name; b.append(dot, name, job);
+  b.onclick = () => { picked = picked === id ? null : id; refresh(); }; $('roster').append(b); return { id, b, job };
+});
+const eventRows = R.events.map(([t, kind, who, other]) => {
+  const b = document.createElement('button'), time = document.createElement('time'), text = document.createElement('span');
+  time.textContent = clockText(t); text.textContent = kind === 'tag' ? `${nameOf(who)} tagged ${nameOf(other)}` : `${nameOf(who)} ${EVENT[kind][1]}`;
+  if (kind !== 'tag') text.style.color = EVENT[kind][0];
+  b.append(time, text); b.onclick = () => { at = Math.max(0, Math.min(last, (t - 1.5) * R.fps)); refresh(); }; $('events').append(b);
+  if (kind !== 'tag') { const m = document.createElement('b'); m.style.left = `${100 * t * R.fps / last}%`; m.style.background = EVENT[kind][0]; $('marks').append(m); }
+  return { t, b };
+});
+function detail() {
+  const box = $('detail'); box.replaceChildren(); const head = document.createElement('h2'); box.append(head);
+  const d = picked && plan(picked, Math.floor(at)), s = picked && state(picked, at);
+  if (!picked) { head.textContent = 'Click a player to see what they are thinking'; return; }
+  head.textContent = R.players[picked].name; if (!s?.[4]) { box.append('Waiting to respawn'); return; } if (!d) return;
+  const table = document.createElement('table'); box.append(table);
+  const row = (a, b, cls) => { const r = table.insertRow(); r.className = cls || ''; r.insertCell().append(a); const c = r.insertCell(); c.append(b); return c; };
+  row('Job', words(d.job)); row('Role', d.role || 'none'); if (d.state) row('Stance', words(d.state)); row('Enemies seen', String(d.sees)); row('Position', `${s[0].toFixed(1)}, ${s[1].toFixed(1)}`); row('Target', d.target.join(', '));
+  const h = document.createElement('h2'); h.textContent = 'Options considered'; h.style.marginTop = '10px'; box.append(h);
+  const t2 = document.createElement('table'); box.append(t2);
+  d.options.forEach(([name, score], i) => { const r = t2.insertRow(); r.className = i ? '' : 'best'; const a = r.insertCell(); a.style.width = '130px'; a.textContent = words(name); const c = r.insertCell(), bar = document.createElement('div'); bar.className = 'bar'; bar.style.width = `${Math.max(2, Math.min(100, score))}%`; c.style.verticalAlign = 'middle'; c.append(bar); const n = r.insertCell(); n.style.textAlign = 'right'; n.style.width = '34px'; n.textContent = score; });
+}
+let sideStamp = 0;
+function refresh(light) {
+  draw(); $('seek').value = at; $('clock').textContent = `${clockText(at / R.fps)} / ${clockText(last / R.fps)}`; $('play').textContent = playing ? 'Pause' : 'Play';
+  if (light && performance.now() - sideStamp < 150) return; sideStamp = performance.now();
+  for (const { id, b, job } of roster) { const s = state(id, at), d = plan(id, Math.floor(at)), alive = !!s?.[4]; b.setAttribute('aria-pressed', picked === id); b.classList.toggle('out', !alive); job.textContent = alive ? (d ? words(d.job) : '') : 'out'; }
+  for (const { t, b } of eventRows) b.classList.toggle('past', t > at / R.fps); detail();
+}
+function tick(t) {
+  if (!playing) return; at += (t - stamp) / 1000 * R.fps * +$('speed').value; stamp = t;
+  if (at >= last) { at = last; playing = false; } refresh(playing); if (playing) requestAnimationFrame(tick);
+}
+function toggle() { playing = !playing; if (playing) { if (at >= last) at = 0; stamp = performance.now(); requestAnimationFrame(tick); } refresh(); }
+$('play').onclick = toggle; $('seek').max = last; $('seek').step = 'any'; $('seek').oninput = e => { at = +e.target.value; refresh(); };
+for (const id of ['plans', 'trails', 'nodes']) $(id).onchange = () => refresh();
+addEventListener('keydown', e => {
+  if (e.target.matches('select')) return;
+  if (e.key === ' ') { e.preventDefault(); if (!e.repeat) toggle(); }
+  const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (step) { e.preventDefault(); playing = false; at = Math.max(0, Math.min(last, Math.round(at) + step * (e.shiftKey ? R.fps : 1))); refresh(); }
+});
+addEventListener('keyup', e => { if (e.key === ' ' && e.target.matches('button,input')) e.preventDefault(); });
+view.addEventListener('wheel', e => { e.preventDefault(); const k = Math.exp(-e.deltaY * 0.0015), z = Math.max(1, Math.min(12, zoom * k)), r = view.getBoundingClientRect(), mx = e.clientX - r.left - r.width / 2, my = e.clientY - r.top - r.height / 2; panX = mx - (mx - panX) * z / zoom; panY = my - (my - panY) * z / zoom; zoom = z; if (z === 1) panX = panY = 0; draw(); }, { passive: false });
+let drag = null;
+view.onpointerdown = e => { drag = [e.clientX, e.clientY, panX, panY, false]; view.setPointerCapture(e.pointerId); };
+view.onpointermove = e => { if (!drag) return; const dx = e.clientX - drag[0], dy = e.clientY - drag[1]; if (Math.hypot(dx, dy) > 4) drag[4] = true; if (drag[4]) { panX = drag[2] + dx; panY = drag[3] + dy; draw(); } };
+view.onpointerup = e => {
+  if (drag && !drag[4]) { const r = view.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top; let best = null, near = 20; for (const id of ids) { const s = state(id, at); if (!s) continue; const d = Math.hypot(X(s[0]) - mx, Y(s[1]) - my); if (d < near) { near = d; best = id; } } picked = best; refresh(); }
+  drag = null;
+};
+document.title = `Bot replay: ${R.title}`; $('title').textContent = R.title; $('about').textContent = R.about;
+$('totals').textContent = [['tag', 'tags'], ['pickup', 'pickups'], ['drop', 'drops'], ['capture', 'captures']].map(([k, n]) => `${R.counts[k] || 0} ${R.counts[k] === 1 ? k : n}`).join(', ');
+const q = new URLSearchParams(location.hash.slice(1)); if (q.has('t')) at = Math.min(last, +q.get('t') * R.fps); if (q.has('player')) picked = ids.find(id => nameOf(id) === q.get('player')) ?? null;
+new ResizeObserver(() => draw()).observe($('stage')); refresh();
+</script>
+</body>
+</html>

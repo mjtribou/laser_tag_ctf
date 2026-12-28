@@ -1,9 +1,14 @@
 # game/nav_grid.py
 from __future__ import annotations
+from collections import Counter
 from dataclasses import dataclass
 from typing import List, Tuple, Optional, Dict
 import heapq
 import math
+
+from .constants import PLAYER_HEIGHT
+
+INF = 10**12
 
 # World is Panda3D: X right, Y forward, Z up.
 # We build a 2D occupancy grid in X–Y, inflating blocks by agent radius.
@@ -83,6 +88,24 @@ def nearest_passable_xy(nav: NavGrid, x: float, y: float, max_radius: int = 8) -
     iy = max(0, min(nav.ny - 1, c0.iy))
     return nav.cell_center(Cell(ix, iy))
 
+def clear_line(nav: NavGrid, start: Tuple[float, float], end: Tuple[float, float], skip: float = 0.8) -> bool:
+    """
+    Returns True if an agent can walk straight from start to end.
+    The first and last ``skip`` metres are not checked, since both agents and
+    corner nodes may legitimately sit right beside a wall.
+    """
+    length = math.hypot(end[0] - start[0], end[1] - start[1])
+    step = nav.cell * 0.25
+    for i in range(int(length / step) + 1):
+        d = i * step
+        if d < skip or d > length - skip:
+            continue
+        t = d / length
+        c = nav.world_to_cell(start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t)
+        if not (nav.in_bounds(c) and nav.passable(c)):
+            return False
+    return True
+
 def _point_inside_inflated_block(x: float, y: float, z: float,
                                  center: Tuple[float, float, float],
                                  size: Tuple[float, float, float],
@@ -96,6 +119,19 @@ def _point_inside_inflated_block(x: float, y: float, z: float,
     return (abs(x - cx) <= hx) and (abs(y - cy) <= hy)
 
 
+def main_floor_height(mapdata, cell: float = 1.0) -> float:
+    """Returns the height most of the map's ground is at: the commonest column top."""
+    tops = {}
+    for b in getattr(mapdata, "blocks", []):
+        (x, y, z), (sx, sy, sz) = b.pos, b.size
+        for ix in range(round((x - sx / 2) / cell), max(round((x + sx / 2) / cell), round((x - sx / 2) / cell) + 1)):
+            for iy in range(round((y - sy / 2) / cell), max(round((y + sy / 2) / cell), round((y - sy / 2) / cell) + 1)):
+                tops[ix, iy] = max(tops.get((ix, iy), -INF), round(z + sz / 2, 3))
+    size_x, size_y = getattr(mapdata, "bounds", (0.0, 0.0))
+    if len(tops) < 0.5 * (size_x / cell) * (size_y / cell):
+        return 0.0  # mostly bare ground
+    return Counter(tops.values()).most_common(1)[0][0]
+
 def build_navgrid(mapdata, cell: float = 1.0, agent_radius: float = 0.38) -> NavGrid:
     # mapdata.bounds = (size_x, size_y_as_world_Y)
     size_x, size_y = mapdata.bounds
@@ -106,34 +142,32 @@ def build_navgrid(mapdata, cell: float = 1.0, agent_radius: float = 0.38) -> Nav
     occ = [[False for _ in range(nx)] for _ in range(ny)]
 
     # Mark blocked cells by rasterizing each block's inflated XY footprint.
-    # Only blocks spanning the player/camera height contribute (sample_z).
-    sample_z = 0.9
+    # Only blocks a player standing on the main floor would bump into contribute.
+    floor = main_floor_height(mapdata, cell)
+    low, high = floor + 0.3, floor + PLAYER_HEIGHT
     inflate = float(agent_radius)
 
-    def to_ix(x: float) -> int:
-        return int(math.floor((x - origin_x) / cell))
-
-    def to_iy(y: float) -> int:
-        return int(math.floor((y - origin_y) / cell))
+    # A cell is blocked if an agent at its centre would overlap the block. One
+    # that only touches it is fine: corner nodes sit exactly that close.
+    def span(low: float, high: float, origin: float, count: int) -> range:
+        first = math.ceil((low - origin) / cell - 0.5 + 1e-6)
+        last = math.floor((high - origin) / cell - 0.5 - 1e-6)
+        return range(max(0, first), min(count - 1, last) + 1)
 
     for b in getattr(mapdata, "blocks", []):
         cx, cy, cz = b.pos
         sx, sy, sz = b.size
         hz = 0.5 * sz
-        if not (cz - hz <= sample_z <= cz + hz):
-            continue  # this stack of cubes does not intersect the play height
+        if cz + hz <= low or cz - hz >= high:
+            continue  # below their feet or above their head
 
         hx = 0.5 * sx + inflate
         hy = 0.5 * sy + inflate
 
-        ix0 = max(0, min(nx - 1, to_ix(cx - hx)))
-        ix1 = max(0, min(nx - 1, to_ix(cx + hx)))
-        iy0 = max(0, min(ny - 1, to_iy(cy - hy)))
-        iy1 = max(0, min(ny - 1, to_iy(cy + hy)))
-
-        for iy in range(iy0, iy1 + 1):
+        columns = span(cx - hx, cx + hx, origin_x, nx)
+        for iy in span(cy - hy, cy + hy, origin_y, ny):
             row = occ[iy]
-            for ix in range(ix0, ix1 + 1):
+            for ix in columns:
                 row[ix] = True
 
     # NEW: add a perimeter ring of blocked cells to prevent paths that "lean" on world edges
@@ -150,8 +184,6 @@ def build_navgrid(mapdata, cell: float = 1.0, agent_radius: float = 0.38) -> Nav
             occ[ny - 1 - k][ix] = True           # top
 
     return NavGrid(nx=nx, ny=ny, cell=cell, origin_x=origin_x, origin_y=origin_y, occ=occ)
-
-INF = 10**12
 
 def dijkstra_field(nav: NavGrid, goals_world: List[Tuple[float, float]]):
     """
