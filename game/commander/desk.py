@@ -11,7 +11,7 @@ from .point_ground import PointGround
 from .point_scripted import POINT_PERSONALITIES, PointCommander
 from .policy import PolicyCommander, learned, load
 from .scripted import PERSONALITIES, ScriptedCommander
-from .situation import Commander, Situation, look
+from .situation import Commander, Situation, look, main_flag
 
 DECIDE_SECONDS = 2.0
 SOONEST = 0.5  # seconds between decisions, however much happens
@@ -44,7 +44,7 @@ def make_commander(name: str, seed: Optional[float] = None, rounds: bool = False
 class CommanderDesk:
     def __init__(self, server: Any, chosen: Optional[Mapping[str, Any]] = None) -> None:
         self._server = server
-        self._rounds = server.mapdata.capture_point is not None
+        self._rounds = bool(server.mapdata.capture_points)
         self._chosen = {team: (chosen or {}).get(side, "none") for team, side in SIDES.items()}
         self.commanders: Dict[int, Optional[Commander]] = {team: None for team in SIDES}
         self.orders: Dict[int, Dict[int, Order]] = {team: {} for team in SIDES}
@@ -91,8 +91,7 @@ class CommanderDesk:
         return now >= self._next[team] or (idle and now >= self._last[team] + SOONEST)
 
     def _notice_flag(self) -> None:
-        flag = next(iter(self._server.gs.flags.values()), None)
-        state = (flag.carried_by, flag.at_base, flag.away_until > 0.0) if flag is not None else None
+        state = [(f.carried_by, f.at_base, f.away_until > 0.0) for f in self._server.gs.flags.values()]
         if state != self._flag_was:
             self._flag_was = state
             for team in SIDES:
@@ -127,10 +126,10 @@ class CommanderDesk:
         from game.bot_ai import believed_carrier_spot, sightings
 
         m = self._server.mapdata
-        flag = next(iter(self._server.gs.flags.values()))
+        flag = main_flag(self._server.gs.flags)
         carrier = self._server.gs.players.get(flag.carried_by) if flag.carried_by is not None else None
         spot = (flag.x, flag.y, flag.z)
         if carrier is not None and carrier.team != team:
-            goal = m.capture_point or (m.blue_base if team == TEAM_RED else m.red_base)
-            spot = believed_carrier_spot(team, carrier, self._server.nav, goal, now)
+            goals = m.capture_points or [m.blue_base if team == TEAM_RED else m.red_base]
+            spot = believed_carrier_spot(team, carrier, self._server.nav, goals, now)
         return look(self._server, team, self.ground, now, self.orders[team], sightings(team), spot, self.time_left)

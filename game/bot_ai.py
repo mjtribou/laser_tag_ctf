@@ -98,18 +98,24 @@ def forget_all_enemies() -> None:
     _CARRIER_SEEN.clear()
 
 
+def report_carrier(team: int, carrier: Any, now: float) -> None:
+    """Tell a team where an enemy with a flag is."""
+    _CARRIER_SEEN[team] = (carrier.pid, (carrier.x, carrier.y, carrier.z), now)
+
+
 def sightings(team: int) -> Dict[int, Tuple[Tuple[float, float, float], float]]:
     """Return where and when a team last saw each enemy it still remembers."""
     return _ENEMY_MEMORY.get(team, {})
 
 
 def believed_carrier_spot(
-    team: int, carrier: Any, nav: Optional[SurfaceNav], their_base: Sequence[float], now: float
+    team: int, carrier: Any, nav: Optional[SurfaceNav], goals: Sequence[Sequence[float]], now: float
 ) -> Tuple[float, float, float]:
     """Return where a team believes an enemy flag carrier is.
 
     That is where someone last saw them, or where the flag was taken, moved
-    along the way to their base for the time since.
+    along the way to where they want it for the time since. If there are more
+    places for that, the nearest is the best guess.
     """
     seen = _CARRIER_SEEN.get(team)
     if seen is None or seen[0] != carrier.pid:
@@ -119,7 +125,7 @@ def believed_carrier_spot(
     if run < 1.0 or nav is None:
         return spot
     here = (spot[0], spot[1], spot[2] - 0.5 * PLAYER_HEIGHT)
-    for step in nav.route(here, their_base):
+    for step in nav.route(here, min(goals, key=lambda goal: math.dist(goal, here))):
         leg = math.dist(here, step.pos)
         if leg >= run:
             t = run / leg
@@ -288,12 +294,18 @@ class BotContext:
 
     @property
     def goal(self) -> Tuple[float, float, float]:
-        """Where this team takes the flag: the capture point if there is one, or else its base."""
-        return getattr(self.mapdata, "capture_point", None) or self.base_pos
+        """Where this team takes the flag: the nearest capture point if there are any, or else its base."""
+        points = getattr(self.mapdata, "capture_points", None)
+        return min(points, key=lambda p: math.dist(p[:2], (self.me.x, self.me.y))) if points else self.base_pos
 
     @property
-    def their_goal(self) -> Tuple[float, float, float]:
-        return getattr(self.mapdata, "capture_point", None) or self.enemy_base
+    def their_goals(self) -> Sequence[Tuple[float, float, float]]:
+        """Where the other team can take a flag."""
+        return getattr(self.mapdata, "capture_points", None) or [self.enemy_base]
+
+    def their_goal(self, carrier: Sequence[float]) -> Tuple[float, float, float]:
+        """Guess where an enemy who has a flag here will take it."""
+        return min(self.their_goals, key=lambda p: math.dist(p[:2], carrier[:2]))
 
     @property
     def nav_index(self) -> Optional[NavGraphIndex]:
@@ -366,9 +378,19 @@ class BotContext:
             if player.team != self.team:
                 yield player
 
-    def objective_flag(self):
-        """Return the flag this team wants: the neutral one, or else the enemy's."""
+    def objective_flag(self, end: Optional[int] = None):
+        """Return the flag this team wants: the neutral one, or else the enemy's.
+
+        If there are several neutral ones, that is the one being carried, or else the one that belongs at an end.
+        """
         flag = self.gs.flags.get(TEAM_NEUTRAL)
+        others = [f for key, f in self.gs.flags.items() if key > TEAM_NEUTRAL]
+        if others:
+            every = [flag, *others]
+            carried = next((f for f in every if f.carried_by is not None), None)
+            if carried is not None or end is not None:
+                return carried or every[end]
+            return min(every, key=lambda f: math.dist((f.x, f.y), (self.me.x, self.me.y)))
         if flag is None:
             flag = self.gs.flags.get(TEAM_BLUE if self.team == TEAM_RED else TEAM_RED)
         return flag
@@ -672,7 +694,7 @@ class AStarBotBrain:
                 self._seen_parts[enemy.pid] = part
                 self._remember_enemy(enemy, now)
                 if getattr(enemy, "carrying_flag", None) is not None:
-                    _CARRIER_SEEN[self.team] = (enemy.pid, (enemy.x, enemy.y, enemy.z), now)
+                    report_carrier(self.team, enemy, now)
         return tuple(gs.players[pid] for pid in self._seen_parts)
 
     def _noticed(self, me, enemy, part, now: float) -> bool:
@@ -689,7 +711,7 @@ class AStarBotBrain:
         return now - since >= needed
 
     def _carrier_spot(self, ctx: BotContext, carrier) -> Tuple[float, float, float]:
-        return believed_carrier_spot(self.team, carrier, self.mover.nav, ctx.their_goal, ctx.now)
+        return believed_carrier_spot(self.team, carrier, self.mover.nav, ctx.their_goals, ctx.now)
 
     def _nearest_enemy(
         self,
@@ -741,7 +763,9 @@ class AStarBotBrain:
         self.order, self._order_turn, self._ground = order, turn, ground
 
     def _follow_order(self, ctx: BotContext) -> BotDecision:
-        order, me, flag = self.order, ctx.me, ctx.objective_flag()
+        order, me = self.order, ctx.me
+        end = self._ground.end_of(order.place)  # where there are two flags
+        flag = ctx.objective_flag(end)
         self._steady = False
         self.mover.prefer((1 - order.lane) * self._ground.side(self.team))
         carrier = ctx.gs.players.get(flag.carried_by) if flag is not None and flag.carried_by is not None else None
@@ -762,23 +786,35 @@ class AStarBotBrain:
             if lead is not None:
                 return self._as_ordered("escort_carrier", self._beside(ctx, lead))
         if carrier is not None and carrier.team != self.team:
-            meet = self._intercept_point(me, self._carrier_spot(ctx, carrier), ctx.their_goal, self.mover.nav)
+            spot = self._carrier_spot(ctx, carrier)
+            goal = ctx.their_goal(spot) if end is None else ctx.mapdata.capture_points[end]
+            meet = self._intercept_point(me, spot, goal, self.mover.nav)
             return self._as_ordered("chase_carrier", meet, rush=True)
         known = self._last_known_enemy(ctx.now)
         if known is not None:
             return self._as_ordered("hunt_enemy", known[0], focus=known[0])
         return self._as_ordered("guard_flag", self._shifted((flag.x, flag.y, flag.z), ctx.enemy_base, ESCORT_GAP))
 
+    def _bound_for(self, ctx: BotContext, mate) -> Optional[int]:
+        """Return which capture point a teammate with a flag is taking it to, as far as anyone can tell."""
+        order = getattr(ctx.gs, "order_of", lambda pid: None)(mate.pid) if mate.pid != ctx.me.pid else self.order
+        end = self._ground.end_of(order.place) if order is not None else None
+        points = getattr(ctx.mapdata, "capture_points", None)
+        if end is None and points:
+            end = min(range(len(points)), key=lambda i: math.dist(points[i][:2], (mate.x, mate.y)))
+        return end
+
     def _carry_it(self, ctx: BotContext) -> BotDecision:
-        if getattr(ctx.mapdata, "capture_point", None) is None:
+        end = self._bound_for(ctx, ctx.me)
+        if end is None:
             return self._as_ordered("return_flag", ctx.goal, rush=True)
-        spot = self._ground.holding(self.team)
+        spot = self._ground.holding(self.team, end)
         if math.dist((ctx.me.x, ctx.me.y), spot[:2]) > 1.0:
             return self._as_ordered("return_flag", spot, rush=True)
         # Stay on the point until the round is won, low, and with an eye on the ways in.
         self._steady = True
-        ways_in = self._ground.ways_in(self.team)
-        eye = ways_in[int(ctx.now / 1.6) % len(ways_in)]
+        ways_in = self._ground.ways_in(self.team, end)
+        eye = ways_in[int(ctx.now / 1.6) % len(ways_in)] if ways_in else None
         decision = BotDecision("hold_point", 100.0, spot, focus=eye,
                                metadata={"tactic": "hold", "order": self._ground.tell(self.order)})
         decision.crouch = True
@@ -814,7 +850,8 @@ class AStarBotBrain:
     def _beside(self, ctx: BotContext, lead) -> Tuple[float, float, float]:
         """Return this escort's own place around whoever it protects."""
         ahead, left = ESCORT_PLACES[self._order_turn % len(ESCORT_PLACES)]
-        home = ctx.goal if lead.carrying_flag is not None else ctx.enemy_base
+        end = self._bound_for(ctx, lead)
+        home = ctx.enemy_base if lead.carrying_flag is None else ctx.goal if end is None else ctx.mapdata.capture_points[end]
         dx, dy = home[0] - lead.x, home[1] - lead.y
         away = math.hypot(dx, dy) or 1.0
         dx, dy = dx / away, dy / away
@@ -828,7 +865,8 @@ class AStarBotBrain:
         if spot not in self._outlooks:
             eye = eye_of(SimpleNamespace(x=spot[0], y=spot[1], z=ctx.me.z))
             clear = self._clear_view(ctx.mapdata)
-            x, y, z = getattr(ctx.mapdata, "neutral_flag_stand", None) or ctx.enemy_base
+            stands = getattr(ctx.mapdata, "flag_stands", None) or [getattr(ctx.mapdata, "neutral_flag_stand", None) or ctx.enemy_base]
+            x, y, z = min(stands, key=lambda s: math.dist(s, spot))
             flag = (x, y, z + 1.0)
             self._outlooks[spot] = flag if clear(eye, flag) else best_outlook(eye, flag, clear)
         return self._outlooks[spot]
@@ -911,7 +949,7 @@ class AStarBotBrain:
             behind = self._shifted(spot, ctx.enemy_base, ESCORT_GAP)
             return self._flag_job(ctx, "escort_carrier", 85.0, spot, behind, FLAG_ESCORTS, exclude=carrier.pid)
         spot = self._carrier_spot(ctx, carrier)
-        meet = self._intercept_point(ctx.me, spot, ctx.their_goal, self.mover.nav)
+        meet = self._intercept_point(ctx.me, spot, ctx.their_goal(spot), self.mover.nav)
         return self._flag_job(ctx, "chase_carrier", 88.0, spot, meet, FLAG_CHASERS)
 
     def _where_to_get(self, ctx: BotContext, flag, turn: int) -> Tuple[float, float, float]:

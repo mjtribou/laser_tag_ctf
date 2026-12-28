@@ -153,14 +153,10 @@ class LaserTagServer:
             collider_mode = "aabb"
         self._character_collider = collider_mode
 
-        # Flag seeds: neutral center flag by default
-        cx, cy, cz = getattr(self.mapdata, "neutral_flag_stand", (0.0, 0.0, 0.0))
+        # One neutral flag in the middle, or several in arenas for rounds
+        stands = getattr(self.mapdata, "flag_stands", None) or [getattr(self.mapdata, "neutral_flag_stand", (0.0, 0.0, 0.0))]
         self._flag_initial = {
-            TEAM_NEUTRAL: {
-                "position": (cx, cy, cz),
-                "at_base": True,
-                "carried_by": None,
-            }
+            TEAM_NEUTRAL + i: {"position": tuple(stand), "at_base": True, "carried_by": None} for i, stand in enumerate(stands)
         }
         # Legacy views backed by ECS components
         self.player_views: Dict[int, PlayerView] = {}
@@ -242,7 +238,7 @@ class LaserTagServer:
         mode_cls: Type[GameMode]
         if isinstance(mode_spec, str) and mode_spec.strip():
             mode_cls = self._resolve_game_mode_class(mode_spec.strip())
-        elif self.mapdata.capture_point is not None:  # the arena decides
+        elif self.mapdata.capture_points:  # the arena decides
             mode_cls = CapturePointMode
         else:
             mode_cls = NeutralFlagGameMode
@@ -546,7 +542,9 @@ class LaserTagServer:
             return self.mapdata.red_flag_stand
         if fl.team == TEAM_BLUE:
             return self.mapdata.blue_flag_stand
-        # Neutral / single-flag
+        stands = getattr(self.mapdata, "flag_stands", None)
+        if stands:
+            return stands[fl.team - TEAM_NEUTRAL]
         return getattr(self.mapdata, "neutral_flag_stand", (0.0, 0.0, 0.0))
 
     def run_from_base(self) -> float:
@@ -1401,8 +1399,10 @@ class LaserTagServer:
         # Grenades use the updated game state
         self._update_grenades()
 
-        # Interactions
-        for pid, p in self.gs.players.items():
+        # Interactions. If two reach for a flag at the same moment, chance decides.
+        everyone = list(self.gs.players.values())
+        random.shuffle(everyone)
+        for p in everyone:
             if not p.alive:
                 continue
             # Auto-pickup/return flags when close; no keypress required

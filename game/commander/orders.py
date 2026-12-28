@@ -148,6 +148,11 @@ class Ground:
         return None
 
     @staticmethod
+    def end_of(place: int) -> Optional[int]:
+        """Return which of two flags and capture points a place belongs to. There is only one flag here."""
+        return None
+
+    @staticmethod
     def tell(order: Order) -> str:
         """Put an order in words."""
         return str(order)

@@ -59,6 +59,8 @@ class Situation:
     time_left: float = 1.0  # share of the match, or of the round; always 1 if there is no limit
     round: int = 0  # in modes that have them
     capture_in: Optional[float] = None  # seconds until whoever has the flag wins the round, if they are on the point
+    capture_at: Optional[int] = None  # and which capture point that is
+    flags: Tuple[Tuple[FlagState, Point], ...] = ()  # each of them; ``flag`` is the one carried or else one lying about
     mates: Tuple[Mate, ...] = ()
     enemies: Tuple[Enemy, ...] = ()
 
@@ -103,6 +105,12 @@ class Commander(Protocol):
         ...
 
 
+def main_flag(flags: Mapping[int, Any]) -> Any:
+    """Return the flag that matters most: the one carried, or else one lying about, or else the first."""
+    every = list(flags.values())
+    return next((f for f in every if f.carried_by is not None), None) or next((f for f in every if not f.at_base), None) or every[0]
+
+
 def look(
     server: Any, team: int, ground: Ground, now: float, orders: Mapping[int, Order],
     sightings: Mapping[int, Tuple[Point, float]], carrier_at: Point, time_left: float = 1.0,
@@ -128,12 +136,14 @@ def look(
             enemies.append(Enemy(
                 pid, bool(p.alive), ours(*where) if where is not None and p.alive else None, now - when, p.carrying_flag is not None,
             ))
-    flag = next(iter(server.gs.flags.values()))
-    holder = server.gs.players.get(flag.carried_by) if flag.carried_by is not None else None
-    if holder is not None:
-        state = FlagState.OURS if holder.team == team else FlagState.THEIRS
-    else:
-        state = FlagState.HOME if flag.at_base else FlagState.LOOSE
+    def state_of(f: Any) -> FlagState:
+        holder = server.gs.players.get(f.carried_by) if f.carried_by is not None else None
+        if holder is not None:
+            return FlagState.OURS if holder.team == team else FlagState.THEIRS
+        return FlagState.HOME if f.at_base else FlagState.LOOSE
+
+    flag = main_flag(server.gs.flags)
+    state = state_of(flag)
     at = carrier_at if state is FlagState.THEIRS else (flag.x, flag.y, flag.z)
     returns_in = 0.0
     if state is FlagState.LOOSE and flag.dropped_at_time > 0.0:
@@ -149,5 +159,7 @@ def look(
         now, team, ground, state, ours(*at), returns_in,
         (server.gs.teams[team].captures, server.gs.teams[other].captures),
         int(server.cfg["server"].get("captures_to_win", 3)), time_left,
-        rounds.get("round", 0), capture["seconds"] if capture else None, tuple(mates), tuple(enemies),
+        rounds.get("round", 0), capture["seconds"] if capture else None, capture["point"] if capture else None,
+        tuple((state_of(f), ours(*(at if f is flag else (f.x, f.y, f.z)))) for f in server.gs.flags.values()),
+        tuple(mates), tuple(enemies),
     )

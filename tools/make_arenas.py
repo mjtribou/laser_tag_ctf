@@ -6,7 +6,7 @@
 
 Each arena is a function that places blocks on a 1 m grid. Everything is added
 twice, so both teams get the same arena: the second time turned half way around,
-or as a mirror image if it has a capture point, which both teams share.
+or as a mirror image if it has capture points, which both teams share.
 Red is on the left (negative x). Heights are floor levels: a block from z=0 to
 z=1 is stood on at 1. What players can do, for spacing things out:
   - hop up 1 block, and jump gaps of up to 3 empty blocks
@@ -19,8 +19,9 @@ import math
 import random
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -37,27 +38,39 @@ NAV_NODES = 110  # tactical points for the bots
 
 
 class Arena:
-    def __init__(self, name: str, about: str, base: Tuple[float, float, float], flag: Tuple[float, float, float], reach: int = 50, nav_nodes: int = NAV_NODES,
+    def __init__(self, name: str, about: str, base: Tuple[float, float, float], flag: Tuple[float, float, float] = (0, 0, 0), reach: int = 50, nav_nodes: int = NAV_NODES,
                  path: Sequence[Tuple[float, float]] = (), path_width: float = 0.0,
-                 point: Optional[Tuple[float, float, float]] = None) -> None:
-        self.name, self.about, self.base, self.flag = name, about, base, flag
-        self.reach, self.across = reach, 70 if point else 50  # how far from the middle ``where`` looks
+                 flags: Sequence[Tuple[float, float, float]] = (), points: Sequence[Tuple[float, float, float]] = ()) -> None:
+        self.name, self.about, self.base, self.flag = name, about, base, flags[0] if flags else flag
+        self.reach, self.across = reach, 70 if points else 50  # how far from the middle ``where`` looks
         self.nav_nodes = nav_nodes
         self.path, self.path_width = list(path), path_width  # for an arena that bends; the width is half of it
-        self.point = point  # where to bring the flag, in an arena for rounds
-        if point:
-            self.path = [flag[:2], point[:2]]  # so that the side ways are round our side and round theirs
-        self.flip = 1 if point else -1  # what happens to y on the other side
+        self.flags, self.points = list(flags), list(points)  # in an arena for rounds
+        if points:
+            self.path = [p[:2] for p in points]  # so that the side ways are round our side and round theirs
+        self.flip = 1 if points else -1  # what happens to y on the other side
+        self.up = 1  # or -1 while drawing something upside down
+        self.inside: Set[Tuple[int, int]] = set()  # columns with a floor, for ``walls``
         self.cells: Dict[Tuple[int, int, int], int] = {}
         self.pads: List[dict] = []
         self.portals: List[dict] = []
 
     def _other(self, x: int, y: int) -> Tuple[int, int]:
         """Return the matching column on the other team's side."""
-        return -1 - x, y if self.point else -1 - y
+        return -1 - x, y if self.points else -1 - y
+
+    @contextmanager
+    def drawn(self, up: int) -> Iterator[None]:
+        """While this lasts, everything is placed as given if ``up`` is 1, or with north and south swapped if it is -1."""
+        before, self.up = self.up, up
+        try:
+            yield
+        finally:
+            self.up = before
 
     # ---------- Blocks ----------
     def _put(self, x: int, y: int, z: int, look) -> None:
+        y = y if self.up > 0 else -1 - y
         for cell in ((x, y, z), (*self._other(x, y), z)):
             if look is None:
                 self.cells.pop(cell, None)
@@ -99,15 +112,22 @@ class Arena:
                 cx, cy = x + dx * i + abs(dy) * w, y + dy * i + abs(dx) * w
                 self.box(cx, cx + 1, cy, cy + 1, z, z + i // depth + 1, look)
 
-    def rooms(self, areas: Sequence[Tuple[int, int, int, int]], height: int, look=PANEL, also: Optional[Callable[[float, float], bool]] = None) -> None:
-        """Lay a floor over rectangles (x0, x1, y0, y1) that run into each other, with a wall around them all.
+    def rooms(self, areas: Sequence[Tuple[int, int, int, int]], height: int, look=PANEL) -> None:
+        """Lay a floor over rectangles (x0, x1, y0, y1) that run into each other, with a wall around them all."""
+        self.floor(areas)
+        self.walls(height, look)
 
-        ``also`` tells of any other column whether its middle is inside.
-        """
+    def floor(self, areas: Sequence[Tuple[int, int, int, int]], also: Optional[Callable[[float, float], bool]] = None) -> None:
+        """Add rectangles to the floor. ``also`` tells of any other column whether its middle is part of it."""
         inside = {(x, y) for x0, x1, y0, y1 in areas for x in range(x0, x1) for y in range(y0, y1)}
         if also:
             inside |= {(x, y) for x in range(-self.reach, self.reach) for y in range(-self.across, self.across) if also(x + 0.5, y + 0.5)}
-        inside |= {self._other(x, y) for x, y in inside}
+        inside = {(x, y if self.up > 0 else -1 - y) for x, y in inside}
+        self.inside |= inside | {self._other(x, y) for x, y in inside}
+
+    def walls(self, height: int, look=PANEL) -> None:
+        """Lay the floor, and put a wall around it all."""
+        inside = self.inside
         for x, y in inside:
             for z in (-2, -1):
                 self._put(x, y, z, FLOOR)
@@ -117,6 +137,7 @@ class Arena:
 
     # ---------- Features ----------
     def pad(self, x: int, y: int, z: int, speed: float) -> None:
+        y = y if self.up > 0 else -1 - y
         for px, py in {(x + 0.5, y + 0.5): None, (-x - 0.5, self.flip * (y + 0.5)): None}:
             self.pads.append({"pos": [px, py, z], "speed": speed})
 
@@ -140,7 +161,7 @@ class Arena:
             "version": 1, "name": self.name, "about": self.about, "bounds": reach, "cube_size": 1, "agent_radius": 0.5,
             "red_base": [bx, by, bz], "blue_base": [-bx, self.flip * by, bz], "neutral_flag_stand": list(self.flag),
             "pads": self.pads, "portals": self.portals, "blocks": blocks,
-            **({"capture_point": list(self.point)} if self.point else {}),
+            **({"flag_stands": [list(p) for p in self.flags], "capture_points": [list(p) for p in self.points]} if self.points else {}),
             **({"path": {"points": [list(p) for p in self.path], "half_width": self.path_width}} if self.path else {}),
         }
 
@@ -563,59 +584,146 @@ def dockyard() -> Arena:
 
 
 # ---------- Arenas for rounds: one flag, one capture point ----------
-def crossroads() -> Arena:
-    """The teams start at the ends of one street, with the flag and the capture point at the ends of the other."""
-    a = Arena(
-        "Crossroads",
-        "Four streets and a tower where they meet. The flag is at the end of one, and the only place to take it is at the end of the other.",
-        base=(-48, 0, 0), flag=(0, 47, 1), point=(0, -48, 1), reach=60, nav_nodes=220, path_width=46,
-    )
-    a.rooms([
-        (-56, -8, -11, 12), (-14, 14, -14, 15),  # a team's street, and the crossing
-        (-10, 10, 10, 38), (-14, 14, 34, 57),  # to the flag
-        (-10, 10, -38, -10), (-17, 17, -59, -34),  # to the capture point
-        (-37, -29, 8, 46), (-37, -10, 39, 46),  # the alley from a base to the flag
-        (-37, -29, -47, -8), (-37, -13, -47, -40),  # and to the capture point
-        (-26, -22, -30, -8), (-26, -8, -30, -25),  # a short cut into the side of the last street
-    ], 6)
-    # The street from the base: a gate, and things to hide behind
-    a.box(-44, -43, -10, 11, 0, 4, TECH)
-    for y0, y1 in ((-8, -4), (-1, 3), (6, 10)):
-        a.box(-44, -43, y0, y1, 0, 3, None)
-    a.box(-27, -26, -4, 5, 0, 4, PANEL)
-    a.box(-20, -19, 3, 11, 0, 3, TECH)
-    a.box(-16, -15, -10, -3, 0, 3, PANEL)
-    a.box(-22, -20, -7, -5, 0, 2, CRATE)
-    a.box(-35, -33, 3, 5, 0, 2, CRATE)
-    a.box(-38, -36, -6, -4, 0, 1, CRATE)
-    # The crossing: a tower to look down from, reached by pads that everyone can see
-    a.box(-3, 3, -3, 4, 0, 5, TECH)
-    a.box(-3, -2, -3, 4, 5, 6, CRATE)
-    a.box(-3, -2, -1, 2, 5, 6, None)
-    a.pad(-6, 0, 0, 13)
-    a.box(-12, -10, 9, 11, 0, 2, CRATE)
-    a.box(-12, -10, -10, -8, 0, 2, CRATE)
-    # To the flag: staggered walls, so nobody sees all the way
-    a.box(-9, -2, 21, 22, 0, 4, PANEL)
-    a.box(-3, 3, 28, 29, 0, 3, TECH)
-    a.box(-9, -7, 31, 33, 0, 2, CRATE)
-    a.disc(0, 47, 0, 2.5, 0, 1, TECH)
-    a.box(-7, -5, 42, 45, 0, 2, CRATE)
-    a.box(-6, -2, 52, 53, 0, 3, PANEL)
-    a.box(-22, -20, 41, 43, 0, 2, CRATE)
-    a.box(-36, -32, 29, 30, 0, 3, PANEL)  # the alley bends round these
-    a.box(-34, -30, 21, 22, 0, 3, PANEL)
-    # To the capture point
-    a.box(-9, -4, -20, -19, 0, 3, PANEL)
-    a.box(-5, 5, -27, -26, 0, 4, TECH)
-    a.box(-16, -5, -37, -36, 0, 4, PANEL)  # the front way in is between these
-    # Its hall: open in front, a door on each side, and a gallery at the back
+# ---------- Arenas for rounds ----------
+# The teams start at the west and east ends of a street. North and south of its middle are the two flags,
+# and beyond each a hall with a capture point. A hall is drawn as the one in the south.
+Hall = Callable[[Arena], Iterator[None]]  # lays its floor, and once the walls are up puts things in it
+POINT_Y, FLAG_Y = 48, 17  # metres from the middle of the arena
+
+
+def round_arena(name: str, about: str, middle: Hall, north: Hall, south: Hall) -> Arena:
+    a = Arena(name, about, base=(-46, 0, 0), flags=[(0, FLAG_Y, 1), (0, -FLAG_Y, 1)], points=[(0, POINT_Y, 1), (0, -POINT_Y, 1)],
+              reach=60, nav_nodes=280, path_width=44)
+    parts = []
+    for hall, side in ((middle, 1), (north, -1), (south, 1)):
+        with a.drawn(side):
+            parts.append((hall(a), side))
+            next(parts[-1][0])
+    a.walls(6)
+    for part, side in parts:
+        with a.drawn(side):
+            next(part, None)
+    return a
+
+
+def _streets(a: Arena) -> None:
+    """Lay the street from a base, the square in the middle, and the ways from both to a hall at each end."""
+    a.floor([
+        (-54, -8, -10, 10), (-14, 14, -25, 25),
+        (-37, -29, -36, 36), (-25, -18, -30, 30),  # round our side, and between that and the square
+        (-8, 8, -36, 36),  # straight on from the flags
+    ])
+
+
+def _gate(a: Arena) -> None:
+    """Things to hide behind in front of a base, and on the ways out of the street."""
+    a.box(-42, -41, -9, 9, 0, 4, TECH)
+    for y0, y1 in ((-8, -5), (-1, 1), (5, 8)):
+        a.box(-42, -41, y0, y1, 0, 3, None)
+    for side in (1, -1):
+        with a.drawn(side):
+            a.disc(0, -FLAG_Y, 0, 2.5, 0, 1, TECH)
+            a.box(-36, -32, -17, -16, 0, 3, PANEL)  # the way round bends between these
+            a.box(-34, -30, -26, -25, 0, 3, PANEL)
+            a.box(-1, 0, -13, -5, 0, 6, TECH)  # nobody sees across the square before they get to a flag
+
+
+def square_block(a: Arena) -> Iterator[None]:
+    """A tower to look down from, reached by pads that everyone can see."""
+    _streets(a)
+    yield
+    _gate(a)
+    a.box(-6, 6, -6, 6, 0, 5, TECH)
+    a.box(-6, -5, -6, 6, 5, 6, CRATE)
+    a.box(-6, -5, -2, 2, 5, 6, None)
+    a.pad(-9, 0, 0, 13)
+    for side in (1, -1):
+        with a.drawn(side):
+            a.box(-14, -9, -11, -10, 0, 3, PANEL)
+            a.box(-4, 4, -24, -23, 0, 6, PANEL)
+            a.box(-7, -5, -19, -16, 0, 2, CRATE)
+            a.box(-24, -21, -18, -17, 0, 3, PANEL)
+            a.box(-22, -19, -26, -25, 0, 3, PANEL)
+    a.box(-30, -29, -4, 4, 0, 4, PANEL)
+    a.box(-21, -20, 1, 9, 0, 3, TECH)
+    a.box(-18, -17, -9, -2, 0, 3, PANEL)
+    a.box(-36, -34, 3, 5, 0, 2, CRATE)
+
+
+def square_drum(a: Arena) -> Iterator[None]:
+    """A great drum with a way through it."""
+    _streets(a)
+    yield
+    _gate(a)
+    a.disc(0, 0, 0, 7.3, 0, 5, TECH)
+    a.box(-8, 0, -1, 1, 0, 3, None)
+    a.box(-3, 0, -3, 3, 0, 3, None)
+    a.box(-1, 0, -1, 1, 0, 3, PANEL)
+    for side in (1, -1):
+        with a.drawn(side):
+            a.disc(-10.5, -10.5, 0, 1.6, 0, 3, CRATE)
+            a.where(lambda x, y: 6.2 <= math.hypot(x, y + FLAG_Y) < 7.3 and abs(x) < 4.6 and y < -FLAG_Y, 0, 5, PANEL)
+            a.box(-24, -21, -24, -23, 0, 3, PANEL)
+            a.box(-7, -6, -19, -15, 0, 2, CRATE)
+            a.box(-22, -19, -14, -13, 0, 3, PANEL)
+    a.box(-28, -27, -9, 1, 0, 3, PANEL)
+    a.box(-22, -21, -1, 9, 0, 3, TECH)
+    a.box(-16, -15, -6, -2, 0, 3, CRATE)
+    a.box(-36, -34, -5, -3, 0, 2, CRATE)
+
+
+def square_terrace(a: Arena) -> Iterator[None]:
+    """A terrace over the square: walk up, and choose a side to jump down on."""
+    _streets(a)
+    yield
+    _gate(a)
+    a.box(-13, 0, -5, 5, 0, 3, PANEL)
+    a.stairs(-19, -3, 1, 0, 6, 0, 3)
+    for side in (1, -1):
+        with a.drawn(side):
+            a.box(-9, -4, -5, -4, 3, 4, CRATE)
+            a.box(-14, -8, -12, -11, 0, 3, PANEL)
+            a.box(-4, 0, -24, -23, 0, 6, PANEL)
+            a.box(-7, -5, -18, -15, 0, 2, CRATE)
+            a.box(-24, -21, -20, -19, 0, 3, PANEL)
+            a.box(-22, -19, -14, -13, 0, 3, PANEL)
+    a.box(-1, 0, -5, 5, 3, 6, TECH)
+    a.box(-3, -1, -2, 2, 3, 5, TECH)
+    a.box(-29, -28, -5, 5, 0, 4, TECH)
+    a.box(-24, -22, 6, 9, 0, 3, CRATE)
+    a.box(-24, -22, -9, -6, 0, 3, CRATE)
+
+
+def square_stacks(a: Arena) -> Iterator[None]:
+    """Containers, with gaps between them that never line up."""
+    _streets(a)
+    yield
+    _gate(a)
+    for x0, x1, y0, y1, look in (
+        (-3, 3, -2, 2, TECH), (-12, -5, 3, 6, CRATE), (-12, -5, -6, -3, PANEL), (-3, 3, 8, 10, PANEL), (-3, 3, -10, -8, CRATE),
+        (-35, -24, 0, 1, PANEL), (-28, -26, 4, 10, CRATE), (-28, -26, -10, -5, TECH), (-20, -17, -7, -1, CRATE), (-20, -17, 2, 8, TECH),
+    ):
+        a.box(x0, x1, y0, y1, 0, 3, look)
+    for side in (1, -1):
+        with a.drawn(side):
+            a.box(-9, -6, -20, -14, 0, 3, CRATE)
+            a.box(-4, 4, -25, -23, 0, 6, TECH)
+            a.box(-24, -21, -15, -13, 0, 3, TECH)
+            a.box(-14, -11, -13, -11, 0, 3, PANEL)
+            a.box(-23, -20, -22, -20, 0, 3, CRATE)
+
+
+def gallery(a: Arena) -> Iterator[None]:
+    """Open in front, a door on each side, and a gallery at the back."""
+    a.floor([(-17, 17, -59, -35), (-37, -13, -47, -40), (-37, -29, -47, -30), (-25, -10, -36, -29)])
+    yield
+    a.box(-16, -5, -38, -37, 0, 4, PANEL)  # the front way in is between these
     a.disc(0, -48, 0, 3.6, 0, 1, TECH)
+    a.box(-5, -4, -51, -47, 0, 4, PANEL)  # shields close around the point
+    a.box(-2, 2, -44, -43, 0, 3, PANEL)
     a.box(-9, -7, -46, -43, 0, 2, CRATE)
     a.box(-6, -4, -42, -40, 0, 2, CRATE)
     a.box(-12, -8, -53, -52, 0, 3, PANEL)
-    a.box(-5, -4, -51, -47, 0, 4, PANEL)  # shields close around the point
-    a.box(-2, 2, -44, -43, 0, 3, PANEL)
     a.box(-16, 0, -58, -55, 2, 3, FLOOR)
     a.box(-11, -10, -56, -55, 0, 2, TECH)
     a.box(-5, -4, -56, -55, 0, 2, TECH)
@@ -623,189 +731,99 @@ def crossroads() -> Arena:
     a.box(-3, 0, -56, -55, 3, 4, CRATE)
     a.stairs(-16, -51, 0, -1, 3, 0, 2)
     a.box(-28, -26, -45, -43, 0, 2, CRATE)
-    a.box(-36, -32, -30, -29, 0, 3, PANEL)
-    a.box(-34, -30, -21, -20, 0, 3, PANEL)
-    return a
+
+
+def rotunda(a: Arena) -> Iterator[None]:
+    """A round hall with six doors, a corridor all the way round it, and the point around a pillar in the middle."""
+    def away(x: float, y: float) -> float:
+        return math.hypot(x, y + 48)
+
+    def direction(turn: float) -> Tuple[float, float]:
+        return math.cos(math.radians(turn)), math.sin(math.radians(turn))
+
+    a.floor([(-37, -29, -64, -30), (-37, -12, -64, -57), (-25, -15, -44, -29)], also=lambda x, y: away(x, y) < 20)
+    yield
+    a.where(lambda x, y: 11 <= away(x, y) < 12.2, 0, 5, PANEL)
+    for turn in (90, 150, 210, 270):  # its doors, and those opposite
+        x, y = direction(turn)
+        a.where(lambda u, v: abs(u * y - (v + 48) * x) < 2.1 and u * x + (v + 48) * y > 5 and away(u, v) < 13, 0, 4, None)
+    for turn, r0, r1 in ((120, 12, 15.6), (180, 15.4, 19.5), (240, 12, 15.6)):  # nobody sees far along the corridor
+        x, y = direction(turn)
+        a.line(x * r0, y * r0 - 48, x * r1, y * r1 - 48, 1.6, 0, 4, TECH)
+    a.disc(0, -48, 0, 3.8, 0, 1, TECH)
+    a.box(-1, 1, -49, -47, 0, 6, PANEL)
+    for turn, height in ((120, 3), (240, 3), (180, 2)):
+        x, y = direction(turn)
+        a.disc(7.4 * x, 7.4 * y - 48, 0, 1.3, 0, height, CRATE)
+    a.box(-36, -32, -40, -39, 0, 3, PANEL)
+    a.box(-34, -30, -51, -50, 0, 3, PANEL)
+
+
+def pit(a: Arena) -> Iterator[None]:
+    """A balcony all round, with tunnels under it to the point at the bottom."""
+    a.floor([(-20, 20, -67, -29), (-25, -18, -38, -28), (-39, -29, -60, -30), (-39, -18, -60, -52)])
+    yield
+    a.box(-19, 0, -35, -30, 0, 4, PANEL)
+    a.box(-19, -13, -66, -30, 0, 4, PANEL)
+    a.box(-19, 0, -66, -61, 0, 4, PANEL)
+    a.box(-3, 0, -35, -29, 0, 3, None)  # from the flag
+    a.box(-20, -13, -58, -54, 0, 3, None)  # from the side
+    a.box(-20, -19, -37, -32, 4, 6, None)  # the doors at the top
+    a.box(-20, -19, -37, -32, 0, 4, PANEL)
+    a.stairs(-24, -31, 0, -1, 4, 0, 4, depth=1)  # steps up to them
+    a.box(-24, -20, -37, -35, 0, 4, FLOOR)
+    for y0, y1 in ((-43, -41), (-51, -48)):
+        a.box(-14, -13, y0, y1, 4, 5, CRATE)  # a parapet in places
+    a.box(-9, -5, -36, -35, 4, 5, CRATE)
+    a.box(-9, -5, -61, -60, 4, 5, CRATE)
+    a.box(-17, -15, -47, -44, 4, 6, CRATE)
+    a.box(-4, 0, -65, -63, 4, 6, CRATE)
+    # A roof over the point on four legs, so that it takes more than a look over the edge
+    a.disc(0, -48, 0, 3.8, 0, 1, TECH)
+    a.disc(0, -48, 0, 4.7, 5, 6, PANEL)
+    a.box(-4, -3, -46, -45, 0, 5, PANEL)
+    a.box(-4, -3, -52, -51, 0, 5, PANEL)
+    a.box(-6, -5, -50, -46, 0, 4, PANEL)
+    a.box(-10, -8, -44, -42, 0, 2, CRATE)
+    a.box(-3, 0, -43, -42, 0, 3, PANEL)
+    a.box(-7, -4, -57, -56, 0, 3, PANEL)
+    a.pad(-11, -38, 0, 11)  # back up
+    a.box(-36, -32, -43, -42, 0, 3, PANEL)
+
+
+def yard(a: Arena) -> Iterator[None]:
+    """The point is somewhere among tall containers."""
+    a.floor([(-26, 26, -68, -29), (-39, -25, -46, -39), (-39, -25, -64, -57), (-39, -31, -64, -30)])
+    yield
+    for x0, x1, y0, y1, look in (
+        (-22, -15, -36, -33, CRATE), (-11, -4, -36, -33, TECH), (-2, 2, -41, -38, CRATE),
+        (-21, -18, -52, -44, TECH), (-15, -8, -42, -39, PANEL), (-14, -11, -54, -46, CRATE),
+        (-7, -4, -48, -42, TECH), (-8, -2, -55, -52, PANEL),
+        (-20, -13, -62, -59, PANEL), (-9, -6, -65, -58, CRATE), (-3, 3, -63, -60, TECH),
+    ):
+        a.box(x0, x1, y0, y1, 0, 3, look)
+    a.disc(0, -48, 0, 3.1, 0, 1, TECH)
+    a.box(-36, -32, -51, -50, 0, 3, PANEL)
+
+
+def crossroads() -> Arena:
+    return round_arena("Crossroads", "Two streets and a tower where they meet. A hall with a gallery at one end, and a yard full of containers at the other.",
+                       square_block, gallery, yard)
 
 
 def carousel() -> Arena:
-    """A capture point in the middle of a round hall with a corridor all the way round it."""
-    a = Arena(
-        "Carousel",
-        "Six doors lead from the ring into the round hall. Whoever holds the flag there had better keep the pillar between them and the guns.",
-        base=(-46, 0, 0), flag=(0, 41, 1), point=(0, -36, 1), reach=60, nav_nodes=220, path_width=44,
-    )
-
-    def hall(x: float, y: float) -> float:
-        """Return how far something is from the middle of the hall."""
-        return math.hypot(x, y + 36)
-
-    a.rooms([
-        (-54, -8, -10, 11), (-12, 12, -12, 13),  # a team's street, and the crossing
-        (-9, 9, 10, 34),  # to the flag, which has a round hall as well
-        (-37, -29, 8, 41), (-37, -12, 34, 42),  # the alley from a base to the flag
-        (-6, 6, -20, -8),  # to the ring: from the crossing,
-        (-25, -17, -32, -8),  # from the street,
-        (-37, -29, -52, -8), (-37, -12, -52, -45),  # and round the back
-    ], 6, also=lambda x, y: hall(x, y) < 21 or math.hypot(x, y - 41) < 14.5)
-    a.box(-42, -41, -9, 10, 0, 4, TECH)  # the gate of the base
-    for y0, y1 in ((-8, -5), (-1, 2), (6, 9)):
-        a.box(-42, -41, y0, y1, 0, 3, None)
-    a.box(-27, -26, -4, 4, 0, 4, PANEL)
-    a.box(-19, -18, 2, 10, 0, 3, TECH)
-    a.box(-13, -12, -5, 2, 0, 3, PANEL)
-    a.box(-35, -33, 3, 5, 0, 2, CRATE)
-    a.box(-16, -14, -9, -7, 0, 2, CRATE)
-    a.disc(0, 0, 0, 3.2, 0, 4, TECH)  # a drum in the middle of the crossing
-    a.box(-8, -6, 6, 8, 0, 2, CRATE)
-    # To the flag
-    a.box(-8, -2, 18, 19, 0, 4, PANEL)
-    a.box(-3, 3, 25, 26, 0, 3, TECH)
-    a.disc(0, 41, 0, 2.5, 0, 1, TECH)
-    for turn in (150, 210, 250):
-        a.disc(8 * math.cos(math.radians(turn)), 41 + 8 * math.sin(math.radians(turn)), 0, 1.3, 0, 3, CRATE)
-    a.box(-3, 3, 48, 49, 0, 3, PANEL)
-    a.box(-36, -32, 26, 27, 0, 3, PANEL)
-    a.box(-34, -30, 18, 19, 0, 3, PANEL)
-    a.box(-22, -20, 36, 38, 0, 2, CRATE)
-    # The ring: walls across half of it, so that nobody sees far along it
-    a.where(lambda x, y: 11 <= hall(x, y) < 12.2, 0, 5, PANEL)
-    for turn in (90, 150, 210, 270):  # its doors, and those opposite
-        x, y = math.cos(math.radians(turn)), math.sin(math.radians(turn))
-        a.where(lambda u, v: abs(u * y - (v + 36) * x) < 2.1 and u * x + (v + 36) * y > 5 and hall(u, v) < 13, 0, 4, None)
-    for turn, inner in ((120, True), (180, False), (240, True)):
-        x, y = math.cos(math.radians(turn)), math.sin(math.radians(turn))
-        r0, r1 = (12, 16.2) if inner else (16, 20.5)
-        a.line(x * r0, y * r0 - 36, x * r1, y * r1 - 36, 1.6, 0, 4, TECH)
-    # The point: a pillar in the middle, and shields to step behind
-    a.disc(0, -36, 0, 3.8, 0, 1, TECH)
-    a.box(-1, 1, -37, -35, 0, 6, PANEL)
-    for turn in (120, 240):
-        a.disc(7.4 * math.cos(math.radians(turn)), 7.4 * math.sin(math.radians(turn)) - 36, 0, 1.3, 0, 3, CRATE)
-    a.disc(-7.4, -36, 0, 1.3, 0, 2, CRATE)
-    a.box(-36, -32, -20, -19, 0, 3, PANEL)
-    a.box(-34, -30, -30, -29, 0, 3, PANEL)
-    a.box(-36, -32, -41, -40, 0, 3, PANEL)
-    a.box(-24, -22, -22, -20, 0, 2, CRATE)
-    return a
+    return round_arena("Carousel", "Six doors lead into the round hall, and whoever holds the flag there had better keep the pillar between them and the guns. Or take it to the gallery.",
+                       square_drum, rotunda, gallery)
 
 
 def bearpit() -> Arena:
-    """A capture point on the floor of a hall with a balcony all round, to jump in from anywhere."""
-    a = Arena(
-        "Bearpit",
-        "The point is at the bottom of the pit. There are tunnels into it, but the balcony is only one jump away.",
-        base=(-46, 0, 0), flag=(0, 41, 3), point=(0, -38, 1), reach=60, nav_nodes=230, path_width=44,
-    )
-    a.rooms([
-        (-54, -8, -10, 11), (-12, 12, -12, 13),  # a team's street, and the crossing
-        (-9, 9, 10, 34), (-14, 14, 30, 51),  # to the flag
-        (-37, -29, 8, 41), (-37, -12, 34, 42),  # the alley from a base to the flag
-        (-20, 20, -57, -19), (-7, 7, -21, -10),  # the hall, and the way down to it from the crossing
-        (-29, -21, -28, -8), (-29, -18, -28, -21),  # up to the balcony from the street
-        (-39, -31, -50, -8), (-39, -18, -50, -42),  # and into the pit from the side
-    ], 8)
-    a.box(-42, -41, -9, 10, 0, 4, TECH)  # the gate of the base
-    for y0, y1 in ((-8, -5), (-1, 2), (6, 9)):
-        a.box(-42, -41, y0, y1, 0, 3, None)
-    a.box(-37, -14, 7, 10, 0, 2, PANEL)  # a pavement to look down from
-    a.stairs(-41, 7, 1, 0, 3, 0, 2)
-    a.box(-14, -13, 7, 10, 0, 1, CRATE)
-    a.box(-27, -26, -7, 3, 0, 4, PANEL)
-    a.box(-19, -18, -3, 7, 0, 4, TECH)
-    a.box(-24, -22, 8, 10, 2, 4, CRATE)
-    a.box(-35, -33, -3, -1, 0, 2, CRATE)
-    a.box(-16, -14, -9, -7, 0, 2, CRATE)
-    a.box(-4, 4, 0, 1, 0, 4, TECH)
-    a.box(-8, -6, 6, 8, 0, 2, CRATE)
-    # To the flag
-    a.box(-8, -2, 18, 19, 0, 4, PANEL)
-    a.box(-3, 3, 25, 26, 0, 3, TECH)
-    a.box(-7, 0, 37, 46, 0, 2, PANEL)  # the flag is on a stage
-    a.disc(0, 41, 0, 2.5, 2, 3, TECH)
-    a.stairs(-3, 33, 0, 1, 3, 0, 2)
-    a.box(-9, -7, 40, 43, 0, 1, CRATE)
-    a.box(-7, -5, 38, 40, 2, 4, CRATE)
-    a.box(-3, 0, 45, 46, 2, 4, PANEL)
-    a.box(-36, -32, 26, 27, 0, 3, PANEL)
-    a.box(-34, -30, 18, 19, 0, 3, PANEL)
-    a.box(-22, -20, 36, 38, 0, 2, CRATE)
-    # The balcony: solid, with tunnels under it
-    a.box(-19, 0, -25, -20, 0, 4, PANEL)
-    a.box(-19, -13, -56, -20, 0, 4, PANEL)
-    a.box(-19, 0, -56, -51, 0, 4, PANEL)
-    a.box(-3, 0, -25, -19, 0, 3, None)  # from the crossing
-    a.box(-20, -13, -48, -44, 0, 3, None)  # from the alley
-    a.box(-20, -19, -27, -23, 4, 7, None)  # the doors at the top
-    for i in range(8):  # steps up to them
-        a.box(-28 + i, -20, -27, -22, i // 2, i // 2 + 1, FLOOR)
-    for y0, y1 in ((-33, -31), (-41, -38)):
-        a.box(-14, -13, y0, y1, 4, 5, CRATE)  # a parapet in places
-    a.box(-9, -5, -26, -25, 4, 5, CRATE)
-    a.box(-9, -5, -51, -50, 4, 5, CRATE)
-    a.box(-17, -15, -37, -34, 4, 6, CRATE)
-    a.box(-4, 0, -55, -53, 4, 6, CRATE)
-    # The pit: a roof over the point on four legs, so that it takes more than a look over the edge
-    a.disc(0, -38, 0, 3.8, 0, 1, TECH)
-    a.disc(0, -38, 0, 4.7, 5, 6, PANEL)
-    a.box(-4, -3, -36, -35, 0, 5, PANEL)
-    a.box(-4, -3, -42, -41, 0, 5, PANEL)
-    a.box(-6, -5, -40, -36, 0, 4, PANEL)
-    a.box(-10, -8, -34, -32, 0, 2, CRATE)
-    a.box(-3, 0, -33, -32, 0, 3, PANEL)
-    a.box(-7, -4, -47, -46, 0, 3, PANEL)
-    a.pad(-11, -28, 0, 11)  # back up
-    a.box(-38, -34, -20, -19, 0, 3, PANEL)
-    a.box(-36, -32, -32, -31, 0, 3, PANEL)
-    return a
+    return round_arena("Bearpit", "One point is at the bottom of a pit, a single jump from the balcony around it. The other is in a round hall with six doors.",
+                       square_terrace, pit, rotunda)
 
 
 def stockyard() -> Arena:
-    """A capture point somewhere among tall containers."""
-    a = Arena(
-        "Stockyard",
-        "The point is in there somewhere, behind the containers. So is somebody else.",
-        base=(-46, 0, 0), flag=(0, 41, 1), point=(0, -38, 1), reach=60, nav_nodes=230, path_width=44,
-    )
-    a.rooms([
-        (-54, -8, -10, 11), (-12, 12, -12, 13),  # a team's street, and the crossing
-        (-9, 9, 10, 34), (-14, 14, 30, 51),  # to the flag
-        (-37, -29, 8, 41), (-37, -12, 34, 42),  # the alley from a base to the flag
-        (-26, 26, -58, -18),  # the yard
-        (-8, 8, -20, -10), (-24, -17, -20, -8),  # its gates in front
-        (-39, -31, -54, -8), (-39, -25, -36, -29), (-39, -25, -54, -47),  # and at the side
-    ], 6)
-    a.box(-42, -41, -9, 10, 0, 4, TECH)  # the gate of the base
-    for y0, y1 in ((-8, -5), (-1, 2), (6, 9)):
-        a.box(-42, -41, y0, y1, 0, 3, None)
-    a.box(-34, -15, 0, 1, 0, 3, PANEL)  # a fence along the street
-    a.box(-26, -24, 0, 1, 0, 3, None)
-    a.box(-30, -28, 1, 7, 0, 3, CRATE)
-    a.box(-20, -18, 4, 10, 0, 3, TECH)
-    a.box(-22, -20, -6, 0, 0, 3, CRATE)
-    a.box(-4, -2, -3, 4, 0, 3, CRATE)
-    a.box(-8, -6, 6, 8, 0, 2, CRATE)
-    # To the flag
-    a.box(-8, -2, 18, 19, 0, 4, PANEL)
-    a.box(-3, 3, 25, 26, 0, 3, TECH)
-    a.disc(0, 41, 0, 2.5, 0, 1, TECH)
-    for x0, x1, y0, y1, look in ((-8, -5, 36, 42, CRATE), (-12, -5, 45, 48, TECH), (-3, 3, 34, 36, PANEL)):
-        a.box(x0, x1, y0, y1, 0, 3, look)
-    a.box(-36, -32, 26, 27, 0, 3, PANEL)
-    a.box(-34, -30, 18, 19, 0, 3, PANEL)
-    a.box(-22, -20, 36, 38, 0, 2, CRATE)
-    # The containers, never in a straight line
-    for x0, x1, y0, y1, look in (
-        (-22, -15, -26, -23, CRATE), (-11, -4, -26, -23, TECH), (-2, 2, -31, -28, CRATE),
-        (-21, -18, -42, -34, TECH), (-15, -8, -32, -29, PANEL), (-14, -11, -44, -36, CRATE),
-        (-7, -4, -38, -32, TECH), (-8, -2, -45, -42, PANEL),
-        (-20, -13, -52, -49, PANEL), (-9, -6, -55, -48, CRATE), (-3, 3, -53, -50, TECH),
-    ):
-        a.box(x0, x1, y0, y1, 0, 3, look)
-    a.disc(0, -38, 0, 3.1, 0, 1, TECH)
-    a.box(-38, -34, -20, -19, 0, 3, PANEL)
-    a.box(-36, -32, -41, -40, 0, 3, PANEL)
-    return a
+    return round_arena("Stockyard", "One point is in there somewhere, behind the containers. So is somebody else. The other is at the bottom of a pit.",
+                       square_stacks, yard, pit)
 
 
 ARENAS = {f.__name__: f for f in (
@@ -861,7 +879,7 @@ def add_tactical_points(path: Path, count: int = NAV_NODES) -> None:
     nodes = [n for n in nodes if n["pos"][0] < 0]
     random.Random(1).shuffle(nodes)
     nodes = sorted(_spread_out([n for n in nodes if "cover" in n["tags"]] or nodes, count // 2), key=lambda n: n["id"])
-    data["nav"] = {"nodes": nodes + [matching(n, mapdata.capture_point is not None) for n in nodes]}
+    data["nav"] = {"nodes": nodes + [matching(n, bool(mapdata.capture_points)) for n in nodes]}
     path.write_text(json.dumps(data, separators=(",", ":")).replace("},{", "},\n{") + "\n")
 
 
