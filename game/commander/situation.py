@@ -1,0 +1,140 @@
+"""What a commander is told: only what its team can know, seen from its own side."""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from enum import IntEnum
+from typing import Any, Dict, List, Mapping, Optional, Protocol, Tuple
+
+from .orders import Ground, Lane, Order
+
+Point = Tuple[float, float, float]
+
+
+class FlagState(IntEnum):
+    HOME = 0  # on its stand
+    LOOSE = 1  # dropped
+    OURS = 2  # carried by one of us
+    THEIRS = 3
+
+
+@dataclass(frozen=True)
+class Mate:
+    pid: int
+    ours_to_order: bool  # False for people
+    alive: bool
+    back_in: float  # seconds until respawn
+    spot: Point
+    carrying: bool
+    sees: int  # enemies in view
+    ammo: float  # share of a full magazine; 0 while reloading
+    order: Optional[Order]
+
+
+@dataclass(frozen=True)
+class Enemy:
+    """An enemy, as far as the team knows."""
+
+    pid: int
+    alive: bool
+    spot: Optional[Point]  # where last seen, if lately
+    seen_ago: float
+    carrying: bool
+
+
+@dataclass(frozen=True)
+class Situation:
+    now: float
+    team: int
+    ground: Ground = field(repr=False)
+    flag: FlagState = FlagState.HOME
+    flag_spot: Point = (0.0, 0.0, 0.0)  # where it is believed to be
+    flag_returns_in: float = 0.0  # seconds, if dropped
+    score: Tuple[int, int] = (0, 0)  # ours, theirs
+    to_win: int = 3
+    time_left: float = 1.0  # share of the match; always 1 if there is no limit
+    mates: Tuple[Mate, ...] = ()
+    enemies: Tuple[Enemy, ...] = ()
+
+    @property
+    def bots(self) -> Tuple[Mate, ...]:
+        return tuple(m for m in self.mates if m.ours_to_order)
+
+    @property
+    def carrier(self) -> Optional[Mate]:
+        return next((m for m in self.mates if m.carrying), None)
+
+    def known_enemies(self, within: float = 6.0) -> List[Enemy]:
+        """Return living enemies seen in the last few seconds."""
+        return [e for e in self.enemies if e.alive and e.spot is not None and e.seen_ago <= within]
+
+    def quietest_lane(self, choices=tuple(Lane)) -> Lane:
+        """Return the lane with the fewest enemies known in it, preferring earlier choices."""
+        reach = 0.31 * self.ground.half_width
+        crowd = {lane: 0 for lane in choices}
+        for enemy in self.known_enemies():
+            y = enemy.spot[1]
+            lane = Lane.LEFT if y > reach else Lane.RIGHT if y < -reach else Lane.CENTRE
+            if lane in crowd:
+                crowd[lane] += 1
+        return min(choices, key=lambda lane: crowd[lane])
+
+
+class Commander(Protocol):
+    """Whoever is in command of a team.
+
+    ``decide`` may leave bots out, who then keep the order they have. ``plan``
+    is shown in replays and logs.
+    """
+
+    name: str
+    plan: str
+
+    def reset(self) -> None:
+        """A new match is starting."""
+
+    def decide(self, situation: Situation) -> Dict[int, Order]:
+        ...
+
+
+def look(
+    server: Any, team: int, ground: Ground, now: float, orders: Mapping[int, Order],
+    sightings: Mapping[int, Tuple[Point, float]], carrier_at: Point, time_left: float = 1.0,
+) -> Situation:
+    """Gather what ``team`` knows. ``sightings`` are its own: pid -> (where, when)."""
+    s = ground.side(team)
+
+    def ours(x: float, y: float, z: float) -> Point:
+        return s * x, s * y, z
+
+    mates, enemies = [], []
+    for pid, p in server.gs.players.items():
+        if p.team == team:
+            brain = server.bot_brains.get(pid)
+            size = max(1, int(server.cfg.get("gameplay", {}).get("shots_per_mag", 20)))
+            mates.append(Mate(
+                pid, brain is not None, bool(p.alive), 0.0 if p.alive else max(0.0, p.respawn_at - now),
+                ours(p.x, p.y, p.z), p.carrying_flag is not None, len(brain.last_visible) if brain is not None and p.alive else 0,
+                0.0 if p.reload_end > now else min(1.0, p.shots_remaining / size), orders.get(pid),
+            ))
+        else:
+            where, when = sightings.get(pid, (None, -math.inf))
+            enemies.append(Enemy(
+                pid, bool(p.alive), ours(*where) if where is not None and p.alive else None, now - when, p.carrying_flag is not None,
+            ))
+    flag = next(iter(server.gs.flags.values()))
+    holder = server.gs.players.get(flag.carried_by) if flag.carried_by is not None else None
+    if holder is not None:
+        state = FlagState.OURS if holder.team == team else FlagState.THEIRS
+    else:
+        state = FlagState.HOME if flag.at_base else FlagState.LOOSE
+    at = carrier_at if state is FlagState.THEIRS else (flag.x, flag.y, flag.z)
+    returns_in = 0.0
+    if state is FlagState.LOOSE and flag.dropped_at_time > 0.0:
+        returns_in = max(0.0, flag.dropped_at_time + float(server.cfg["server"].get("flag_return_seconds", 10.0)) - now)
+    other = 1 - team
+    return Situation(
+        now, team, ground, state, ours(*at), returns_in,
+        (server.gs.teams[team].captures, server.gs.teams[other].captures),
+        int(server.cfg["server"].get("captures_to_win", 3)), time_left, tuple(mates), tuple(enemies),
+    )

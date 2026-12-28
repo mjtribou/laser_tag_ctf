@@ -40,6 +40,11 @@ class RouteFollower:
         self._search = self._found = None
         self.lane = random.choice((-1, 0, 1))
 
+    def prefer(self, lane: int) -> None:
+        """Favour a side of the arena, and think again about the way if that is new."""
+        if lane != self.lane:
+            self.lane, self._replan_at = lane, 0.0
+
     @property
     def path(self) -> List[Tuple[float, float]]:
         return [step.pos[:2] for step in self.steps[self.index:]]

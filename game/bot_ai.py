@@ -11,6 +11,7 @@ from typing import Any, Dict, Tuple, List, Optional, NamedTuple, Iterable, Seque
 from .constants import TEAM_RED, TEAM_BLUE, TEAM_NEUTRAL, PLAYER_HEIGHT, PLAYER_RADIUS
 from .bot_coordination import SquadRole
 from .bot_movement import RouteFollower
+from .commander.orders import Ground, Job, Order, Stance
 from .bot_vision import Clear, best_outlook, eye_of, open_between, visible_part
 from .surface_nav import RUN_SPEED, SurfaceNav
 from world.map_adapter import TacticalGraph, TacticalNode, TacticalLink
@@ -88,6 +89,38 @@ def forget_all_enemies() -> None:
     """Clear what both teams remember. Sightings must not carry over into a new game."""
     _ENEMY_MEMORY.clear()
     _CARRIER_SEEN.clear()
+
+
+def sightings(team: int) -> Dict[int, Tuple[Tuple[float, float, float], float]]:
+    """Return where and when a team last saw each enemy it still remembers."""
+    return _ENEMY_MEMORY.get(team, {})
+
+
+def believed_carrier_spot(
+    team: int, carrier: Any, nav: Optional[SurfaceNav], their_base: Sequence[float], now: float
+) -> Tuple[float, float, float]:
+    """Return where a team believes an enemy flag carrier is.
+
+    That is where someone last saw them, or where the flag was taken, moved
+    along the way to their base for the time since.
+    """
+    seen = _CARRIER_SEEN.get(team)
+    if seen is None or seen[0] != carrier.pid:
+        seen = _CARRIER_SEEN[team] = (carrier.pid, (carrier.x, carrier.y, carrier.z), now)
+    _, spot, seen_at = seen
+    run = RUN_SPEED * (now - seen_at)
+    if run < 1.0 or nav is None:
+        return spot
+    here = (spot[0], spot[1], spot[2] - 0.5 * PLAYER_HEIGHT)
+    for step in nav.route(here, their_base):
+        leg = math.dist(here, step.pos)
+        if leg >= run:
+            t = run / leg
+            here = tuple(a + (b - a) * t for a, b in zip(here, step.pos))
+            break
+        run -= leg
+        here = nav.portal_exit(step.pos) if step.move == "portal" else step.pos
+    return (here[0], here[1], here[2] + 0.5 * PLAYER_HEIGHT)
 
 
 @dataclass
@@ -215,6 +248,8 @@ HOME_RADIUS = 8.0  # a flag resting this close to a base is held there
 AIM_TOLERANCE = math.radians(1.5)  # how far off a shot at a distant enemy may be
 MAX_TURN_STEP = 0.1  # seconds of turning at most in one go
 LOOK_AROUND = math.radians(40.0)  # either way, while standing guard
+AMBUSH_RANGE = 14.0  # metres; how close enemies may come before an ambush opens fire
+ESCORT_PLACES = ((-3.0, 0.0), (5.0, 1.5), (0.0, -4.0), (0.0, 4.0))  # ahead and to the left of the carrier, on the way home
 ALARM_SECONDS = 3.0  # how long defenders react to an enemy nobody sees any more
 
 
@@ -400,6 +435,9 @@ class AStarBotBrain:
         self._seen_parts: Dict[int, Tuple[float, float, float]] = {}  # by pid, what to aim at
         self._outlooks: Dict[Any, Tuple[float, float, float]] = {}
         self._glance = random.uniform(0.0, 2.0 * math.pi)
+        self.order: Optional[Order] = None  # from the team's commander; without one, bots choose for themselves
+        self._order_turn = 0  # among bots with the same order
+        self._ground: Optional[Ground] = None
 
         # Cached geometry for cheap line-of-sight checks
         self._los_cache_key: Optional[Tuple[int, int, float]] = None
@@ -610,28 +648,7 @@ class AStarBotBrain:
         return tuple(gs.players[pid] for pid in self._seen_parts)
 
     def _carrier_spot(self, ctx: BotContext, carrier) -> Tuple[float, float, float]:
-        """Return where the team believes an enemy carrier is.
-
-        That is where someone last saw them, or where the flag was taken, moved
-        along the way to their base for the time since.
-        """
-        seen = _CARRIER_SEEN.get(self.team)
-        if seen is None or seen[0] != carrier.pid:
-            seen = _CARRIER_SEEN[self.team] = (carrier.pid, (carrier.x, carrier.y, carrier.z), ctx.now)
-        _, spot, seen_at = seen
-        run = RUN_SPEED * (ctx.now - seen_at)
-        if run < 1.0 or self.mover.nav is None:
-            return spot
-        here = (spot[0], spot[1], spot[2] - 0.5 * PLAYER_HEIGHT)
-        for step in self.mover.nav.route(here, ctx.enemy_base):
-            leg = math.dist(here, step.pos)
-            if leg >= run:
-                t = run / leg
-                here = tuple(a + (b - a) * t for a, b in zip(here, step.pos))
-                break
-            run -= leg
-            here = self.mover.nav.portal_exit(step.pos) if step.move == "portal" else step.pos
-        return (here[0], here[1], here[2] + 0.5 * PLAYER_HEIGHT)
+        return believed_carrier_spot(self.team, carrier, self.mover.nav, ctx.enemy_base, ctx.now)
 
     def _nearest_enemy(
         self,
@@ -677,7 +694,86 @@ class AStarBotBrain:
 
     # --- Behavior evaluation --------------------------------------------
 
+    # ---------- Orders ----------
+    def follow(self, order: Order, turn: int, ground: Ground) -> None:
+        """Take an order from the team's commander."""
+        self.order, self._order_turn, self._ground = order, turn, ground
+
+    def _follow_order(self, ctx: BotContext) -> BotDecision:
+        order, me, flag = self.order, ctx.me, ctx.objective_flag()
+        self.mover.prefer((1 - order.lane) * self._ground.side(self.team))
+        carrier = ctx.gs.players.get(flag.carried_by) if flag is not None and flag.carried_by is not None else None
+        if carrier is None:
+            _CARRIER_SEEN.pop(self.team, None)
+        job = order.job
+        if job is Job.GO:
+            return self._go_there(ctx, order)
+        # Orders are a moment old, so do the sensible thing if the flag has just changed hands.
+        if carrier is not None and carrier.pid == me.pid:
+            return self._as_ordered("return_flag", ctx.base_pos, rush=True)
+        if job is Job.TAKE and carrier is not None:
+            job = Job.ESCORT if carrier.team == self.team else Job.HUNT
+        if job is Job.TAKE and flag is not None:
+            return self._as_ordered("get_flag", (flag.x, flag.y, flag.z))
+        if job is Job.ESCORT and (carrier is None or carrier.team == self.team):
+            lead = carrier if carrier is not None else self._closest_to(ctx, flag)
+            if lead is not None:
+                return self._as_ordered("escort_carrier", self._beside(ctx, lead))
+        if carrier is not None and carrier.team != self.team:
+            meet = self._intercept_point(me, self._carrier_spot(ctx, carrier), ctx.enemy_base, self.mover.nav)
+            return self._as_ordered("chase_carrier", meet, rush=True)
+        known = self._last_known_enemy(ctx.now)
+        if known is not None:
+            return self._as_ordered("hunt_enemy", known[0], focus=known[0])
+        return self._as_ordered("guard_flag", self._shifted((flag.x, flag.y, flag.z), ctx.enemy_base, ESCORT_GAP))
+
+    def _as_ordered(self, name: str, target, focus=None, rush: bool = False) -> BotDecision:
+        steady = self.order.stance is not Stance.RUSH and not rush
+        return BotDecision(name, 100.0, tuple(target), focus=focus, metadata={"tactic": "hold" if steady else name, "order": str(self.order)})
+
+    def _go_there(self, ctx: BotContext, order: Order) -> BotDecision:
+        spot = self._ground.spot(self.team, order.place, self._order_turn)
+        there = math.dist((ctx.me.x, ctx.me.y), spot[:2]) < 3.0
+        decision = self._as_ordered("hold_place" if there else "go_to_place", spot, self._outlook_from(ctx, spot) if there else None)
+        decision.crouch = there and order.stance is not Stance.RUSH
+        return decision
+
+    def _closest_to(self, ctx: BotContext, flag) -> Any:
+        """Return the teammate nearest the flag, leaving out other escorts, who would lead each other nowhere."""
+        def leads(mate) -> bool:
+            order = getattr(ctx.gs, "order_of", lambda pid: None)(mate.pid)
+            return mate.alive and (order is None or order.job is not Job.ESCORT)
+
+        return min((m for m in ctx.teammates() if leads(m)), key=lambda m: math.dist((m.x, m.y), (flag.x, flag.y)), default=None)
+
+    def _beside(self, ctx: BotContext, lead) -> Tuple[float, float, float]:
+        """Return this escort's own place around whoever it protects."""
+        ahead, left = ESCORT_PLACES[self._order_turn % len(ESCORT_PLACES)]
+        home = ctx.base_pos if lead.carrying_flag is not None else ctx.enemy_base
+        dx, dy = home[0] - lead.x, home[1] - lead.y
+        away = math.hypot(dx, dy) or 1.0
+        dx, dy = dx / away, dy / away
+        x, y = lead.x + dx * ahead - dy * left, lead.y + dy * ahead + dx * left
+        if self.mover.nav is not None and self.mover.nav.floor_below(x, y, lead.z) is None:
+            return (lead.x, lead.y, lead.z)  # that would be over an edge
+        return (x, y, lead.z)
+
+    def _outlook_from(self, ctx: BotContext, spot) -> Tuple[float, float, float]:
+        """Return what to watch from a place: the flag's stand if it is in sight, or else the best view that way."""
+        if spot not in self._outlooks:
+            eye = eye_of(SimpleNamespace(x=spot[0], y=spot[1], z=ctx.me.z))
+            clear = self._clear_view(ctx.mapdata)
+            x, y, z = getattr(ctx.mapdata, "neutral_flag_stand", None) or ctx.enemy_base
+            flag = (x, y, z + 1.0)
+            self._outlooks[spot] = flag if clear(eye, flag) else best_outlook(eye, flag, clear)
+        return self._outlooks[spot]
+
+    # ---------- Every bot for itself ----------
     def _evaluate_behaviors(self, ctx: BotContext) -> BotDecision:
+        if self.order is not None:
+            decision = self._follow_order(ctx)
+            self.last_candidates = [(decision.name, decision.score)]
+            return decision
         self.last_candidates = []
         candidates: List[BotDecision] = []
         for behavior in (
@@ -850,13 +946,7 @@ class AStarBotBrain:
 
         focus = None
         if dist < 3.0:  # until then, watch the way there
-            if hold_pos not in self._outlooks:
-                eye = eye_of(SimpleNamespace(x=hold_pos[0], y=hold_pos[1], z=ctx.me.z))
-                clear = self._clear_view(ctx.mapdata)
-                x, y, z = getattr(ctx.mapdata, "neutral_flag_stand", None) or ctx.enemy_base
-                flag = (x, y, z + 1.0)
-                self._outlooks[hold_pos] = flag if clear(eye, flag) else best_outlook(eye, flag, clear)
-            focus = self._outlooks[hold_pos]
+            focus = self._outlook_from(ctx, hold_pos)
         metadata = {
             "tactic": "hold",
             "role": self._squad_role.name,
@@ -1143,7 +1233,11 @@ class AStarBotBrain:
         if enemy is not None:
             self._aim_point = self._seen_parts[enemy.pid]
             self._aim_rate = self._turn_rate_engaged
-            self._may_fire = math.dist((enemy.x, enemy.y), (me.x, me.y)) <= self._engagement_range
+            away = math.dist((enemy.x, enemy.y), (me.x, me.y))
+            self._may_fire = away <= self._engagement_range
+            if decision.name == "hold_place" and self.order is not None and self.order.stance is Stance.AMBUSH:
+                self._may_fire = away <= AMBUSH_RANGE or enemy.carrying_flag is not None
+                inputs["crouch"] = not self._may_fire
         elif self._micro_state == "peek" and self._micro_target:
             inputs["crouch"] = False
             self._aim_point = (self._micro_target[0], self._micro_target[1], eye_of(me)[2])

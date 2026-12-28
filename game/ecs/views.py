@@ -366,6 +366,11 @@ class GameStateView:
     def flags(self) -> Dict[int, FlagView]:
         return self._server.flag_views
 
+    def order_of(self, pid: int):
+        """Return what a bot has been told to do by its commander, if anything."""
+        brain = self._server.bot_brains.get(pid)
+        return brain.order if brain is not None else None
+
     @property
     def teams(self) -> Dict[int, TeamView]:
         return self._server.team_views

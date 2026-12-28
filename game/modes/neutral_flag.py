@@ -15,6 +15,8 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 class NeutralFlagGameMode(GameMode):
     """Classic neutral-flag capture mode used by default."""
 
+    uses_commanders = True
+
     def __init__(self, server, cfg: Dict[str, Any]) -> None:
         super().__init__(server, cfg)
         server_cfg = server.cfg.get("server", {})

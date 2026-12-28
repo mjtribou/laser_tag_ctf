@@ -1,0 +1,135 @@
+"""What a commander can ask of a bot.
+
+Everything is seen from the team's own side: its base is at the back, the enemy
+ahead, and left is left when facing them. So a commander plays red and blue alike.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from enum import IntEnum
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+
+from game.constants import TEAM_RED
+
+Point = Tuple[float, float, float]
+
+
+class Job(IntEnum):
+    TAKE = 0  # get the flag, or bring it home
+    ESCORT = 1  # stay with whoever has it, or is closest to it
+    HUNT = 2  # stop whoever took it, or go after enemies seen lately
+    GO = 3  # to a place, and keep watch there
+
+
+class Lane(IntEnum):
+    LEFT = 0
+    CENTRE = 1
+    RIGHT = 2
+
+
+class Stance(IntEnum):
+    RUSH = 0  # keep moving, and shoot on the way
+    STEADY = 1  # stop to shoot, which is more accurate
+    AMBUSH = 2  # stay low, and hold fire until they are close
+
+
+DEPTHS = ("our base", "our side", "middle", "their side", "their base")
+DEPTH_SHARES = (0.06, 0.28, 0.5, 0.72, 0.94)  # of the way from our base to theirs
+PLACES = len(DEPTHS) * len(Lane)
+LANE_REACH = 0.62  # of half the arena's width, from the middle to a side lane
+SPOTS = 5  # different spots in one place, so that bots sent there spread out
+
+
+def place(depth: int, lane: int) -> int:
+    """Return the number of a place: 0-4 from our base to theirs, and a lane."""
+    return depth * len(Lane) + int(lane)
+
+
+def depth_of(number: int) -> int:
+    return number // len(Lane)
+
+
+def lane_of(number: int) -> Lane:
+    return Lane(number % len(Lane))
+
+
+def place_name(number: int) -> str:
+    return f"{DEPTHS[depth_of(number)]}, {lane_of(number).name.lower()}"
+
+
+@dataclass(frozen=True)
+class Order:
+    job: Job = Job.TAKE
+    place: int = 7  # only matters for GO
+    lane: Lane = Lane.CENTRE  # which way round to travel
+    stance: Stance = Stance.RUSH
+
+    def __str__(self) -> str:
+        what = f"go to {place_name(self.place)}" if self.job is Job.GO else self.job.name.lower()
+        return f"{what} ({self.lane.name.lower()} lane, {self.stance.name.lower()})"
+
+
+def go(depth: int, lane: int, stance: Stance = Stance.STEADY, by: Optional[int] = None) -> Order:
+    """Send a bot to a place, travelling by the same lane unless told otherwise."""
+    return Order(Job.GO, place(depth, lane), Lane(lane if by is None else by), stance)
+
+
+class Ground:
+    """Turns places into real spots on an arena, the same ones for both teams but half way round."""
+
+    def __init__(self, nav, red_base: Sequence[float], blue_base: Sequence[float], flag: Sequence[float], cover: Iterable[Sequence[float]]) -> None:
+        self.nav = nav
+        self.length = math.dist(red_base[:2], blue_base[:2])
+        self.half_width = max((abs(y + 0.5) for _, y, _ in nav.reachable), default=10.0) * nav.cube
+        self.flag = tuple(flag)
+        self._centres: List[Point] = []
+        self._spots: List[List[Point]] = []
+        cover = [tuple(p) for p in cover]
+        for number in range(PLACES):
+            x = red_base[0] + (blue_base[0] - red_base[0]) * DEPTH_SHARES[depth_of(number)]
+            y = (1 - lane_of(number)) * LANE_REACH * self.half_width  # left is +y for red, who faces +x
+            near = sorted(cover, key=lambda p: math.dist(p[:2], (x, y)))
+            reach = max(8.0, 0.11 * self.length)
+            spots: List[Point] = []
+            for p in near:
+                if math.dist(p[:2], (x, y)) > reach or len(spots) == SPOTS:
+                    break
+                if all(math.dist(p, q) >= 3.0 for q in spots):
+                    spots.append(p)
+            if not spots:
+                cell = nav.nearest((x, y, 0.0), reach=20)
+                spots = [nav.point(cell) if cell is not None else tuple(red_base)]
+            self._spots.append(spots)
+            self._centres.append((x, y, spots[0][2]))
+
+    @staticmethod
+    def side(team: int) -> int:
+        """1 for red and -1 for blue: multiply x and y by it to change between the arena's view and the team's."""
+        return 1 if team == TEAM_RED else -1
+
+    def spot(self, team: int, number: int, turn: int = 0) -> Point:
+        """Return where to stand in a place. ``turn`` tells bots sent to the same one apart."""
+        x, y, z = self._spots[number][turn % len(self._spots[number])]
+        s = self.side(team)
+        return s * x, s * y, z
+
+    def centre(self, number: int) -> Point:
+        """Return the middle of a place, from the team's own side."""
+        return self._centres[number]
+
+    def nearest_place(self, x: float, y: float) -> int:
+        """Return the place around a position given from the team's own side."""
+        return min(range(PLACES), key=lambda n: math.dist((x, y), self._centres[n][:2]))
+
+
+def turns(orders: Dict[int, Order]) -> Dict[int, int]:
+    """Number the bots that have the same job, or the same place to go to: 0, 1, 2..."""
+    counts: Dict[Tuple[int, int], int] = {}
+    out = {}
+    for pid in sorted(orders):
+        order = orders[pid]
+        key = (order.job, order.place if order.job is Job.GO else -1)
+        out[pid] = counts.get(key, 0)
+        counts[key] = out[pid] + 1
+    return out

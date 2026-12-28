@@ -23,6 +23,7 @@ from game.transform import wrap_pi, deg_to_rad, rad_to_deg, forward_vector, head
 from game.bot_ai import SimpleBotBrain, forget_all_enemies
 from game.bot_coordination import SquadCoordinator
 from game.bot_vision import lookout_spots, open_between
+from game.commander.desk import CommanderDesk
 from game.ecs import (
     World as ECSWorld,
     CharacterBody,
@@ -228,6 +229,8 @@ class LaserTagServer:
 
         self._init_flag_entities()
         self.game_mode.setup()
+        bot_cfg = server_cfg.get("bot", {})
+        self.commander_desk = CommanderDesk(self, bot_cfg.get("commanders") if self.game_mode.uses_commanders else None)
 
     def _create_game_mode(self, server_cfg: Dict[str, Any]) -> GameMode:
         mode_spec = server_cfg.get("game_mode")
@@ -1221,6 +1224,7 @@ class LaserTagServer:
         THINK_HZ = 10.0
         THINK_DT = 1.0 / THINK_HZ
         tnow = now()
+        self.commander_desk.update(tnow)
 
         team_to_bots: Dict[int, List[int]] = {}
         for pid, brain in self.bot_brains.items():
@@ -1388,6 +1392,7 @@ class LaserTagServer:
         self.winner = None
         self._match_restart_at = None
         self.game_mode.reset_match()
+        self.commander_desk.new_match()
         self.messagefeed.append({"t": now(), "event": "match_start"})
         print("[match] new match started")
 

@@ -92,10 +92,26 @@ Every player gets a hat in their team's colours: `ballcap`, `top_hat`, `headband
 
 Both take a `type` and a `skin`, and `any` leaves the choice to the game. Shapes and skins are made by `tools/make_hat_textures.py`; run it again after editing (it takes about 20 seconds).
 
+### Commanders
+Each team of bots has a commander, who gives every bot an order every 2 seconds and whenever the flag changes hands. Bots find their own way, look, aim and shoot. A commander only knows what its team has seen.
+
+| Commander | |
+|---|---|
+| `Blitz` | Everyone, everywhere, now |
+| `Hammer` | Gathers the whole team, then hits one lane with all of it |
+| `Pincer` | Two squads, two lanes, one moment |
+| `Spider` | Lets you take the flag, and has already picked where you will drop it |
+| `Shepherd` | Slow and safe. The carrier never walks alone |
+| `Ghost` | Makes a noise on one side and slips in on the other |
+| `Maverick` | Does something different every time |
+
+Choose them with `server.bot.commanders` in `configs/defaults.json`: a name, `random` for a new one each match, or `none` to let every bot choose for itself. They are written in `game/commander/scripted.py`, and what they can ask for is in `game/commander/orders.py`.
+
 ### Watching bots
 `python tools/bot_replay.py` plays a bot match without the game client and adds a top-down replay to `replays/`. Open `replays/index.html` in a browser, on a computer or a phone, and pick a replay from the list. Play, pause and scrub, and pick a bot to see its job, path, field of view, who it can see and the options it weighed up. Useful options:
 - `--all`: record every arena and scenario
 - `--scenario escort_home`: play a set-up situation from `configs/scenarios/` instead of a full match. Copy one of those files to make your own
+- `--red Hammer --blue Spider`: choose the commanders
 - `--map`, `--seconds`, `--seed`: choose the match. The same seed always gives the same match, so you can compare before and after a change
 - `--name before`: keep a replay beside others made with the same options, instead of replacing them
 - `--refresh`: bring the page up to date without recording anything
