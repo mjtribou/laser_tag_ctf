@@ -139,7 +139,7 @@ def test_a_bot_throws_as_ordered_and_only_once(arena, run_ticks):
     for _ in range(int(6.0 * 60)):
         run_ticks(server, 1 / 60)
         ends = next((tuple(g["np"].getPos()) for g in server._grenades.values()), ends)
-    assert thrown == [red] and math.dist(ends, (x, y, z)) < 9.0
+    assert thrown == [red] and math.dist(ends, (x, y, z)) < 4.0
 
 
 def test_a_bot_that_sees_somebody_shoots_instead(arena, run_ticks):

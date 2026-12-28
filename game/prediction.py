@@ -74,6 +74,7 @@ class MoveQueue:
 
     def __init__(self, now: float) -> None:
         self.done = -1  # number of the last move carried out or skipped
+        self.skipped = 0  # for lack of time, or because they came too late
         self._waiting: Deque[Move] = deque()
         self._newest = -1
         self._saved = self.MOST_WAITING
@@ -111,6 +112,7 @@ class MoveQueue:
         self._saved -= len(ready)
         while len(self._waiting) > self.MOST_WAITING:
             self.done = self._waiting.popleft().number
+            self.skipped += 1
         if ready:
             self.done = max(self.done, ready[-1].number)
         return ready
@@ -143,6 +145,7 @@ class Predictor:
         self._mover, self._features = mover, features
         self._next = 0
         self.corrections = 0
+        self.pulled: List[List[float]] = []  # corrections worth telling the server: metres, and moves without an answer
         self.stop()
 
     def stop(self) -> None:
@@ -152,6 +155,7 @@ class Predictor:
         self._waiting: Deque[Tuple[Move, MoverState]] = deque()  # moves, and where each one led
         self._time = 0.0
         self._off = (0.0, 0.0, 0.0)  # difference still being blended away
+        self._left: Optional[Tuple[float, float, float]] = None  # where the player was when the server took too long to answer
 
     @property
     def active(self) -> bool:
@@ -173,7 +177,9 @@ class Predictor:
             self._do(move)
             moves.append(move)
         if len(self._waiting) > self.MOST_WAITING:
+            left = self._spot(self._now)
             self.stop()
+            self._left = left
         return moves
 
     def _do(self, move: Move) -> None:
@@ -187,6 +193,9 @@ class Predictor:
         truth = MoverState(*server["at"], bool(server["on_ground"]), bool(server["warped"]))
         if self._now is None:
             self._now = self._before = self._answered = truth
+            if self._left is not None:
+                self._note_pull(math.dist(self._left, self._spot(truth)), self.MOST_WAITING)
+                self._left = None
             return
         guess = self._answered
         while self._waiting and self._waiting[0][0].number <= server["done"]:
@@ -202,8 +211,13 @@ class Predictor:
         self._now = self._before = truth
         for move in redo:
             self._do(move)
+        self._note_pull(math.dist(self._spot(shown), self._spot(self._now)), len(redo))
         off = [o + a - b for o, a, b in zip(self._off, self._spot(shown), self._spot(self._now))]
         self._off = tuple(off) if math.hypot(*off) < self.SNAP else (0.0, 0.0, 0.0)
+
+    def _note_pull(self, metres: float, moves: int) -> None:
+        if metres >= 0.2 and len(self.pulled) < 20:
+            self.pulled.append([round(metres, 2), moves])
 
     @staticmethod
     def _spot(state: MoverState) -> Tuple[float, float, float]:

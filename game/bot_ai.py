@@ -1482,7 +1482,7 @@ class AStarBotBrain:
             inputs["jump"] = False
             self.mover.rest(now)
         self._turn(me, (dx, dy), now)
-        inputs["grenade"] = self.hands.let_go(me, now) if throw is not None else 0.0
+        inputs["grenade"] = self.hands.let_go(me, now, self.mover.nav) if throw is not None else 0.0
         if getattr(me, "on_ground", True) and throw is None:
             if self._micro_state == "peek":
                 dx = dy = 0.0

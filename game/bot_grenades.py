@@ -24,6 +24,7 @@ SAME_SPOT, SAME_TIME = 7.0, 4.0  # one grenade there is enough
 HEARING = 14.0  # metres at which a bot hears a grenade land
 MARGIN = 1.0  # metres it likes to be outside of a blast
 CLEARLY = math.radians(1.5)  # how well it has to be aimed before letting go
+SLID = 0.25  # metres from where the throw was planned, before it has to be planned again
 FLEEING = 6.0  # metres a second
 SEARCH = 500  # places to look at for shelter
 
@@ -99,6 +100,7 @@ class Hands:
         self.skill, self.arm = skill, Arm(gameplay)
         self.radius = float(gameplay.get("grenade_radius", 5.0))
         self.throw: Optional[Throw] = None
+        self._plan: Tuple[Point, Point, Tuple[float, float, float]] = ((0.0, 0.0, 0.0),) * 3  # from where, at what, and how far off
         self._let_go_at = 0.0
         self._think_at = 0.0
         self._noticed: Dict[int, float] = {}
@@ -153,28 +155,37 @@ class Hands:
         thrown = _THROWN[team] = [t for t in _THROWN[team] if now - t[0] < SAME_TIME]
         if any(math.dist(spot, target) < SAME_SPOT for _, spot in thrown):
             return False
-        found = aim(self.arm, nav.solid, nav.cube, (me.x, me.y, me.z), target, CLOSE_ENOUGH * self.radius,
-                    lambda end: blast_reaches(nav, end, target, self.radius))
-        if found is None:
+        off = math.radians(self.skill.aim_error)
+        if not self._aim(me, target, (random.gauss(0.0, off), random.gauss(0.0, 0.5 * off), random.gauss(1.0, 0.6 * off)), nav):
             return False
         thrown.append((now, target))
-        off = math.radians(self.skill.aim_error)
-        if off:
-            found = found._replace(yaw=found.yaw + random.gauss(0.0, off), pitch=found.pitch + random.gauss(0.0, 0.5 * off),
-                                   power=max(0.05, found.power * random.gauss(1.0, 0.6 * off)))
-        self.throw, self._let_go_at = found, now + found.power
+        self._let_go_at = now + self.throw.power
+        return True
+
+    def _aim(self, me: Any, target: Point, off: Tuple[float, float, float], nav: SurfaceNav) -> bool:
+        here = (me.x, me.y, me.z)
+        t = self.throw = aim(self.arm, nav.solid, nav.cube, here, target, CLOSE_ENOUGH * self.radius,
+                             lambda end: blast_reaches(nav, end, target, self.radius))
+        if t is None:
+            return False
+        self._plan = here, target, off
+        self.throw = t._replace(yaw=t.yaw + off[0], pitch=t.pitch + off[1], power=max(0.05, t.power * off[2]))
         return True
 
     def drop_it(self) -> None:
         self.throw = None
 
-    def let_go(self, me: Any, now: float) -> float:
+    def let_go(self, me: Any, now: float, nav: SurfaceNav) -> float:
         """Return how hard to throw it right now, or 0 to hold on to it."""
         t = self.throw
         if t is None or now < self._let_go_at:
             return 0.0
         turn = (t.yaw - me.yaw_rad + math.pi) % (2.0 * math.pi) - math.pi
         if abs(turn) * math.cos(t.pitch) > CLEARLY or abs(t.pitch - me.pitch_rad) > CLEARLY:
+            return 0.0
+        start, target, off = self._plan
+        if math.dist(start, (me.x, me.y, me.z)) > SLID:  # it was running when it made up its mind
+            self._aim(me, target, off, nav)
             return 0.0
         self.throw = None
         return t.power
