@@ -45,7 +45,7 @@ from game.ecs import (
 )
 from game.ecs.replication import SnapshotBuilder
 from game.ecs.views import GameStateView, PlayerView, FlagView, TeamView
-from game.modes import GameMode, NeutralFlagGameMode, RoundNeutralFlagGameMode
+from game.modes import CapturePointMode, GameMode, NeutralFlagGameMode
 
 # --- Panda3D / Bullet (headless) ---
 from panda3d.core import Vec3, Point3, NodePath, BitMask32, LPoint3
@@ -241,8 +241,8 @@ class LaserTagServer:
         mode_cls: Type[GameMode]
         if isinstance(mode_spec, str) and mode_spec.strip():
             mode_cls = self._resolve_game_mode_class(mode_spec.strip())
-        elif bool(server_cfg.get("rounds", {}).get("enabled", False)):
-            mode_cls = RoundNeutralFlagGameMode
+        elif self.mapdata.capture_point is not None:  # the arena decides
+            mode_cls = CapturePointMode
         else:
             mode_cls = NeutralFlagGameMode
         return mode_cls(self, server_cfg)
@@ -382,7 +382,7 @@ class LaserTagServer:
             run_speed=float(gameplay.get("run_speed", 7.0)),
             path=self.mapdata.path,
         )
-        self.nav.limit_to((self.mapdata.red_base, self.mapdata.blue_base))
+        self.nav.limit_to(self.mapdata.places())
         self.mapdata.surface_nav = self.nav
         self._kill_z = min(z for _, _, z in solid_voxels) * cube_size - 8.0
 
@@ -526,6 +526,14 @@ class LaserTagServer:
         except ValueError:
             pass
 
+    def sit_out(self, pid: int) -> None:
+        """Take a player who has just joined out of the round that is going on."""
+        p, health = self.gs.players[pid], self.ecs.get_component(self.pid_to_entity[pid], Health)
+        p.alive = health.alive = False
+        p.respawn_at = health.respawn_at = math.inf
+        health.hp = 0
+        self._remove_character(pid)
+
     def respawn_player(self, pid: int):
         self.game_mode.respawn_player(pid)
 
@@ -629,13 +637,13 @@ class LaserTagServer:
                     carrier.carrying_flag = team_flag
 
     def _dropped_flags_auto_return(self):
-        ttl = float(self.cfg["server"]["flag_return_seconds"])
+        ttl = self.game_mode.flag_return_seconds()
         t = now()
         for fl in self.gs.flags.values():
             if fl.away_until and t >= fl.away_until:
                 fl.away_until = 0.0
                 self.messagefeed.append({"t": t, "event": "flag_back"})
-            if (not fl.at_base) and (fl.carried_by is None) and fl.dropped_at_time > 0.0:
+            if ttl is not None and (not fl.at_base) and (fl.carried_by is None) and fl.dropped_at_time > 0.0:
                 if (t - fl.dropped_at_time) >= ttl:
                     fl.at_base = True
                     fl.dropped_at_time = 0.0
@@ -767,14 +775,14 @@ class LaserTagServer:
         )
 
     def _sync_inputs_to_ecs(self):
-        now_t = now()
+        now_t, frozen = now(), self.game_mode.frozen()
         for pid, entity in list(self.pid_to_entity.items()):
             comp = self.ecs.get_component(entity, ECSPlayerInput)
             if comp is None:
                 comp = ECSPlayerInput()
                 self.ecs.add_component(entity, comp)
 
-            if comp.moves is not None and not self.gs.players[pid].alive:
+            if comp.moves is not None and (frozen or not self.gs.players[pid].alive):
                 comp.moves.skip_all(now_t)  # or they would be carried out on coming back
             data = self.inputs.get(pid, {})
             comp.mx = float(data.get("mx", 0.0))
@@ -786,6 +794,10 @@ class LaserTagServer:
             comp.crouch = bool(data.get("crouch", False))
             comp.walk = bool(data.get("walk", False))
             comp.grenade_charge = float(data.get("grenade", 0.0))
+            if frozen:
+                comp.mx = comp.mz = comp.grenade_charge = 0.0
+                comp.fire = comp.jump = False
+                comp.shots.clear()
 
     def _sync_ecs_to_gamestate(self):
         for pid, entity in self.pid_to_entity.items():
@@ -1098,7 +1110,6 @@ class LaserTagServer:
             rounds=self.game_mode.snapshot(now_t),
             bot_debug=self.bot_debug,
             teams_state=self.game_mode.team_snapshot(),
-            hud=self.game_mode.hud_snapshot(now_t),
         )
         self.sent_updates.add(now_t, snapshot["players"])
         if self._match_restart_at is not None:
@@ -1108,10 +1119,10 @@ class LaserTagServer:
         return snapshot
 
     def own_state(self, pid: int) -> Optional[Dict[str, Any]]:
-        """Return what a client needs to predict its own player, or None while they are out."""
+        """Return what a client needs to predict its own player, or None while they cannot move."""
         entity = self.pid_to_entity.get(pid)
         comp = self.ecs.get_component(entity, ECSPlayerInput) if entity is not None else None
-        if comp is None or comp.moves is None or not self.gs.players[pid].alive:
+        if comp is None or comp.moves is None or not self.gs.players[pid].alive or self.game_mode.frozen():
             return None
         weapon = self.ecs.get_component(entity, Weapon)
         return {
@@ -1228,7 +1239,7 @@ class LaserTagServer:
     # ---------- Main game loop ----------
     def _ensure_bot_fill(self):
         bot_cfg = self.cfg.get("server", {}).get("bot", {})
-        if not bool(bot_cfg.get("fill", True)):
+        if not bool(bot_cfg.get("fill", True)) or not self.game_mode.bots_may_change():
             return
         per_team = int(bot_cfg.get("per_team_target", 5))
         for team, prefix in ((TEAM_RED, "BotR"), (TEAM_BLUE, "BotB")):
@@ -1240,7 +1251,7 @@ class LaserTagServer:
                 bots.sort(key=lambda p: (p.alive, p.carrying_flag is not None, -p.pid))
                 for bot in bots[:excess]:
                     self.remove_player(bot.pid)
-            elif len(members) < per_team and self.game_mode.allows_bot_join():
+            elif len(members) < per_team:
                 used = {p.name for p in bots}
                 names = (f"{prefix}{i}" for i in range(1, per_team + len(bots) + 1))
                 free = [name for name in names if name not in used]

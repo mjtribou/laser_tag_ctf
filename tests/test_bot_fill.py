@@ -46,12 +46,10 @@ def test_more_humans_than_target_is_allowed(make_server, run_ticks):
 
 
 def test_no_bot_reinforcements_during_a_live_round(make_server, run_ticks):
-    server = make_server(
-        bots=2, server={"rounds": {"enabled": True, "setup_seconds": 0.2, "round_seconds": 60.0}}
-    )
+    server = make_server(bots=2, server={"rounds": {"ready_seconds": 0.2}}, map_file="configs/maps/crossroads.json")
     human = server.add_player("H")
     run_ticks(server, 0.5)
-    assert server.game_mode.round_phase == "neutral"
+    assert server.game_mode.phase == "live"
     server.remove_player(human)
     run_ticks(server, 0.05)
     assert len(server.gs.players) == 3

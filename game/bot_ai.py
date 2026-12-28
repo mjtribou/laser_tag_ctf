@@ -242,12 +242,9 @@ class NavGraphIndex:
 FLAG_RUNNERS = 2  # go for a loose flag
 FLAG_WAIT_GAP = 4.0  # metres from its stand to wait for a flag that is due back
 WAIT_RUN = 5.0  # metres a second to get there from standing still
-FLAG_RECOVERERS = 3  # go for a flag held at the enemy base (rounds mode)
 FLAG_ESCORTS = 2  # stay with a teammate carrying it
 FLAG_CHASERS = 3  # cut off an enemy carrying it
-FLAG_GUARDS = 2  # stay by a flag held at our base (rounds mode)
 ESCORT_GAP = 3.0  # metres kept behind the carrier
-HOME_RADIUS = 8.0  # a flag resting this close to a base is held there
 AIM_TOLERANCE = math.radians(1.5)  # how far off a shot at a distant enemy may be
 MAX_TURN_STEP = 0.1  # seconds of turning at most in one go
 LOOK_AROUND = math.radians(40.0)  # either way, while standing guard
@@ -854,7 +851,7 @@ class AStarBotBrain:
         return BotDecision("return_flag", 100.0, ctx.base_pos, metadata=metadata)
 
     def _beh_flag_objective(self, ctx: BotContext) -> Optional[BotDecision]:
-        """Fetch, guard, escort or chase the flag, if this bot is among the best placed."""
+        """Fetch, escort or chase the flag, if this bot is among the best placed."""
         flag = ctx.objective_flag()
         if flag is None or flag.carried_by == ctx.me.pid:
             return None
@@ -863,13 +860,8 @@ class AStarBotBrain:
         if carrier is None:
             _CARRIER_SEEN.pop(self.team, None)
             spot = (flag.x, flag.y, flag.z)
-            if flag.at_base and math.dist(spot[:2], ctx.base_pos[:2]) <= HOME_RADIUS:
-                # Watch from the enemy's side, without stepping on the flag.
-                watch = self._shifted(spot, ctx.enemy_base, ESCORT_GAP)
-                return self._flag_job(ctx, "guard_flag", 78.0, spot, watch, FLAG_GUARDS)
-            held = flag.at_base and math.dist(spot[:2], ctx.enemy_base[:2]) <= HOME_RADIUS
             target = self._where_to_get(ctx, flag, ctx.rank_by_distance(spot))
-            return self._flag_job(ctx, "get_flag", 90.0, spot, target, FLAG_RECOVERERS if held else FLAG_RUNNERS)
+            return self._flag_job(ctx, "get_flag", 90.0, spot, target, FLAG_RUNNERS)
 
         spot = (carrier.x, carrier.y, carrier.z)
         if carrier.team == ctx.team:

@@ -66,15 +66,6 @@ def test_enemies_cut_off_the_carrier():
     assert jobs[3].target[0] == pytest.approx(10.0)  # too late to get ahead, so stay on them
 
 
-def test_rounds_flag_at_a_base_is_guarded_and_attacked():
-    players = [_player(i, TEAM_RED, -60.0 + i) for i in (1, 2, 3)] + [_player(i, TEAM_BLUE, 10.0 * i) for i in (4, 5, 6, 7)]
-    jobs = _jobs(players, x=-70.0, at_base=True)
-    names = _names(jobs)
-    assert [names[i] for i in (1, 2, 3)] == ["guard_flag", "guard_flag", None]
-    assert [names[i] for i in (4, 5, 6, 7)] == ["get_flag"] * 3 + [None]
-    assert abs(jobs[1].target[0] + 70.0) > 2.0  # guards do not stand on the flag
-
-
 def test_two_flag_mode_goes_for_the_enemy_flag():
     names = _names(_jobs([_player(1, TEAM_RED, 0.0)], team=TEAM_BLUE, x=70.0, at_base=True))
     assert names == {1: "get_flag"}

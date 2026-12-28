@@ -40,7 +40,6 @@ class SnapshotBuilder:
         rounds: Optional[Dict[str, Any]] = None,
         bot_debug: Optional[Dict[int, Dict[str, Any]]] = None,
         teams_state: Optional[Dict[int, Dict[str, Any]]] = None,
-        hud: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         players = self._collect_players(now_t, corpse_angles)
         flags = self._collect_flags(now_t)
@@ -64,8 +63,6 @@ class SnapshotBuilder:
         }
         if rounds is not None:
             snapshot["rounds"] = rounds
-        if hud is not None:
-            snapshot["hud"] = hud
         if bot_debug:
             snapshot["bot_debug"] = {
                 str(pid): data for pid, data in bot_debug.items()

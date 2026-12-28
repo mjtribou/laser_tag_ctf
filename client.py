@@ -78,9 +78,10 @@ from panda3d.core import loadPrcFileData
 from common.net import send_json, read_json, lan_discovery_broadcast, lan_discovery_query
 from server_browser_utils import (KNOWN_SERVERS_FILE, format_uptime, load_known_servers, save_known_servers)
 from game.constants import (
-    TEAM_RED, TEAM_BLUE, TEAM_NEUTRAL, PLAYER_HEIGHT, BASE_CAPTURE_RADIUS, FLAG_CARRY_HEIGHT, FLAG_PICKUP_RADIUS,
+    TEAM_RED, TEAM_BLUE, TEAM_NEUTRAL, PLAYER_HEIGHT, BASE_CAPTURE_RADIUS, CAPTURE_POINT_RADIUS, FLAG_CARRY_HEIGHT, FLAG_PICKUP_RADIUS,
 )
 from scoreboard import Scoreboard
+from render.watching import Watching, camera_behind
 from game.arena_features import ArenaFeatures
 from game.hats import choose_hat
 from game.player_movement import PlayerMover
@@ -1153,6 +1154,8 @@ class GameApp(ShowBase):
         self.predictor: Optional[Predictor] = None
         self.new_moves: List[Move] = []
         self._solid_cells: Set[Tuple[int, int, int]] = set()
+        self.watching = Watching()
+        self._faced_round: Optional[int] = None  # the last round that you were turned towards the enemy for
         self._cube = 1.0
         self._own_states: deque = deque(maxlen=1)  # the server's latest word on where you are
         self._own_ammo: Optional[Tuple[int, int]] = None  # last shot the server handled, and shots left then
@@ -1214,7 +1217,8 @@ class GameApp(ShowBase):
 
 
         # Light columns that show each base from across the map
-        for base_pos, side in ((self.mapdata.red_base, "red"), (self.mapdata.blue_base, "blue")):
+        point = self.mapdata.capture_point
+        for base_pos, side in ((self.mapdata.red_base, "red"), (self.mapdata.blue_base, "blue"), *([(point, "point")] if point else [])):
             beacon = self.loader.loadModel("models/box")
             beacon.setScale(2, 2, 6)
             beacon.setPos(base_pos[0] - 1, base_pos[1] - 1, base_pos[2] + 3)
@@ -1623,9 +1627,9 @@ class GameApp(ShowBase):
             cube_size,
             self.theme,
             rings=(
-                (self.mapdata.red_base, BASE_CAPTURE_RADIUS, "red"),
-                (self.mapdata.blue_base, BASE_CAPTURE_RADIUS, "blue"),
                 (self.mapdata.neutral_flag_stand, FLAG_PICKUP_RADIUS, "neutral"),
+                *([(self.mapdata.capture_point, CAPTURE_POINT_RADIUS, "point")] if self.mapdata.capture_point else
+                  [(self.mapdata.red_base, BASE_CAPTURE_RADIUS, "red"), (self.mapdata.blue_base, BASE_CAPTURE_RADIUS, "blue")]),
             ),
         )
         self.world_chunks_np = chunk_root
@@ -2335,77 +2339,65 @@ class GameApp(ShowBase):
         return f"{secs:02d}.{tenths}"
 
     def _update_round_hud(self, snapshot: Optional[Dict[str, Any]]) -> None:
-        hud = snapshot.get('hud') if snapshot else None
-        rounds = hud.get('rounds') if isinstance(hud, dict) else None
-        if not isinstance(rounds, dict) or not rounds.get('enabled'):
-            back_in = max((float(f.get('back_in', 0.0)) for f in (snapshot or {}).get('flags', [])), default=0.0)
-            waiting = back_in > 0.0 and not snapshot.get('match_over')
-            self.round_timer_text.setText(str(math.ceil(back_in)) if waiting else "")
-            self.round_phase_text.setText("Flag returns in" if waiting else "")
-            self.round_timer_text.setColor(*(self._round_timer_warn_color if back_in <= 3.0 else self._round_timer_base_color))
-            return
+        """Show the time left in a round and who is still in it, or how long until the flag returns."""
+        rounds = (snapshot or {}).get("rounds") or {}
+        text, below, hurry = "", "", False
+        if rounds and rounds["phase"] == "ready" and self._faced_round != rounds["round"] and self.local_team is not None:
+            self._faced_round = rounds["round"]
+            self._face_the_enemy()
+        if rounds and rounds["phase"] == "live":
+            text, hurry = self._format_round_timer(rounds["seconds"]), rounds["seconds"] <= 10.0
+            alive = self._by_team(rounds["alive"])
+            below = f"\1tr\1RED {alive[TEAM_RED]}\2   \1tb\1BLUE {alive[TEAM_BLUE]}\2"
+        elif not rounds:
+            back_in = max((float(f.get("back_in", 0.0)) for f in (snapshot or {}).get("flags", [])), default=0.0)
+            if back_in > 0.0 and not snapshot.get("match_over"):
+                text, below, hurry = str(math.ceil(back_in)), "Flag returns in", back_in <= 3.0
+        self.round_timer_text.setText(text)
+        self.round_timer_text.setFg(self._round_timer_warn_color if hurry else self._round_timer_base_color)
+        watched = next((p["name"] for p in (snapshot or {}).get("players", []) if p["pid"] == self.watching.pid), None)
+        self.round_phase_text.setText(below + (f"\nWatching {watched}  (fire for the next)" if watched else ""))
 
-        phase = str(rounds.get('phase') or '')
-        round_no = rounds.get('round')
-        try:
-            round_no = int(round_no)
-        except Exception:
-            round_no = None
+    def _face_the_enemy(self) -> None:
+        """Look from your own base towards the other one."""
+        bases = (self.mapdata.red_base, self.mapdata.blue_base)
+        ours, theirs = bases if self.local_team == TEAM_RED else bases[::-1]
+        self.yaw, self.pitch = math.degrees(math.atan2(ours[0] - theirs[0], theirs[1] - ours[1])), 0.0
 
-        intermission_remaining = float(rounds.get('intermission_remaining', 0.0) or 0.0)
-        hold_remaining = float(rounds.get('hold_remaining', 0.0) or 0.0)
-        time_remaining = float(rounds.get('time_remaining', 0.0) or 0.0)
-
-        if phase == 'intermission':
-            seconds = intermission_remaining
-        elif phase == 'secured':
-            seconds = hold_remaining if hold_remaining > 0.0 else time_remaining
-        else:
-            seconds = time_remaining
-
-        show_timer = seconds > 0.0 and phase != 'complete'
-        if show_timer:
-            timer_text = self._format_round_timer(seconds)
-            warn = phase in {'neutral', 'secured'} and seconds <= 10.0
-            color = self._round_timer_warn_color if warn else self._round_timer_base_color
-            self.round_timer_text.setColor(*color)
-            self.round_timer_text.setText(timer_text)
-        else:
-            self.round_timer_text.setText("")
-            self.round_timer_text.setColor(*self._round_timer_base_color)
-
-        if phase == 'complete':
-            phase_text = 'Match Complete'
-        elif phase == 'intermission':
-            next_round = (round_no or 0) + 1
-            phase_text = f"Round {next_round} starting" if show_timer else ''
-        elif phase == 'neutral':
-            phase_text = f"Round {round_no}" if round_no else 'Round'
-        elif phase == 'secured':
-            defender = self._coerce_team_value(rounds.get('defender'))
-            if defender in (TEAM_RED, TEAM_BLUE):
-                label = 'RED' if defender == TEAM_RED else 'BLUE'
-                phase_text = f"{label} defending"
-            else:
-                phase_text = 'Flag secured'
-        else:
-            phase_text = phase.replace('_', ' ').title() if phase else ''
-
-        self.round_phase_text.setText(phase_text)
+    @staticmethod
+    def _by_team(values: Dict[Any, Any]) -> Dict[int, Any]:
+        """Undo what JSON does to numbers used as keys."""
+        return {int(k): v for k, v in values.items()}
 
     def _update_match_banner(self, snapshot: Optional[Dict[str, Any]]) -> None:
-        """Show the winner and restart countdown while the match is over."""
-        if not snapshot or not snapshot.get("match_over"):
-            self.match_banner.setText("")
-            return
-        winner = self._coerce_team_value(snapshot.get("winner"))
-        text = {TEAM_RED: "RED TEAM WINS", TEAM_BLUE: "BLUE TEAM WINS"}.get(winner, "MATCH OVER")
-        key = {TEAM_RED: "team_red", TEAM_BLUE: "team_blue"}.get(winner)
+        """Show who won the match or the round, a capture under way, and countdowns."""
+        text, team = self._banner(snapshot or {})
+        key = {TEAM_RED: "team_red", TEAM_BLUE: "team_blue"}.get(team)
         self.match_banner.setFg(tuple(self.cfg.get("colors", {}).get(key, (1, 1, 1, 1))))
-        restart_in = snapshot.get("match_restart_in")
-        if restart_in is not None:
-            text += f"\nNext match in {math.ceil(float(restart_in))}"
         self.match_banner.setText(text)
+
+    def _banner(self, snapshot: Dict[str, Any]) -> Tuple[str, Optional[int]]:
+        rounds = snapshot.get("rounds") or {}
+        side = {TEAM_RED: "RED", TEAM_BLUE: "BLUE"}
+        if snapshot.get("match_over"):
+            winner = self._coerce_team_value(snapshot.get("winner"))
+            text = f"{side[winner]} TEAM WINS" if winner in side else "MATCH OVER"
+            restart_in = snapshot.get("match_restart_in")
+            return text + (f"\nNext match in {math.ceil(float(restart_in))}" if restart_in is not None else ""), winner
+        if not rounds:
+            return "", None
+        if rounds["phase"] == "ready":
+            return f"Round {rounds['round']}\n{math.ceil(rounds['seconds'])}", None
+        if rounds.get("result"):
+            winner, why = rounds["result"]["team"], rounds["result"]["why"]
+            wins = self._by_team(rounds["wins"])
+            how = {"capture": "Flag captured", "elimination": "Last team standing", "time": "Time ran out"}.get(why, "")
+            title = f"{side[winner]} WINS THE ROUND" if winner in side else "DRAW"
+            return f"{title}\n{how}   {wins[TEAM_RED]} : {wins[TEAM_BLUE]}", winner
+        capture = rounds.get("capture")
+        if capture:
+            return f"{side[capture['team']]} IS CAPTURING\n{capture['seconds']:.1f}", capture["team"]
+        return "", None
 
     def _apply_recoil(self):
         # Accumulate recoil into aim offsets (do not move the camera)
@@ -2672,6 +2664,15 @@ class GameApp(ShowBase):
         self.spec_pos += move
         self.spec_pos.z = max(1.0, self.spec_pos.z + vertical)
         self.camera.setPos(self.spec_pos)
+
+    def _watch_a_teammate(self, me: Dict[str, Any], latest: Dict[str, Any]) -> None:
+        """Look over a teammate's shoulder while out of a round. The fire button moves on to the next."""
+        pressed = self.mouseWatcherNode.is_button_down(MouseButton.one())
+        pid = self.watching.update(time.time(), me, latest.get("players", []), pressed) if latest.get("rounds") else None
+        node = self.player_nodes.get(pid)
+        if node is not None:
+            at = node.getPos(self.render)
+            self.camera.setPos(*camera_behind((at.x, at.y, at.z), self.yaw, self.pitch, self._solid_cells, self._cube))
 
     def _clip_to_obstacles(self, x, y, z, radius=0.38, epsilon=0.02):
         """
@@ -2967,6 +2968,7 @@ class GameApp(ShowBase):
                 cx, cy = self._clip_to_obstacles(cx, cy, cz, radius=radius, epsilon=0.02)
 
                 self.camera.setPos(cx, cy, cz)
+                self._watch_a_teammate(me1 or me0, latest)
 
                 if self.blaster_view is not None:
                     if (me1 or me0).get("alive", True):
@@ -3032,45 +3034,14 @@ class GameApp(ShowBase):
                     parts = [(name, team), " captured the flag!"]
                 elif evt == 'flag_back':
                     parts = ["The flag is back"]
-                elif evt == 'flag_secured':
-                    team_id = self._coerce_team_value(ev.get('team'))
-                    if team_id in (TEAM_RED, TEAM_BLUE):
-                        label = 'RED' if team_id == TEAM_RED else 'BLUE'
-                        parts = ["Team ", (label, team_id), " secured the flag"]
-                    else:
-                        parts = ["Flag secured"]
                 elif evt == 'match_start':
                     parts = ["New match started"]
                 elif evt == 'round_start':
-                    round_no = ev.get('round')
-                    try:
-                        round_no = int(round_no)
-                    except Exception:
-                        round_no = None
-                    if round_no and round_no > 0:
-                        parts = [f"Round {round_no} started"]
-                    else:
-                        parts = ["Round started"]
-                elif evt == 'round_win':
-                    team_id = self._coerce_team_value(ev.get('team'))
-                    if team_id in (TEAM_RED, TEAM_BLUE):
-                        label = 'RED' if team_id == TEAM_RED else 'BLUE'
-                        parts = [(label, team_id), " won the round"]
-                    else:
-                        parts = ["Round won"]
-                    reason = ev.get('reason')
-                    if reason:
-                        parts.append(f" ({reason})")
-                elif evt == 'round_draw':
-                    round_no = ev.get('round')
-                    try:
-                        round_no = int(round_no)
-                    except Exception:
-                        round_no = None
-                    if round_no and round_no > 0:
-                        parts = [f"Round {round_no} ended in a draw"]
-                    else:
-                        parts = ["Round ended in a draw"]
+                    parts = [f"Round {ev.get('round')}: go!"]
+                elif evt == 'capturing':
+                    parts = [(name, team), " is on the capture point!"]
+                elif evt in ('round_win', 'round_draw'):
+                    continue  # the banner says so
                 else:
                     parts = [(name, team), f" {evt}"]
                 norm = [(p, None) if isinstance(p, str) else p for p in parts]
