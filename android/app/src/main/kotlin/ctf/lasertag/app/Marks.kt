@@ -18,12 +18,12 @@ class Marks {
     /** A dot with a nose that points where the robot looks, for each team. */
     val robots = listOf(0, 1).map { team ->
         picture { c, s ->
-            val r = 0.3f * s; val mid = s / 2
-            val nose = Path().apply { moveTo(mid, 0.03f * s); lineTo(mid + 0.25f * s, mid - 0.17f * s); lineTo(mid - 0.25f * s, mid - 0.17f * s); close() }
+            val r = 0.27f * s; val mid = s / 2
+            val nose = Path().apply { moveTo(mid, 0.1f * s); lineTo(mid + 0.21f * s, mid - 0.17f * s); lineTo(mid - 0.21f * s, mid - 0.17f * s); close() }
             // The dark edge first, then white and the colour on top of it.
-            for ((color, wide) in listOf(Color.BLACK to 0.11f, Color.WHITE to 0.05f)) {
+            for ((color, wide) in listOf(Color.BLACK to 0.19f, Color.WHITE to 0.12f)) {
                 paint.color = color
-                paint.style = Paint.Style.FILL_AND_STROKE; paint.strokeWidth = 2 * wide * s * 0.6f; paint.strokeJoin = Paint.Join.ROUND
+                paint.style = Paint.Style.FILL_AND_STROKE; paint.strokeWidth = wide * s; paint.strokeJoin = Paint.Join.ROUND
                 c.drawPath(nose, paint); c.drawCircle(mid, mid, r, paint)
             }
             paint.style = Paint.Style.FILL; paint.color = teamLight(team)
@@ -69,7 +69,7 @@ class Marks {
         c.drawText(letter, s / 2, 0.7f * s, paint)
     }
 
-    fun word(text: String, color: Int) = Sign(text, color, 44f, false)
+    fun word(text: String, color: Int) = Sign(text, color, 44f, false, 9f)
 
     private fun picture(draw: (Canvas, Float) -> Unit): Sign {
         val bitmap = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)

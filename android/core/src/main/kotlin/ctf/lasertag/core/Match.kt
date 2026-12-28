@@ -46,6 +46,7 @@ abstract class Match(protected val session: Session, val timeline: Timeline = Ti
         var latest: Snapshot? = null
         while (true) {
             val update = session.inbox.poll() ?: break
+            if (latest == null) updateGap = 0.0
             count(update.arrived)
             val s = update.snapshot
             timeline.add(s, update.arrived)
@@ -61,7 +62,7 @@ abstract class Match(protected val session: Session, val timeline: Timeline = Ti
     // ---------- How the connection does ----------
     private val steadiness = Steadiness()
     private var arrivedAt = session.joinedAt
-    /** Seconds between the last two updates. */
+    /** Seconds between the last two updates, or the longest wait if several came at once, as they do after the link stood still. */
     protected var updateGap = 0.0
         private set
     private var countedAt = session.joinedAt
@@ -73,12 +74,13 @@ abstract class Match(protected val session: Session, val timeline: Timeline = Ti
     private var longestGap = 0.0
 
     private fun count(arrived: Double) {
-        updateGap = arrived - arrivedAt
+        val gap = arrived - arrivedAt
+        updateGap = maxOf(updateGap, gap)
         arrivedAt = arrived
         counted++
         updates++
-        longestGap = maxOf(longestGap, updateGap)
-        if (updateGap > 0.5) session.note("No updates for ${ms(updateGap)}")
+        longestGap = maxOf(longestGap, gap)
+        if (gap > 0.5) session.note("No updates for ${ms(gap)}")
     }
 
     /** Takes how long the server's answers take now, in seconds. */

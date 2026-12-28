@@ -32,8 +32,12 @@ Copy the APK to the phone and open it there. Android asks once whether that app 
 
 If you leave the app for more than a few seconds it leaves the match, and joins again when you return. If the game stutters, set Graphics to Fast.
 
+**Unsteady connection** below the clock means that updates stay away or answers take long, so you may be pulled back to where the server has you. The number is the delay.
+
+**Share log** in the menu passes on the app's notes about its connection and its pictures, for example to find out why you were pulled back. They do not say where the server is.
+
 ## Watch
-**Watch** in the menu shows a match without taking a place in it. The button on the right changes the view:
+**Watch** in the menu shows a match without taking a place in it. The **View** button changes how you look at it:
 
 | View | Touch | Gamepad |
 |---|---|---|

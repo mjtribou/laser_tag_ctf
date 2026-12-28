@@ -1,12 +1,14 @@
 package ctf.lasertag.app
 
 import android.content.res.AssetManager
+import android.graphics.Color
 import android.opengl.GLES30.*
 import android.opengl.GLSurfaceView
 import ctf.lasertag.core.*
 import java.util.concurrent.ConcurrentHashMap
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.exp
 import kotlin.math.max
@@ -120,11 +122,22 @@ class GameRenderer(
     @Volatile var padTurnYaw = 0.0  // degrees a second, from a gamepad
     @Volatile var padTurnPitch = 0.0
 
+    // A slow phone may do this all the time, which must not push everything else out of the notes.
+    private var stops = 0
+    private var longestStop = 0.0
+    private var stopsNotedAt = 0.0
+    private fun noteStops(now: Double) {
+        if (stops == 0 || now - stopsNotedAt < 10.0) return
+        note(if (stops == 1) "The picture stood still for ${(1000 * longestStop).toInt()} ms" else "The picture stood still $stops times, for ${(1000 * longestStop).toInt()} ms at most")
+        stopsNotedAt = now; stops = 0; longestStop = 0.0
+    }
+
     override fun onDrawFrame(gl: GL10?) {
         val now = seconds()
         if (paused) { paused = false; last = 0.0 }
         val dt = if (last == 0.0) 0.0 else (now - last).coerceIn(0.0, 0.25)
-        if (last != 0.0 && now - last > 0.25) note("The picture stood still for ${(1000 * (now - last)).toInt()} ms")
+        if (last != 0.0 && now - last > 0.25) { stops++; longestStop = maxOf(longestStop, now - last) }
+        noteStops(now)
         last = now
         countFrames(now)
         pictures?.ready?.poll()?.let { textures[it.name] = upload(it) }
@@ -508,18 +521,21 @@ class GameRenderer(
             val team = p.state.team.coerceIn(0, 1)
             if (!p.state.alive) { mark(marks.out[team], p.at, 0.7 * size, 0.7f); continue }
             if (p.state.pid in carriers) mark(marks.halo, p.at, 1.55 * size)
-            mark(marks.robots[team], p.at, size, turned = p.yaw)
+            mark(marks.robots[team], p.at, size, turned = p.yaw - g.camera!!.yaw)
             if (p.state.pid in carriers) mark(marks.flag, p.at, 21 * dp, lift = 0.75 * size + 9 * dp)
         }
-        // Names go below, unless there is one already.
-        val taken = ArrayList<DoubleArray>()
+        // Names go below, unless something else is there already.
+        class Place(val x: Double, val y: Double, val wide: Double, val high: Double, val pid: Int)
+        fun place(at: Vec, wide: Double, high: Double, pid: Int) =
+            Place(at.x * right.x + at.y * right.y, at.x * up.x + at.y * up.y + at.z * up.z, wide, high, pid)
+        val taken = order.filter { it.state.alive }.mapTo(ArrayList()) { place(it.at, 0.8 * size, 0.8 * size, it.state.pid) }
         for (p in order.reversed()) if (p.state.alive) {
-            val name = sign("map ${p.state.team} ${p.state.name}") { marks.word(p.state.name, teamLight(p.state.team)) }
-            val high = 12.5 * dp; val wide = high * name.shape
-            val at = p.at - up * (0.5 * size * (if (p.state.pid in carriers) 1.5 else 1.0) + high)
-            val x = at.x; val y = at.y * up.y + at.z * up.z  // on the screen
-            if (taken.any { kotlin.math.abs(it[0] - x) < 0.45 * (it[1] + wide) && kotlin.math.abs(it[2] - y) < 0.8 * high }) continue
-            taken.add(doubleArrayOf(x, wide, y))
+            val name = sign("map ${p.state.name}") { marks.word(p.state.name, Color.WHITE) }
+            val high = 13 * dp
+            val at = p.at - up * (0.45 * size * (if (p.state.pid in carriers) 1.5 else 1.0) + high)
+            val here = place(at + up * (0.5 * high), high * name.shape, high, p.state.pid)
+            if (taken.any { it.pid != here.pid && abs(it.x - here.x) < 0.47 * (it.wide + here.wide) && abs(it.y - here.y) < 0.4 * (it.high + here.high) }) continue
+            taken.add(here)
             hang(name, at, high, 1f, right, up)
         }
         forgetSigns(used)

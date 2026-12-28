@@ -165,13 +165,13 @@ class Sign(bitmap: Bitmap) {
         bitmap.recycle()
     }
 
-    /** Text, with a small arrow below it if it is a [marker]. */
-    constructor(text: String, color: Int, size: Float, marker: Boolean) : this(write(text, color, size, marker))
+    /** Text, with a small arrow below it if it is a [marker], and a dark edge if [edge] is not 0. */
+    constructor(text: String, color: Int, size: Float, marker: Boolean, edge: Float = 0f) : this(write(text, color, size, marker, edge))
 
     fun delete() = glDeleteTextures(1, intArrayOf(id), 0)
 
     private companion object {
-        fun write(text: String, color: Int, size: Float, marker: Boolean): Bitmap {
+        fun write(text: String, color: Int, size: Float, marker: Boolean, edge: Float): Bitmap {
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 textSize = size
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
@@ -182,6 +182,11 @@ class Sign(bitmap: Bitmap) {
             val height = (size * (if (marker) 1.9f else 1.3f)).toInt()
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
+            if (edge > 0f) {
+                paint.style = Paint.Style.STROKE; paint.strokeWidth = edge; paint.strokeJoin = Paint.Join.ROUND; paint.color = Color.BLACK
+                canvas.drawText(text, width / 2f, size, paint)
+                paint.style = Paint.Style.FILL; paint.clearShadowLayer()
+            }
             paint.color = if (color != 0) color else Color.WHITE
             canvas.drawText(text, width / 2f, size, paint)
             if (marker) canvas.drawText("▾", width / 2f, size * 1.75f, paint)

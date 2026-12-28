@@ -91,6 +91,16 @@ class WatchTest {
 
     private fun robot(at: Vec, yaw: Double, pid: Int = 1) = shown().player(pid)!!.let { ShownPlayer(it, at, yaw, 0.0, Vec.ZERO) }
 
+    @Test fun looksFromHigherUpWithAWallBehind() {
+        val b = Blocks((-5..5).flatMap { x -> (0..3).map { z -> Blocks.Cell(x, -1, z) to 0 } }.toMap(), 2.0)  // up to y = 0
+        val back = robot(Vec(0.0, 0.9, 0.0), 0.0)
+        val v = FollowView(); val c = v.camera(0.0, 0.01, back, 0.0, 0.0, b)
+        assertTrue("$c", c.pitch < -50 && (c.eye - back.at).length() > 2.0 && c.eye.y > 0.05)
+        var after = c
+        for (i in 1..200) after = v.camera(i * 0.01, 0.01, robot(Vec(0.0, 9.0, 0.0), 0.0), 0.0, 0.0, b)
+        assertEquals("and back down in the open", -10.0, after.pitch, 1.0)
+    }
+
     @Test fun followsFromBehindAndDriftsBack() {
         val a = arena("reactor"); val high = Vec(0.0, 0.0, 60.0)
         val v = FollowView()
@@ -132,9 +142,9 @@ class WatchTest {
                 return Mat4.apply(m, p) * (1.0 / w)
             }
             for (x in listOf(-0.5, 0.5)) for (y in listOf(-0.5, 0.5)) project(Vec(x * a.sizeX, y * a.sizeY, 0.0)).let {
-                assertTrue("${a.name} $it", abs(it.x) <= 0.96 && it.y in -0.95..0.77)
+                assertTrue("${a.name} $it", abs(it.x) <= 0.96 && it.y in -0.95..0.69)
             }
-            assertTrue("red is on the left", project(a.redBase).x < project(a.blueBase).x)
+            assertTrue("red is on the left or in front", project(a.redBase).x < project(a.blueBase).x - 0.3 || project(a.redBase).y < project(a.blueBase).y - 0.3)
 
             // What is under the fingers stays there while zooming.
             val place = a.redBase.copy(z = 0.0)

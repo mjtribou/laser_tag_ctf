@@ -120,12 +120,12 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         val always = listOf(
             Spot(Job.MENU, left + dp(20f), top + dp(20f), dp(18f)),
             Spot(Job.SCORES, right - dp(20f), top + dp(20f), dp(18f)),
-            Spot(Job.WAY, right - dp(62f), height / 2f - dp(6f), dp(19f), dp(43f)),
+            Spot(Job.WAY, right - dp(146f), bottom - dp(20f), dp(19f), dp(43f)),
         )
         spots = always + when (watch.way) {
             Way.FOLLOW -> listOf(
                 Spot(Job.PREVIOUS, left + dp(38f), bottom - dp(38f), dp(30f)), Spot(Job.NEXT, right - dp(38f), bottom - dp(38f), dp(30f)),
-                Spot(Job.AUTO, left + dp(62f), height / 2f - dp(6f), dp(19f), dp(43f)),
+                Spot(Job.AUTO, left + dp(146f), bottom - dp(20f), dp(19f), dp(43f)),
             )
             Way.ABOVE -> emptyList()
             Way.FREE -> listOf(Spot(Job.UP, right - dp(38f), bottom - dp(108f), dp(29f)), Spot(Job.DOWN, right - dp(38f), bottom - dp(38f), dp(29f)))
@@ -318,7 +318,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         else write(c, hud.timer, mid, top + dp(26f), 24f, if (hud.hurry) RED_LIGHT else Color.WHITE)
         write(c, hud.below, mid, top + dp(48f), 13f, 0)
         hud.trouble?.let {
-            val y = top + dp(if (hud.below.isEmpty()) 56f else 72f)
+            val y = top + dp(if (hud.watching?.way == Way.ABOVE && hud.banner.isNotEmpty()) 100f else if (hud.below.isEmpty()) 56f else 72f)
             write(c, "Unsteady connection   $it ms", mid, y, 13f, WARNING)
         }
         for ((i, line) in hud.news.withIndex()) write(c, line, left + dp(48f), top + dp(17f + 17f * i), 13f, -1)
@@ -326,23 +326,34 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         if (settings.showRate) {
             // Those who watch have no ping, and a name at the bottom.
             if (hud.watching == null) write(c, "$rate fps   ${hud.ping} ms   ${hud.updates} updates/s", mid, bottom, 11f, Color.LTGRAY, heavy = false)
-            else write(c, "$rate fps   ${hud.updates} updates/s", left + dp(48f), bottom + dp(4f), 11f, Color.LTGRAY, Paint.Align.LEFT, heavy = false)
+            else write(c, "$rate fps   ${hud.updates} updates/s", left + dp(218f), bottom, 11f, Color.LTGRAY, Paint.Align.LEFT, heavy = false)
         }
     }
 
     private fun drawMiddle(c: Canvas, hud: HudState) {
         val mid = width / 2f
+        if (hud.watching?.way == Way.ABOVE) {
+            // On one line at the top, out of the way of the arena.
+            if (hud.banner.isEmpty()) return
+            write(c, hud.banner.joinToString("   "), mid, top + dp(72f), 16f, color(hud.bannerTeam))
+            hud.capturing?.let { bar(c, it, top + dp(77f), color(hud.bannerTeam)) }
+            return
+        }
         val at = height * 0.27f
         for ((i, line) in hud.banner.withIndex()) write(c, line, mid, at + dp(if (i == 0) 0f else 28f), if (i == 0) 28f else 20f, color(hud.bannerTeam))
         hud.capturing?.let {
-            paint.style = Paint.Style.FILL
-            val y = at + dp(38f); val half = dp(90f)
-            paint.color = Color.argb(140, 0, 0, 0)
-            box.set(mid - half, y, mid + half, y + dp(8f)); c.drawRoundRect(box, dp(4f), dp(4f), paint)
-            paint.color = color(hud.bannerTeam)
-            box.set(mid - half, y, mid - half + 2 * half * it, y + dp(8f)); c.drawRoundRect(box, dp(4f), dp(4f), paint)
+            bar(c, it, at + dp(38f), color(hud.bannerTeam))
         }
         if (hud.hint.isNotEmpty()) write(c, hud.hint, mid, height * 0.72f, 15f)
+    }
+
+    private fun bar(c: Canvas, share: Float, y: Float, color: Int) {
+        val mid = width / 2f; val half = dp(90f)
+        paint.style = Paint.Style.FILL
+        paint.color = Color.argb(140, 0, 0, 0)
+        box.set(mid - half, y, mid + half, y + dp(8f)); c.drawRoundRect(box, dp(4f), dp(4f), paint)
+        paint.color = color
+        box.set(mid - half, y, mid - half + 2 * half * share, y + dp(8f)); c.drawRoundRect(box, dp(4f), dp(4f), paint)
     }
 
     // ---------- Buttons ----------
@@ -419,7 +430,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
             Way.FREE -> "Move on the left, look on the right"
         }
         if (seconds() < hintUntil) {
-            write(c, hint, width / 2f, bottom - dp(66f), 14f)
+            write(c, hint, width / 2f, bottom - dp(36f), 14f)
             postInvalidateDelayed(300)
         }
     }
@@ -439,19 +450,19 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
 
     /** Draws the name of the robot you follow, and what there is to say about it. */
     private fun drawPlate(c: Canvas, hud: WatchHud) {
-        val mid = width / 2f; val y = bottom - dp(38f)
+        val mid = width / 2f; val y = bottom - dp(5f)
         text.typeface = bold
-        text.textSize = dp(20f); val name = text.measureText(hud.name)
-        text.textSize = dp(13f); val note = text.measureText(hud.note)
-        val half = maxOf(name, note, dp(90f)) / 2 + dp(16f)
-        box.set(mid - half, y - dp(24f), mid + half, y + dp(if (hud.note.isEmpty()) 12f else 30f))
+        text.textSize = dp(17f); val name = text.measureText(hud.name)
+        text.textSize = dp(13f); val note = if (hud.note.isEmpty()) 0f else text.measureText(hud.note) + dp(10f)
+        val half = (name + note) / 2
+        box.set(mid - half - dp(14f), y - dp(20f), mid + half + dp(14f), y + dp(9f))
         paint.style = Paint.Style.FILL
-        paint.color = Color.argb(140, 6, 6, 20); c.drawRoundRect(box, dp(10f), dp(10f), paint)
+        paint.color = Color.argb(150, 6, 6, 20); c.drawRoundRect(box, dp(9f), dp(9f), paint)
         // A bar in the colour of the team, or of the flag if it has one.
         paint.color = if (hud.carries) FLAG_LIGHT else color(hud.team)
-        c.drawRect(mid - half + dp(10f), y - dp(24f), mid + half - dp(10f), y - dp(21f), paint)
-        write(c, hud.name, mid, y + dp(4f), 20f, if (hud.alive) color(hud.team) else Color.GRAY)
-        write(c, hud.note, mid, y + dp(22f), 13f, if (hud.carries) FLAG_LIGHT else Color.LTGRAY)
+        c.drawRect(mid - half, y - dp(20f), mid + half, y - dp(17.5f), paint)
+        write(c, hud.name, mid - half, y, 17f, if (hud.alive) color(hud.team) else Color.GRAY, Paint.Align.LEFT)
+        write(c, hud.note, mid + half, y, 13f, if (hud.carries) FLAG_LIGHT else Color.LTGRAY, Paint.Align.RIGHT)
     }
 
     private fun drawIcon(c: Canvas, s: Spot, alpha: Int = 255) {

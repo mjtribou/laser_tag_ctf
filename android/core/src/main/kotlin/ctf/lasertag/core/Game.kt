@@ -156,7 +156,7 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
             val metres = Math.round(100 * p.metres) / 100.0
             pulled.add(listOf(metres, p.moves, Math.round(1000 * updateGap) / 1000.0))
             val at = predictor.position()
-            session.note("Pulled back $metres m to (%.1f, %.1f, %.1f): ${p.moves} moves without an answer, ${ms(updateGap)} between the last two updates".format(java.util.Locale.ROOT, at.x, at.y, at.z))
+            session.note("Pulled back $metres m to (%.1f, %.1f, %.1f): ${p.moves} moves without an answer, ${ms(updateGap)} without updates before".format(java.util.Locale.ROOT, at.x, at.y, at.z))
         }
     }
 
