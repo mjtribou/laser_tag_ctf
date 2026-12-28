@@ -5,7 +5,8 @@ import numpy as np
 import pytest
 from panda3d.core import GeomVertexReader, NodePath
 
-from render.hats import HATS, SKINS, HatRack, choose_hat
+from game.hats import HATS, SKINS, choose_hat, clean_choice
+from render.hats import HatRack
 
 RED, BLUE = (0.85, 0.2, 0.1, 1), (0.15, 0.45, 0.95, 1)
 ALL = [(hat, skin) for hat in HATS for skin in SKINS]
@@ -63,6 +64,25 @@ def test_hat_choice_follows_settings_and_ignores_unknown_values():
     assert choose_hat("Ann", cfg)[0] == "crown"
     hat, skin = choose_hat("Ann", {"default": {"type": "sombrero", "color": "purple"}})
     assert hat in HATS and skin in SKINS
+
+
+def test_a_players_own_choice_is_shown_unless_overridden_here():
+    choice = {"type": "crown", "skin": "camo"}
+    assert choose_hat("Ann", {}, choice) == ("crown", "camo")
+    assert choose_hat("Ann", {"default": {"type": "helmet", "skin": "any"}}, choice) == ("crown", "camo")
+    assert choose_hat("Ann", {"assignments": {"Ann": {"type": "helmet", "skin": "stripes"}}}, choice) == ("helmet", "stripes")
+    # Half a choice leaves the other half to the name.
+    assert choose_hat("Ann", {}, {"type": "crown", "skin": "any"}) == ("crown", choose_hat("Ann", {})[1])
+
+
+@pytest.mark.parametrize("bad", [None, "crown", 7, [], {}, {"type": ["crown"]}, {"type": {"a": 1}, "skin": 3}, {"type": "sombrero"}])
+def test_unknown_choices_from_clients_are_dropped(bad):
+    assert clean_choice(bad) is None
+    assert choose_hat("Ann", {}, bad) == choose_hat("Ann", {})
+
+
+def test_nothing_but_the_choice_is_passed_on():
+    assert clean_choice({"type": "crown", "skin": "x" * 9000, "extra": "y" * 9000}) == {"type": "crown"}
 
 
 def test_configured_hats_are_valid():

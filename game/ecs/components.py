@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from game.prediction import MoveQueue
 
@@ -89,6 +89,7 @@ class PlayerInfo:
     name: str
     team: int
     is_bot: bool = False
+    hat: Optional[Dict[str, str]] = None  # the player's own choice, if they made one
 
 
 @dataclass
