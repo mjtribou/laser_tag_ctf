@@ -1,7 +1,7 @@
 import json
 
 import pytest
-from panda3d.core import GeomVertexReader, LVector3, TextureAttrib
+from panda3d.core import GeomVertexReader, LVector3, Texture, TextureAttrib
 
 from render.block_textures import load_block_textures
 from render.chunk_mesher import ChunkMesher
@@ -10,8 +10,7 @@ from world.map_adapter import BlockDef, load_map_to_voxels
 CFG = {
     "colors": {"team_red": [1, 0, 0, 1], "team_blue": [0, 0, 1, 1]},
     "cube_atlas": {
-        "grid": [2, 2],
-        "types": {"0": {"all": 0}, "1": {"all": 1, "top": 3}},
+        "types": {"0": {"all": 0}, "1": {"sides": 1, "top": 3, "bottom": 5}},
         "team_tint": {"enabled": True, "intensity": 0.5, "blend_width_m": 8.0},
     },
 }
@@ -36,26 +35,66 @@ def test_map_keeps_box_types():
     assert sorted(b.box_type for b in registry.values()) == [0, 1, 2, 3]
 
 
-def test_default_config_has_a_tile_for_every_standard_type():
+def test_default_config_only_uses_tiles_that_exist():
     with open("configs/defaults.json") as f:
-        assert set(json.load(f)["cube_atlas"]["types"]) == {"0", "1", "2", "3"}
+        atlas = json.load(f)["cube_atlas"]
+    assert set(atlas["types"]) == {"0", "1", "2", "3"}
+
+    def flat(value):
+        return [t for v in value for t in flat(v)] if isinstance(value, list) else [value]
+
+    used = {t for spec in atlas["types"].values() for value in spec.values() for t in flat(value)}
+    assert used == set(range(16))  # and none of the drawn tiles go to waste
 
 
 def test_tile_lookup_uses_face_overrides(textures):
-    assert textures.tile_for(0, (0, 0, 1)) == 0
-    assert textures.tile_for(1, (1, 0, 0)) == 1
-    assert textures.tile_for(1, (0, 0, 1)) == 3
+    cell = (3, 4, 5)
+    assert textures.tile_for(0, (0, 0, 1), cell) == 0
+    assert textures.tile_for(1, (1, 0, 0), cell) == 1
+    assert textures.tile_for(1, (0, 0, 1), cell) == 3
+    assert textures.tile_for(1, (0, 0, -1), cell) == 5
 
 
-def test_tiles_keep_all_maps_and_use_mesh_texcoords(textures):
-    assert len(textures.states) == 4
+def _textures_with_top(top):
+    return load_block_textures({"cube_atlas": {"types": {"0": {"top": top}}}})
+
+
+def test_tile_mix_is_repeatable_and_follows_the_weights():
+    cells = [(x, y, 0) for x in range(-40, 40) for y in range(-40, 40)]
+    first, second = _textures_with_top([4, 4, 4, 5]), _textures_with_top([4, 4, 4, 5])
+    tiles = [first.tile_for(0, (0, 0, 1), c) for c in cells]
+    assert tiles == [second.tile_for(0, (0, 0, 1), c) for c in cells]
+    assert set(tiles) == {4, 5}
+    assert tiles.count(5) / len(tiles) == pytest.approx(0.25, abs=0.03)
+
+
+def test_tile_groups_stay_together_within_a_patch():
+    mixed = _textures_with_top([[1, 2], [3]])
+    groups = set()
+    for px in range(-5, 5):
+        patch = {mixed.tile_for(0, (0, 0, 1), (px * 4 + i, j, 0)) for i in range(4) for j in range(4)}
+        assert patch <= {1, 2} or patch == {3}
+        groups.add(min(patch))
+    assert 3 in groups and len(groups) > 1
+
+
+def test_every_tile_has_all_maps(textures):
+    assert len(textures.states) == 16
     for state in textures.states:
         attrib = state.getAttrib(TextureAttrib)
-        assert attrib.getNumOnStages() == 3  # colour, roughness, normal
-        for i in range(3):
+        formats = {}
+        for i in range(attrib.getNumOnStages()):
             stage = attrib.getOnStage(i)
             assert str(stage.getTexcoordName()) == "texcoord"
-            assert attrib.getOnTexture(stage).getXSize() == 512
+            texture = attrib.getOnTexture(stage)
+            assert texture.getXSize() == texture.getYSize() == 512
+            formats[stage.getName()] = texture.getFormat()
+        assert formats == {
+            "block_base": Texture.F_srgb,
+            "block_glow": Texture.F_srgb,
+            "block_normal": Texture.F_rgb,
+            "block_rough": Texture.F_rgb,
+        }
 
 
 def test_tint_blends_from_neutral_to_team_colour(textures):
@@ -69,7 +108,7 @@ def test_each_tile_gets_its_own_geom(textures, greedy):
     mesher = ChunkMesher(REGISTRY, use_atlas=False, greedy=greedy, textures=textures)
     node = mesher.build_geomnode([(20, 0, 0, 1), (22, 0, 0, 2)], (0, 0, 0), (32, 32, 32))
     states = {node.node().getGeomState(i) for i in range(node.node().getNumGeoms())}
-    assert states == {textures.states[0], textures.states[1], textures.states[3]}
+    assert states == {textures.states[i] for i in (0, 1, 3, 5)}
 
 
 def test_merged_face_repeats_the_tile_per_block(textures):

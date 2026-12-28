@@ -300,7 +300,7 @@ class ChunkMesher:
                     vwriter,
                     nwriter,
                     twriter,
-                    self._prim_for(prims, block_id, normal),
+                    self._prim_for(prims, self._tile_for(block_id, normal, (wx, wy, wz))),
                     vertex_index,
                     triangles_out,
                     tint,
@@ -347,7 +347,7 @@ class ChunkMesher:
         vertex_index: int,
         config: _FaceConfig,
     ) -> int:
-        planes: Dict[int, Dict[Tuple[int, int], Tuple[int, Tuple[float, ...]]]] = {}
+        planes: Dict[int, Dict[Tuple[int, int], Tuple[int, Tuple[float, ...], Optional[int]]]] = {}
         dir_vec = config.direction
         axis = config.axis
         u_axis = config.u_axis
@@ -363,7 +363,11 @@ class ChunkMesher:
             plane_coord = coords[axis] + (1 if config.positive else 0)
             u_coord = coords[u_axis]
             v_coord = coords[v_axis]
-            planes.setdefault(plane_coord, {})[(u_coord, v_coord)] = (block_id, self._tint_for(coords[0]))
+            planes.setdefault(plane_coord, {})[(u_coord, v_coord)] = (
+                block_id,
+                self._tint_for(coords[0]),
+                self._tile_for(block_id, config.normal, coords),
+            )
 
         step = self._scale
         for plane in sorted(planes.keys()):
@@ -373,7 +377,7 @@ class ChunkMesher:
                 if (u, v) in used:
                     continue
                 base = grid[(u, v)]
-                block_id, tint = base
+                block_id, tint, tile = base
                 uv_base = self._uvs_for_face(block_id, config.normal)
                 width = 1
                 while True:
@@ -448,7 +452,7 @@ class ChunkMesher:
                     vwriter,
                     nwriter,
                     twriter,
-                    self._prim_for(prims, block_id, config.normal),
+                    self._prim_for(prims, tile),
                     vertex_index,
                     triangles_out,
                     tint,
@@ -520,14 +524,15 @@ class ChunkMesher:
             return (1.0, 1.0, 1.0, 1.0)
         return self._textures.tint_at((wx + 0.5) * self._scale)
 
-    def _prim_for(
-        self, prims: Dict[Optional[int], GeomTriangles], block_id: int, normal: Tuple[int, int, int]
-    ) -> GeomTriangles:
-        """Return the primitive for the tile on this face, one per texture."""
-        tile = None
-        if self._textures is not None:
-            block = self.block_registry.get(block_id)
-            tile = self._textures.tile_for(getattr(block, "box_type", 0), normal)
+    def _tile_for(self, block_id: int, normal: Tuple[int, int, int], cell: Tuple[int, int, int]) -> Optional[int]:
+        if self._textures is None:
+            return None
+        block = self.block_registry.get(block_id)
+        return self._textures.tile_for(getattr(block, "box_type", 0), normal, cell)
+
+    @staticmethod
+    def _prim_for(prims: Dict[Optional[int], GeomTriangles], tile: Optional[int]) -> GeomTriangles:
+        """Return the primitive for a tile, one per texture."""
         if tile not in prims:
             prims[tile] = GeomTriangles(Geom.UHStatic)
         return prims[tile]
