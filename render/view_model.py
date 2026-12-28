@@ -5,7 +5,7 @@ import math
 import random
 from typing import Optional, Sequence, Tuple
 
-from panda3d.core import DepthOffsetAttrib, NodePath, Point3, Vec3
+from panda3d.core import DepthOffsetAttrib, NodePath, Point3, PointLight, Vec3
 
 from render.arena_theme import SHADOW_CAMERAS
 from render.robot_skin import RobotSkin
@@ -21,6 +21,12 @@ KICK_FADE = 14.0  # per second
 KICK_MOST = 1.4  # shots' worth, when firing without a break
 FLASH_TIME = 0.05
 FLASH_SIZE = 0.13
+# The light the flash casts on the arm. From the muzzle it sits up and towards the
+# crosshair, so that it catches the sides of the barrel you can see.
+LIGHT_AT = Vec3(-0.07, 0.0, 0.07)
+LIGHT_TIME = 0.1  # a little longer than the flash, as if the metal glowed on
+LIGHT_POWER = 9.0
+LIGHT_FALLOFF = (1.0, 0.0, 30.0)  # so that it is strongest at the tip
 TURN_LAG, TURN_MOST = 0.012, 3.5  # degrees behind for each degree a second, and at most
 
 
@@ -38,6 +44,11 @@ class BlasterView:
         self._arm.setPos(0, 0, 0)
         self._muzzle = self._arm.find("**/Blaster")
         self._flash: Optional[NodePath] = None
+        self._light = self.root.attachNewNode(PointLight("muzzle_light"))
+        self._light.node().setAttenuation(LIGHT_FALLOFF)
+        self._light.node().setColor((0, 0, 0, 1))
+        self._arm.setLight(self._light)  # always on, but dark until a shot, and only for the arm
+        self._light_left = 0.0
         self._color: Optional[Tuple[float, ...]] = None
         self._kick = self._flash_left = self._stride = self._speed = 0.0
         self._lag = [0.0, 0.0]
@@ -59,13 +70,13 @@ class BlasterView:
 
     def fire(self) -> None:
         self._kick = min(KICK_MOST, self._kick + 1.0)
-        self._flash_left = FLASH_TIME
+        self._flash_left, self._light_left = FLASH_TIME, LIGHT_TIME
         if self._flash is not None:
             self._flash.setR(random.uniform(0.0, 360.0))
 
     def hide(self) -> None:
         self.root.hide()
-        self._kick = self._flash_left = 0.0
+        self._kick = self._flash_left = self._light_left = 0.0
         self._last = None
 
     @property
@@ -109,3 +120,13 @@ class BlasterView:
             else:
                 self._flash.hide()
             self._flash_left -= dt
+        self._shine(dt)
+
+    def _shine(self, dt: float) -> None:
+        """Light the arm from the muzzle for a moment after each shot."""
+        power = LIGHT_POWER * (max(0.0, self._light_left) / LIGHT_TIME) ** 2
+        # Half white, like the middle of the flash, so that metal shows a hot highlight.
+        color = [power * (0.5 + 0.5 * c) for c in vivid(self._color or (1.0, 1.0, 1.0))]
+        self._light.node().setColor((*color, 1))
+        self._light.setPos(self._muzzle.getPos(self.root) + LIGHT_AT)
+        self._light_left -= dt
