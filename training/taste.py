@@ -53,6 +53,7 @@ def taste(outputs: torch.Tensor, is_bot: torch.Tensor, likes: Mapping[str, float
 # bots and the other to its worst: best on it won 62% for rushing, 57% for taking the flag and
 # 41% for holding places ahead, +-4. Hunting made no difference.
 STAFFING = {"rush": 1.0, "flag": 0.6, "forward": -0.7}
+WELL_STAFFED = 0.2  # of about 0.8 at most
 
 
 def staffing(outputs: torch.Tensor, is_bot: torch.Tensor, mates: torch.Tensor) -> torch.Tensor:

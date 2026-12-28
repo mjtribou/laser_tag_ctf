@@ -80,6 +80,7 @@ class Style:
     about: str
     likes: Mapping[str, float]
     most: float = 0.6
+    plenty: float = 0.35  # as training.taste measures it: beyond this, only winning counts
 
     def reward(self, now: Mapping[str, float], share_of_match: float) -> float:
         total = sum(abs(v) for v in self.likes.values()) or 1.0
@@ -87,9 +88,9 @@ class Style:
 
 
 STYLES: Dict[str, Style] = {s.name: s for s in (
-    Style("Viper", "Strikes fast and deep, and never sits still", {"rush": 1.0, "forward": 1.0, "guard": -0.5}),
+    Style("Viper", "Strikes fast and deep, and never sits still", {"rush": 1.0, "forward": 1.0, "guard": -0.5}, plenty=0.4),
     Style("Mantis", "Waits in the dark until you are too close", {"ambush": 1.0, "guard": 0.5, "rush": -0.5}),
-    Style("Phalanx", "One team, one block, one direction", {"together": 1.0, "escort": 0.5, "steadfast": 0.3}),
-    Style("Mirage", "Never where you are looking", {"sides": 1.0, "together": -0.7, "hunt": 0.3}),
+    Style("Phalanx", "One team, one block, one direction", {"together": 1.0, "escort": 0.5, "steadfast": 0.3}, plenty=0.6),
+    Style("Mirage", "Never where you are looking", {"sides": 1.0, "together": -0.7, "hunt": 0.3}, plenty=0.27),
 )}
 PLAIN: Optional[Style] = None

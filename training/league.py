@@ -219,8 +219,7 @@ class League:
     def _teach(self, learner: Learner, traces: list, entries: List[Dict[str, Any]]) -> None:
         if not traces:
             return
-        likes = STYLES[learner.style].likes if learner.style else None
-        log = improve(self.nets[learner.name], self.optimisers[learner.name], pack(traces), self.recipe, likes, self.indulge(learner))
+        log = improve(self.nets[learner.name], self.optimisers[learner.name], pack(traces), self.recipe, STYLES.get(learner.style), self.indulge(learner))
         learner.updates += 1
         self._write(learner)
         habits = [e["habits"][side == "blue"] for e in entries for side in ("red", "blue") if e[side]["name"] == learner.name]

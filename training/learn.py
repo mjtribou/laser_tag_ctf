@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, Iterator, Mapping, Optional
+from typing import Dict, Iterator, Optional
 
 import numpy as np
 import torch
 
 from .net import Batch, Net, judge
-from .taste import staffing, taste
+from .rewards import Style
+from .taste import WELL_STAFFED, staffing, taste
 
 
 @dataclass
@@ -58,10 +59,12 @@ def imitate(net: Net, optimiser: torch.optim.Optimizer, data: Dict[str, np.ndarr
 
 
 def improve(net: Net, optimiser: torch.optim.Optimizer, data: Dict[str, np.ndarray], recipe: Recipe,
-            likes: Optional[Mapping[str, float]] = None, indulge: float = 1.0) -> Dict[str, float]:
+            style: Optional[Style] = None, indulge: float = 1.0) -> Dict[str, float]:
     """Do more of what went better than expected, and less of what went worse.
 
-    ``likes`` is a style to lean towards, and ``indulge`` from 0 to 1 how much it may.
+    ``indulge``, from 0 to 1, is how much it may lean towards its ``style``. That
+    and staffing push only until there is plenty of it. Without that limit they
+    took over: only the best bots ever got the flag, and commanders got weaker.
     """
     gain = data["gain"]
     data = {**data, "gain": (gain - gain.mean()) / (gain.std() + 1e-6)}
@@ -78,11 +81,11 @@ def improve(net: Net, optimiser: torch.optim.Optimizer, data: Dict[str, np.ndarr
             policy = -(torch.min(ratio * gain_, ratio.clamp(1 - recipe.clip, 1 + recipe.clip) * gain_) * bots).sum() / n
             miss = (values - b["returns"]).pow(2).mean()
             openness = (choice * bots).sum() / n
-            liking = taste(outputs, b["is_bot"], likes) if likes else torch.zeros(())
+            liking = taste(outputs, b["is_bot"], style.likes) if style else torch.zeros(())
             staffed = staffing(outputs, b["is_bot"], b["mates"])
             optimiser.zero_grad()
-            (policy + recipe.value * miss - recipe.openness * openness - recipe.taste * indulge * liking
-             - recipe.staffing * staffed).backward()
+            (policy + recipe.value * miss - recipe.openness * openness - recipe.taste * indulge * liking.clamp(max=style.plenty if style else 0.0)
+             - recipe.staffing * staffed.clamp(max=WELL_STAFFED)).backward()
             torch.nn.utils.clip_grad_norm_(net.parameters(), 0.5)
             optimiser.step()
             with torch.no_grad():

@@ -244,7 +244,7 @@ def test_every_style_pulls_a_commander_towards_what_it_likes(played, name):
             return taste(net(views)[0], b["is_bot"], STYLES[name].likes).item()
         optimiser = torch.optim.Adam(net.parameters(), 3e-3)
         for _ in range(12):
-            improve(net, optimiser, data, Recipe(rounds=2, size=64, enough=1e9), STYLES[name].likes, indulge)
+            improve(net, optimiser, data, Recipe(rounds=2, size=64, enough=1e9), STYLES[name], indulge)
         return taste(net(views)[0], b["is_bot"], STYLES[name].likes).item()
 
     assert enjoys(1.0) > enjoys(0.0) + 0.05  # Mirage has the least room, as three lanes are never quite apart
@@ -290,6 +290,7 @@ def test_better_bots_learn_to_rush_and_take_the_flag():
     from training.learn import Recipe, improve
     from training.net import Net
     from training.skill_use import compare
+    from training.taste import WELL_STAFFED
     from game.commander.features import View
 
     torch.manual_seed(3)
@@ -304,7 +305,8 @@ def test_better_bots_learn_to_rush_and_take_the_flag():
     net = Net()
     optimiser = torch.optim.Adam(net.parameters(), 1e-3)
     for _ in range(12):
-        improve(net, optimiser, rollout.pack([trace]), Recipe(size=128, enough=1e9))
+        log = improve(net, optimiser, rollout.pack([trace]), Recipe(size=128, enough=1e9))
+    assert WELL_STAFFED - 0.05 < log["staffing"] < WELL_STAFFED + 0.1  # a habit, and not a rule
     now = compare(net.weights(), trace.views)
     assert now["rush"][1] > now["rush"][0] + 0.1 and now["flag"][1] > now["flag"][0] + 0.05
     assert now["go ahead"][1] < now["go ahead"][0]
