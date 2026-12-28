@@ -12,7 +12,7 @@ from game.constants import (
 )
 from game.map_gen import load_from_file as load_map_from_file
 from game.transform import wrap_pi, deg_to_rad, rad_to_deg, forward_vector, local_move_delta, heading_forward_xy
-from game.bot_ai import SimpleBotBrain
+from game.bot_ai import SimpleBotBrain, forget_all_enemies
 from game.bot_coordination import SquadCoordinator
 from game.ecs import (
     World as ECSWorld,
@@ -148,6 +148,7 @@ class LaserTagServer:
         self.clients: Dict[int, asyncio.StreamWriter] = {}
         self.inputs: Dict[int, Dict[str, Any]] = {}
         self.bot_brains: Dict[int, SimpleBotBrain] = {}
+        forget_all_enemies()
         self.squad_coordinators: Dict[int, SquadCoordinator] = {
             TEAM_RED: SquadCoordinator(team=TEAM_RED),
             TEAM_BLUE: SquadCoordinator(team=TEAM_BLUE),

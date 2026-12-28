@@ -45,6 +45,22 @@ def test_bots_play_without_errors(make_server, run_ticks, capsys, map_name):
     assert sum(p.tags for p in players) > 5
 
 
+def test_bots_play_for_the_flag(make_server, run_ticks):
+    random.seed(3)
+    server = make_server(bots=5, server={"captures_to_win": 100})
+    pickups, holder = 0, None
+
+    def check():
+        nonlocal pickups, holder
+        now_held = next(iter(server.gs.flags.values())).carried_by
+        pickups += now_held is not None and now_held != holder
+        holder = now_held
+
+    run_ticks(server, 90.0, check)
+    # Before bots went for the flag, a match this long had one or two pickups.
+    assert pickups >= 5
+
+
 def test_tick_time_leaves_headroom(make_server, run_ticks):
     random.seed(7)
     server = make_server(bots=5)

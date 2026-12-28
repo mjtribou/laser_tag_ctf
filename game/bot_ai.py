@@ -85,6 +85,11 @@ _ENEMY_MEMORY: Dict[int, Dict[int, Tuple[Tuple[float, float, float], float]]] = 
 _ENEMY_MEMORY_TTL = 12.0
 
 
+def forget_all_enemies() -> None:
+    """Clear what both teams remember. Sightings must not carry over into a new game."""
+    _ENEMY_MEMORY.clear()
+
+
 @dataclass
 class NavGraphIndex:
     """Convenience index for querying navigation nodes by tag/area and traversing links."""
@@ -199,29 +204,14 @@ class NavGraphIndex:
         return out
 
 
-class BotIntent(NamedTuple):
-    kind: str
-    origin_pid: int
-    position: Tuple[float, float, float]
-    expires_at: float
-
-
-class BotRadio:
-    def __init__(self):
-        self._by_team: Dict[int, List[BotIntent]] = {TEAM_RED: [], TEAM_BLUE: []}
-
-    def broadcast(self, team: int, intent: BotIntent) -> None:
-        bucket = self._by_team.setdefault(team, [])
-        bucket.append(intent)
-
-    def listen(self, team: int, now: float) -> Tuple[BotIntent, ...]:
-        bucket = self._by_team.setdefault(team, [])
-        active = [intent for intent in bucket if intent.expires_at > now]
-        self._by_team[team] = active
-        return tuple(active)
-
-
-RADIO = BotRadio()
+# How many bots on a team take on each flag job. The rest keep their squad roles.
+FLAG_RUNNERS = 2  # go for a loose flag
+FLAG_RECOVERERS = 3  # go for a flag held at the enemy base (rounds mode)
+FLAG_ESCORTS = 2  # stay with a teammate carrying it
+FLAG_CHASERS = 3  # cut off an enemy carrying it
+FLAG_GUARDS = 2  # stay by a flag held at our base (rounds mode)
+ESCORT_GAP = 3.0  # metres kept behind the carrier
+HOME_RADIUS = 8.0  # a flag resting this close to a base is held there
 
 
 @dataclass
@@ -317,8 +307,27 @@ class BotContext:
             if player.team != self.team:
                 yield player
 
-    def flag_for_team(self, team: int):
-        return self.gs.flags.get(team)
+    def objective_flag(self):
+        """Return the flag this team wants: the neutral one, or else the enemy's."""
+        flag = self.gs.flags.get(TEAM_NEUTRAL)
+        if flag is None:
+            flag = self.gs.flags.get(TEAM_BLUE if self.team == TEAM_RED else TEAM_RED)
+        return flag
+
+    def rank_by_distance(self, position: Sequence[float], exclude: Optional[int] = None) -> int:
+        """Return how many living bots on this team are closer to ``position`` than this one.
+
+        Every bot sees the same match state, so ranks agree without any messages.
+        """
+        def key(player):
+            return (math.hypot(player.x - position[0], player.y - position[1]), player.pid)
+
+        mine = key(self.me)
+        return sum(
+            1
+            for player in self.teammates()
+            if player.alive and getattr(player, "is_bot", True) and player.pid != exclude and key(player) < mine
+        )
 
 
 @dataclass
@@ -328,7 +337,6 @@ class BotDecision:
     target: Tuple[float, float, float]
     crouch: bool = False
     walk: bool = False
-    broadcast: Optional[BotIntent] = None
     focus: Optional[Tuple[float, float, float]] = None
     metadata: Optional[Dict[str, Any]] = None
 
@@ -353,7 +361,6 @@ class AStarBotBrain:
         *,
         target_players: bool = True,
         nav_graph: Optional[TacticalGraph] = None,
-        radio: BotRadio = RADIO,
         idle_turn_rate_deg: float = 240.0,
         engaged_turn_rate_deg: float = 420.0,
         engagement_range_m: float = 40.0,
@@ -364,7 +371,6 @@ class AStarBotBrain:
         self.enemy_base = enemy_base
         self.target_players = bool(target_players)
         self.nav_graph = nav_graph
-        self.radio = radio
         self.nav_index: Optional[NavGraphIndex] = None
         if nav_graph and getattr(nav_graph, "nodes", None):
             self.nav_index = NavGraphIndex.from_graph(nav_graph)
@@ -379,6 +385,8 @@ class AStarBotBrain:
         self._last_progress_t: float = 0.0
         self._last_progress_dist: float = float("inf")
         self.last_decision: Optional[BotDecision] = None
+        self.last_candidates: List[Tuple[str, float]] = []  # every option considered, best first
+        self.last_visible: Tuple[Any, ...] = ()
         self._voxel_lookup = None
         self._debug_plan: Dict[str, Any] = {}
         self._squad_role: Optional[SquadRole] = None
@@ -601,12 +609,14 @@ class AStarBotBrain:
                 return False
         return True
 
-    def _need_replan(self, goal_xy: Tuple[float, float]) -> bool:
+    def _need_replan(self, me_xy: Tuple[float, float], goal_xy: Tuple[float, float]) -> bool:
         if not self._path or self._last_goal_xy is None:
             return True
         gx, gy = goal_xy
         lgx, lgy = self._last_goal_xy
-        if (abs(gx - lgx) + abs(gy - lgy)) > 1.0:
+        # A distant moving goal, such as a flag carrier, does not need a new path every metre.
+        slack = max(1.0, 0.15 * math.hypot(gx - me_xy[0], gy - me_xy[1]))
+        if (abs(gx - lgx) + abs(gy - lgy)) > slack:
             return True
         return time.time() >= self._next_plan_t
 
@@ -721,8 +731,26 @@ class AStarBotBrain:
     def _current_target(self) -> Optional[Tuple[float, float]]:
         if not self._path or self._path_i >= len(self._path):
             return None
-        j = min(self._path_i + 1, len(self._path) - 1)
-        return self._path[j]
+        return self._path[self._path_i]
+
+    def _skip_passed_waypoints(self, me_xy: Tuple[float, float]) -> None:
+        """Drop waypoints that would mean turning back before going on.
+
+        Paths start at the nearest nav node, which is often behind the bot.
+        """
+        look_ahead = 4
+        i = self._path_i
+        while i < len(self._path):
+            to_next = (self._path[i][0] - me_xy[0], self._path[i][1] - me_xy[1])
+            for j in range(i + 1, min(i + 1 + look_ahead, len(self._path))):
+                x, y = self._path[j]
+                behind = to_next[0] * (x - me_xy[0]) + to_next[1] * (y - me_xy[1]) < 0.0
+                if behind and ng.clear_line(self._nav, me_xy, (x, y)):
+                    i = j
+                    break
+            else:
+                break
+        self._path_i = i
 
     def _stalled(self, me_xy: Tuple[float, float]) -> bool:
         tgt = self._current_target()
@@ -834,11 +862,11 @@ class AStarBotBrain:
     # --- Behavior evaluation --------------------------------------------
 
     def _evaluate_behaviors(self, ctx: BotContext) -> BotDecision:
+        self.last_candidates = []
         candidates: List[BotDecision] = []
         for behavior in (
             self._beh_return_flag,
-            self._beh_escort_call,
-            self._beh_retrieve_flag,
+            self._beh_flag_objective,
             self._beh_defend_base,
             self._beh_hold_angle,
             self._beh_flank_enemy,
@@ -878,45 +906,83 @@ class AStarBotBrain:
                     decision.score -= min(6.0, self._squad_role.priority * 4.0) if decision.metadata else 0.0
 
         candidates.sort(key=lambda d: d.score, reverse=True)
+        self.last_candidates = [(d.name, d.score) for d in candidates]
         return candidates[0]
 
     def _beh_return_flag(self, ctx: BotContext) -> Optional[BotDecision]:
         if ctx.me.carrying_flag is None:
             return None
-        intent = BotIntent("escort_me", ctx.me.pid, (ctx.me.x, ctx.me.y, ctx.me.z), ctx.now + 2.5)
         metadata = {"tactic": "return_flag"}
-        return BotDecision("return_flag", 100.0, ctx.base_pos, broadcast=intent, metadata=metadata)
+        return BotDecision("return_flag", 100.0, ctx.base_pos, metadata=metadata)
 
-    def _beh_escort_call(self, ctx: BotContext) -> Optional[BotDecision]:
-        intents = self.radio.listen(ctx.team, ctx.now)
-        best = None
-        best_dist = float("inf")
-        for intent in intents:
-            if intent.origin_pid == ctx.me.pid:
-                continue
-            d = math.hypot(ctx.me.x - intent.position[0], ctx.me.y - intent.position[1])
-            if d < best_dist:
-                best = intent
-                best_dist = d
-        if best is None:
+    def _beh_flag_objective(self, ctx: BotContext) -> Optional[BotDecision]:
+        """Fetch, guard, escort or chase the flag, if this bot is among the best placed."""
+        flag = ctx.objective_flag()
+        if flag is None or flag.carried_by == ctx.me.pid:
             return None
-        score = max(60.0 - best_dist, 15.0)
-        metadata = {"tactic": "escort", "origin_pid": best.origin_pid}
-        return BotDecision("escort_request", score, best.position, walk=False, metadata=metadata)
+        carrier = ctx.gs.players.get(flag.carried_by) if flag.carried_by is not None else None
 
-    def _beh_retrieve_flag(self, ctx: BotContext) -> Optional[BotDecision]:
-        enemy_flag_team = TEAM_RED if ctx.team == TEAM_BLUE else TEAM_BLUE
-        enemy_flag = ctx.flag_for_team(enemy_flag_team)
-        if enemy_flag is None:
+        if carrier is None:
+            spot = (flag.x, flag.y, flag.z)
+            if flag.at_base and math.dist(spot[:2], ctx.base_pos[:2]) <= HOME_RADIUS:
+                # Watch from the enemy's side, without stepping on the flag.
+                watch = self._shifted(spot, ctx.enemy_base, ESCORT_GAP)
+                return self._flag_job(ctx, "guard_flag", 78.0, spot, watch, FLAG_GUARDS)
+            held = flag.at_base and math.dist(spot[:2], ctx.enemy_base[:2]) <= HOME_RADIUS
+            return self._flag_job(ctx, "get_flag", 90.0, spot, spot, FLAG_RECOVERERS if held else FLAG_RUNNERS)
+
+        spot = (carrier.x, carrier.y, carrier.z)
+        if carrier.team == ctx.team:
+            # Shield the carrier's back: the carrier runs home, away from the enemy.
+            behind = self._shifted(spot, ctx.enemy_base, ESCORT_GAP)
+            return self._flag_job(ctx, "escort_carrier", 85.0, spot, behind, FLAG_ESCORTS, exclude=carrier.pid)
+        meet = self._intercept_point(ctx.me, spot, ctx.enemy_base)
+        if self._nav is not None:  # the straight way home may cross a wall
+            meet = (*ng.nearest_passable_xy(self._nav, meet[0], meet[1]), meet[2])
+        return self._flag_job(ctx, "chase_carrier", 88.0, spot, meet, FLAG_CHASERS)
+
+    @staticmethod
+    def _flag_job(
+        ctx: BotContext,
+        name: str,
+        score: float,
+        spot: Tuple[float, float, float],
+        target: Tuple[float, float, float],
+        places: int,
+        exclude: Optional[int] = None,
+    ) -> Optional[BotDecision]:
+        """Return the job if this bot is one of the ``places`` closest to ``spot``."""
+        rank = ctx.rank_by_distance(spot, exclude)
+        if rank >= places:
             return None
-        if enemy_flag.carried_by is not None and enemy_flag.carried_by == ctx.me.pid:
-            return None
-        if enemy_flag.at_base and enemy_flag.team != TEAM_NEUTRAL:
-            return None
-        score = 55.0
-        target = (enemy_flag.x, enemy_flag.y, enemy_flag.z)
-        metadata = {"tactic": "retrieve_flag", "flag_team": enemy_flag.team}
-        return BotDecision("retrieve_flag", score, target, metadata=metadata)
+        return BotDecision(name, score, target, metadata={"tactic": name, "rank": rank})
+
+    @staticmethod
+    def _shifted(
+        origin: Tuple[float, float, float], toward: Tuple[float, float, float], distance: float
+    ) -> Tuple[float, float, float]:
+        """Return the point ``distance`` metres from ``origin`` in the direction of ``toward``."""
+        dx, dy = toward[0] - origin[0], toward[1] - origin[1]
+        length = math.hypot(dx, dy)
+        step = min(1.0, distance / length) if length > 1e-6 else 0.0
+        return (origin[0] + dx * step, origin[1] + dy * step, origin[2])
+
+    @staticmethod
+    def _intercept_point(
+        me, carrier: Tuple[float, float, float], home: Tuple[float, float, float]
+    ) -> Tuple[float, float, float]:
+        """Return the first spot on the carrier's way home that ``me`` can reach in time.
+
+        Falls back to the carrier itself, to keep it in sight and under fire.
+        """
+        steps = 20
+        run = math.hypot(home[0] - carrier[0], home[1] - carrier[1])
+        for i in range(1, steps + 1):
+            t = i / steps
+            x, y = carrier[0] + (home[0] - carrier[0]) * t, carrier[1] + (home[1] - carrier[1]) * t
+            if math.hypot(me.x - x, me.y - y) <= run * t:
+                return (x, y, carrier[2])
+        return carrier
 
     def _beh_defend_base(self, ctx: BotContext) -> Optional[BotDecision]:
         threat = None
@@ -1205,6 +1271,7 @@ class AStarBotBrain:
         now = time.time()
         self._forget_stale_enemies(now)
         visible = self._update_visible_enemies(me, gs, mapdata, now)
+        self.last_visible = visible
 
         ctx = BotContext(
             brain=self,
@@ -1219,8 +1286,6 @@ class AStarBotBrain:
 
         decision = self._evaluate_behaviors(ctx)
         self.last_decision = decision
-        if decision.broadcast is not None:
-            self.radio.broadcast(self.team, decision.broadcast)
 
         inputs = {
             "mx": 0.0,
@@ -1236,11 +1301,12 @@ class AStarBotBrain:
 
         goal_xy = (decision.target[0], decision.target[1])
         me_xy = (me.x, me.y)
-        if self._need_replan(goal_xy):
+        if self._need_replan(me_xy, goal_xy):
             self._plan(mapdata, me_xy, goal_xy)
         if self._stalled(me_xy):
             self._plan(mapdata, me_xy, goal_xy)
         self._advance_waypoint_if_close(me_xy)
+        self._skip_passed_waypoints(me_xy)
 
         seek = self._current_target()
         if seek is None:
@@ -1254,12 +1320,14 @@ class AStarBotBrain:
 
         enemy = None
         if ctx.visible_enemies:
+            # Shoot the flag carrier first if they are in sight.
+            carriers = tuple(e for e in ctx.visible_enemies if getattr(e, "carrying_flag", None) is not None)
             enemy = self._nearest_enemy(
                 me,
                 gs,
                 mapdata=mapdata,
                 now=ctx.now,
-                candidates=ctx.visible_enemies,
+                candidates=carriers or ctx.visible_enemies,
                 prechecked_line=True,
             )
         aim_point = None
