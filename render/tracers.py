@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import math
-from typing import Any, List, Mapping, NamedTuple, Optional, Sequence
+from typing import Any, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 from panda3d.core import ColorBlendAttrib, LMatrix4f, NodePath, TransparencyAttrib, Vec3
 
@@ -10,6 +10,7 @@ from render.arena_theme import Mesh, make_glow
 
 BOLT_WIDTH, TRAIL_WIDTH = 0.24, 0.12  # metres either side
 SPARK_SIZE, SPARK_TIME = 0.8, 0.16
+FLASH_SIZE, FLASH_TIME = 0.42, 0.08  # on other robots; your own is in view_model.py
 FULL_SIZE = 6.0  # metres; pulses further off are drawn wider, so that they stay easy to see
 FIRST_STEP = 1.0 / 60.0  # seconds of travel already shown when a pulse first appears
 
@@ -89,6 +90,7 @@ class Tracers:
             _ribbon(trail, 0.35, (0.0, 0.0, 0.0), tuple(0.4 + 0.6 * c for c in glow))
             self._models[team] = (_light(bolt, store), _light(trail, store), make_star("spark", store, glow, points=9))
         self.shots: List[_Shot] = []
+        self._flashes: List[Tuple[NodePath, List[float]]] = []  # each with the seconds it has left
 
     def fire(self, team: int, start: Sequence[float], end: Sequence[float], hit: bool, age: float = 0.0) -> None:
         """Show a shot fired ``age`` seconds ago."""
@@ -110,7 +112,34 @@ class Tracers:
         self.shots.append(shot)
         self._place(shot, FIRST_STEP)
 
+    def flash(self, team: int, muzzle: NodePath) -> None:
+        """Show a robot's muzzle flash, which moves with its arm."""
+        if team not in self._models:
+            return
+        star = self._models[team][2].copyTo(muzzle)
+        star.setName("robot_flash")
+        star.setBillboardPointEye()
+        star.setRenderModeFilled(1)  # robots that are out are drawn as wireframes
+        self._flashes.append((star, [FLASH_TIME]))
+        self._grow(star, 1.0)
+
+    def _grow(self, star: NodePath, left: float) -> None:
+        far = max(1.0, star.getDistance(self._camera) / (2.0 * FULL_SIZE))
+        star.setScale(self.root, FLASH_SIZE * far * (0.6 + 0.4 * left))
+
+    def _update_flashes(self, dt: float) -> None:
+        keep = []
+        for star, clock in self._flashes:
+            clock[0] -= dt
+            if clock[0] <= 0.0 or star.getTop() != self.root.getTop():  # the robot may have left
+                star.removeNode()
+            else:
+                self._grow(star, clock[0] / FLASH_TIME)
+                keep.append((star, clock))
+        self._flashes = keep
+
     def update(self, dt: float) -> None:
+        self._update_flashes(dt)
         keep = []
         for shot in self.shots:
             shot.clock[0] += dt
