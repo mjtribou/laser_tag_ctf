@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from game.bot_ai import AStarBotBrain, BotContext
-from game.bot_vision import best_outlook, eye_of, open_between, visible_part
+from game.bot_vision import best_outlook, body_points, eye_of, in_view, open_between, visible_part
 from game.constants import PLAYER_HEIGHT, TEAM_BLUE, TEAM_NEUTRAL, TEAM_RED
 from game.surface_nav import SurfaceNav
 from world.voxel_query import VoxelQuery
@@ -34,6 +34,16 @@ def test_only_what_is_in_front_is_seen(angle, seen):
     target = _robot(2, 0.5 + 10 * math.cos(math.radians(angle)), 0.5 + 10 * math.sin(math.radians(angle)))
     assert (_sees(me, target) is not None) == seen
     assert _sees(me, target, fov=None) is not None  # by turning round
+
+
+def test_nobody_is_overlooked_at_the_edge_of_the_view():
+    """Robots far to the side are skipped early, which must never hide one that shows."""
+    me = _robot(1, 0.0, 0.0)
+    for away in (0.1, 0.4, 1.0, 3.0, 20.0):
+        for angle in range(-1800, 1800, 7):
+            target = _robot(2, away * math.cos(math.radians(angle / 10)), away * math.sin(math.radians(angle / 10)))
+            shows = any(in_view(eye_of(me), me.yaw_rad, 0.0, p, FOV) for p in body_points(eye_of(me), target))
+            assert (_sees(me, target) is not None) == shows
 
 
 def test_someone_high_above_is_out_of_view_until_looked_at():

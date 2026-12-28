@@ -159,6 +159,15 @@ def test_a_head_start_leans_towards_the_style(played, name):
     assert liking[1] > liking[0] + 0.03
 
 
+def test_a_match_is_the_same_where_someone_has_played_before(played):
+    """What is kept of an arena for the next match must not change it."""
+    again = rollout.play(SCRIPTED)
+    assert again.result == played.result and again.habits == played.habits
+    for team, trace in played.traces.items():
+        assert trace.times == again.traces[team].times
+        assert all((a == b).all() for a, b in zip(trace.actions, again.traces[team].actions))
+
+
 def test_a_round_gets_no_credit_for_the_next(played):
     """The return of the first order in a round is about what that round brought, whatever followed."""
     for trace in played.traces.values():
