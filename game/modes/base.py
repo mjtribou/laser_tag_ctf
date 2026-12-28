@@ -56,7 +56,9 @@ class GameMode:
         gameplay_cfg = self.server.cfg.get("gameplay", {})
         server_cfg = self.server.cfg.get("server", {})
 
-        movement = MovementSystem(self.server.ecs, self.server.player_mover)
+        movement = MovementSystem(
+            self.server.ecs, self.server.player_mover, self.server.arena_features, self.server.add_effect
+        )
         combat = CombatSystem(
             self.server.ecs,
             gameplay_cfg,

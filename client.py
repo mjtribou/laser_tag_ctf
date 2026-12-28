@@ -3,6 +3,7 @@ import sys, asyncio, json, time, math, argparse, threading, random, os, queue, r
 from pathlib import Path
 from typing import Dict, Any, List, Tuple, Optional, Set
 from bisect import bisect, bisect_right
+from collections import deque
 
 from direct.showbase.ShowBase import ShowBase
 from direct.gui.OnscreenText import OnscreenText
@@ -77,9 +78,12 @@ from panda3d.core import loadPrcFileData
 from common.net import send_json, read_json, lan_discovery_broadcast, lan_discovery_query
 from server_browser_utils import (KNOWN_SERVERS_FILE, format_uptime, load_known_servers, save_known_servers)
 from game.constants import (
-    TEAM_RED, TEAM_BLUE, TEAM_NEUTRAL, PLAYER_HEIGHT, BASE_CAPTURE_RADIUS, FLAG_PICKUP_RADIUS,
+    TEAM_RED, TEAM_BLUE, TEAM_NEUTRAL, PLAYER_HEIGHT, BASE_CAPTURE_RADIUS, FLAG_CARRY_HEIGHT, FLAG_PICKUP_RADIUS,
 )
 from scoreboard import Scoreboard
+from game.arena_features import ArenaFeatures
+from game.player_movement import PlayerMover
+from game.prediction import CROUCH, JUMP, WALK, Move, Predictor
 from game.map_gen import load_from_file as load_map_from_file
 from engine.config import get as engine_config_get
 from tools import perf_dump
@@ -877,6 +881,7 @@ class NetworkClient:
         self.team = None
         self.state = None
         self.last_input = {}
+        self.gameplay: Optional[Dict[str, Any]] = None  # the server's own settings, from its welcome
         self.spectator = bool(spectator)
 
     async def connect(self, host: str, port: int):
@@ -893,6 +898,7 @@ class NetworkClient:
         welcome = await read_json(self.reader)
         self.pid = welcome.get("pid")
         self.team = welcome.get("team")
+        self.gameplay = welcome.get("gameplay")
         print(f"[net] connected. pid={self.pid} team={self.team}")
 
     async def recv_state_loop(self, on_state):
@@ -911,6 +917,10 @@ class NetworkClient:
             return
         self.last_input = data
         await send_json(self.writer, {"type": "input", "time": time.time(), "data": data})
+
+    async def ask_for_bot_debug(self, on: bool):
+        if self.writer is not None:
+            await send_json(self.writer, {"type": "bot_debug", "on": on})
 
 
 class ClientRole:
@@ -935,9 +945,9 @@ class PlayerRole(ClientRole):
     def on_connected(self, welcome: Dict[str, Any]) -> None:
         self.app.local_team = self.app.client.team
 
-    def update_post_render(self, dt: float, latest_snapshot: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    def wanted_movement(self) -> Tuple[float, float, bool, bool, bool]:
+        """Return strafe, forward, jump, crouch and walk from the keys being held."""
         app = self.app
-
         mx = 0.0
         mz = 0.0
         if "w" in app.keys:
@@ -948,6 +958,12 @@ class PlayerRole(ClientRole):
             mx -= 1
         if "d" in app.keys:
             mx += 1
+        crouch = bool(getattr(app, "_crouch_toggle_state", False)) if app._toggle_crouch else "control" in app.keys
+        return mx, mz, "space" in app.keys, crouch, "shift" in app.keys
+
+    def update_post_render(self, dt: float, latest_snapshot: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        app = self.app
+        mx, mz, jump, crouch, walk = self.wanted_movement()
 
         fire_pressed = app.mouseWatcherNode.is_button_down(MouseButton.one())
         reloading_now = app.render_time < app.reload_end
@@ -976,14 +992,16 @@ class PlayerRole(ClientRole):
         data = {
             "mx": mx,
             "mz": mz,
-            "jump": "space" in app.keys,
-            "crouch": ("control" in app.keys) if not app._toggle_crouch else bool(getattr(app, "_crouch_toggle_state", False)),
-            "walk": "shift" in app.keys,
+            "jump": jump,
+            "crouch": crouch,
+            "walk": walk,
             "fire": False,
             "interact": "e" in app.keys,
             "yaw": app.yaw,
             "pitch": app.pitch,
         }
+        if app.predictor is not None:
+            data["moves"] = app.new_moves
 
         min_dt = 1.0 / max(1e-6, app.rapid_fire_rate)
         if fire_pressed and app.render_time >= app.reload_end and app.shots_left > 0 and (app.render_time - app.last_local_fire) >= min_dt:
@@ -1118,6 +1136,14 @@ class GameApp(ShowBase):
         self.interp_predict: float = max(0.0, float(interp_predict))
         print(f"[init] Interp delay = {int(self.interp_delay * 1000)} ms, predict = {int(self.interp_predict*1000)} ms")
         self.render_time: float = 0.0
+
+        # --- Your own movement, shown at once rather than after a round trip ---
+        self.predictor: Optional[Predictor] = None
+        self.new_moves: List[Move] = []
+        self._solid_cells: Set[Tuple[int, int, int]] = set()
+        self._own_states: deque = deque(maxlen=1)  # the server's latest word on where you are
+        self._own_shown: Optional[Tuple[float, float, float]] = None
+        self._own_gap = (0.0, 0.0, 0.0)
 
         # world (visual & simple bullet for occlusion later)
         # (Bullet not yet used here; scaffold kept for future)
@@ -1479,6 +1505,8 @@ class GameApp(ShowBase):
                     if opaque:
                         solid_voxels.add((wx, wy, wz))
 
+        self._solid_cells = solid_voxels
+
         def is_solid(wx: int, wy: int, wz: int) -> bool:
             return (wx, wy, wz) in solid_voxels
 
@@ -1767,6 +1795,8 @@ class GameApp(ShowBase):
             self._bot_debug_state = bot_debug
         else:
             self._bot_debug_state = {}
+        if "you" in state:
+            self._own_states.append(state["you"])
         # Thread-safe enough; render thread only reads.
         self._insert_snapshot(state)
         self.client.state = state  # still exposed if needed
@@ -1781,6 +1811,7 @@ class GameApp(ShowBase):
         if not self.bot_debug_overlay:
             return
         self._bot_debug_enabled = not self._bot_debug_enabled
+        self.net_runner.run_coro(self.client.ask_for_bot_debug(self._bot_debug_enabled))
         if self._bot_debug_enabled and self._bot_debug_state:
             self.bot_debug_overlay.show()
         else:
@@ -2388,6 +2419,37 @@ class GameApp(ShowBase):
         alpha = max(0.0, min(1.0, alpha))
         return s0, s1, alpha
 
+    # --- Your own movement ------------------------------------------------
+    def _predict_movement(self, dt: float) -> None:
+        self.new_moves = []
+        if self.spectator or not self.client.gameplay:
+            return
+        if self.predictor is None:
+            mover = PlayerMover(self._solid_cells, float(getattr(self.mapdata, "cube_size", 1.0) or 1.0), self.client.gameplay)
+            self.predictor = Predictor(mover, ArenaFeatures(self.mapdata, mover.height))
+        if self._own_states:
+            state = self._own_states.popleft()
+            if state is None:
+                self.predictor.stop()
+            else:
+                self.predictor.check(state)
+        mx, mz, jump, crouch, walk = self.role.wanted_movement()
+        keys = JUMP * jump + WALK * walk + CROUCH * crouch
+        self.new_moves = self.predictor.advance(dt, mx, mz, self.yaw, keys)
+
+    def _own_position(self, received: Tuple[float, float, float], dt: float) -> Tuple[float, float, float]:
+        """Return where to show yourself, given where the server's updates have you by now."""
+        if self.predictor is not None and self.predictor.active:
+            self._own_shown = self.predictor.position()
+            self._own_gap = None
+            return self._own_shown
+        # Tagged out: the updates are a little behind what was shown, so ease back to them.
+        if self._own_gap is None:
+            gap = tuple(a - b for a, b in zip(self._own_shown, received))
+            self._own_gap = gap if math.hypot(*gap) < 5.0 else (0.0, 0.0, 0.0)
+        self._own_gap = tuple(v * math.exp(-8.0 * dt) for v in self._own_gap)
+        return tuple(a + b for a, b in zip(received, self._own_gap))
+
     # --- Render helpers ---------------------------------------------------
 
     def _render_beams(self, s0, s1, alpha):
@@ -2569,6 +2631,10 @@ class GameApp(ShowBase):
                 x = (1 - alpha) * a0["x"] + alpha * a1["x"]
                 y = (1 - alpha) * a0["y"] + alpha * a1["y"]
                 z = (1 - alpha) * a0["z"] + alpha * a1["z"]
+            carrier = (a1 or a0).get("carried_by")
+            if carrier is not None and carrier == self.client.pid and self.predictor is not None and self.predictor.active:
+                x, y, z = self.predictor.position()  # a flag you carry stays with you
+                z += FLAG_CARRY_HEIGHT
 
             root = self.flag_nodes.get(team)
             if root is None:
@@ -2690,6 +2756,7 @@ class GameApp(ShowBase):
             self.render_time = target
         else:
             self.render_time = min(target, self.render_time + dt)
+        self._predict_movement(dt)
         # === Interpolate and render ===
         s0, s1, a = self._get_interp_pair()
 
@@ -2895,6 +2962,7 @@ class GameApp(ShowBase):
                     px = (1 - a) * me0["x"] + a * me1["x"]
                     py = (1 - a) * me0["y"] + a * me1["y"]
                     pz = (1 - a) * me0["z"] + a * me1["z"]
+                px, py, pz = self._own_position((px, py, pz), dt)
                 cx, cy, cz = px, py, pz
 
                 # Place camera near head height
@@ -3146,6 +3214,8 @@ class GameApp(ShowBase):
 
             self.host, self.port = host, port
             self.role.on_connected({"pid": self.client.pid, "team": self.client.team})
+            if self._bot_debug_enabled:
+                self.net_runner.run_coro(self.client.ask_for_bot_debug(True))
             self.net_runner.run_coro(self.client.recv_state_loop(self.on_state))
 
         future.add_done_callback(_after_connect)

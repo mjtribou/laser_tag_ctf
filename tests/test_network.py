@@ -179,6 +179,35 @@ def test_malformed_messages_do_not_affect_others():
     asyncio.run(scenario())
 
 
+def test_bot_debugging_is_only_sent_to_those_who_ask(monkeypatch):
+    monkeypatch.chdir(ROOT)
+
+    async def scenario():
+        async with running_server() as (game, port):
+            game.bot_debug[99] = {"state": "testing"}
+            asks, quiet = await Client.join(port), await Client.join(port, spectator=True)
+            await send_json(asks.writer, {"type": "bot_debug", "on": True})
+            shown = await asks.state_where(lambda s: "bot_debug" in s)
+            assert shown["bot_debug"]["99"] and "bot_debug" not in await read_json(quiet.reader)
+            await send_json(asks.writer, {"type": "bot_debug", "on": False})
+            await asks.state_where(lambda s: "bot_debug" not in s)
+
+    asyncio.run(scenario())
+
+
+def test_a_predicting_client_is_told_where_it_is():
+    async def scenario():
+        async with running_server() as (_, port):
+            client = await Client.join(port)
+            assert client.welcome["gameplay"]["run_speed"] > 0
+            assert (await client.state_where(lambda s: True))["you"] is None  # nothing predicted yet
+            await client.send(moves=[[n, 0, 1, 0, 0] for n in range(5)])
+            you = (await client.state_where(lambda s: s["you"] and s["you"]["done"] == 4))["you"]
+            assert len(you["at"]) == 6
+
+    asyncio.run(scenario())
+
+
 def test_lan_discovery_reports_live_stats():
     async def scenario():
         udp = _free_port(socket.SOCK_DGRAM)

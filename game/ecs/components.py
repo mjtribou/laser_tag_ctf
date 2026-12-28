@@ -4,6 +4,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, List, Optional, Tuple
 
+from game.prediction import MoveQueue
+
 
 @dataclass
 class Position:
@@ -22,6 +24,7 @@ class Physics:
     vy: float = 0.0
     vz: float = 0.0
     on_ground: bool = True
+    warped: bool = False  # just out of a portal, which must not take them straight back
 
 
 @dataclass
@@ -75,6 +78,7 @@ class PlayerInput:
     walk: bool = False
     grenade_charge: float = 0.0
     shots: List[QueuedShot] = field(default_factory=list)
+    moves: Optional[MoveQueue] = None  # for clients that predict their own movement
 
 
 @dataclass

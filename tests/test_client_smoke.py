@@ -72,6 +72,7 @@ def test_client_connects_plays_and_draws_the_world(tmp_path):
 
     assert seen["connected"]
     assert seen["moved_while_walking"]
+    assert seen["predicting"] and seen["view_error"] < 0.05
     assert seen["fired"]
 
     assert "TEAM WINS" in seen["banner"] and "Next match in" in seen["banner"]

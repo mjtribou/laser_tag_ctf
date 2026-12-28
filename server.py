@@ -1,20 +1,21 @@
 # server.py — Authoritative server. Players move with game/player_movement.py; Bullet handles
 # grenades, ragdolls and laser ray tests against the block-built world.
 import gc
-import asyncio, json, math, time, random, argparse, signal, importlib
+import asyncio, json, math, time, random, argparse, signal, importlib, weakref
 from typing import Dict, Any, List, Tuple, Optional, Set, Type
 from bisect import bisect_right
 from pathlib import Path
 
-from common.net import read_json, send_json, lan_discovery_server
+from common.net import read_json, send_joined, send_json, lan_discovery_server
 from game.constants import (
     TEAM_RED, TEAM_BLUE, TEAM_NEUTRAL, MAX_PLAYERS,
     PLAYER_HEIGHT, PLAYER_RADIUS,
-    FLAG_PICKUP_RADIUS, FLAG_RETURN_RADIUS, OBJECTIVE_REACH_Z,
+    FLAG_CARRY_HEIGHT, FLAG_PICKUP_RADIUS, FLAG_RETURN_RADIUS, OBJECTIVE_REACH_Z,
 )
 from game.arena_features import ArenaFeatures
 from game.map_gen import load_from_file as load_map_from_file
 from game.player_movement import PlayerMover
+from game.prediction import MoveQueue, own_state
 from game.surface_nav import SurfaceNav
 from game.transform import wrap_pi, deg_to_rad, rad_to_deg, forward_vector, heading_forward_xy
 from game.bot_ai import SimpleBotBrain, forget_all_enemies
@@ -29,7 +30,9 @@ from game.ecs import (
     HitEvent,
     MovementState,
     Physics,
+    Physics as ECSPhysics,
     PlayerInput as ECSPlayerInput,
+    Position as ECSPosition,
     Position,
     Projectile,
     QueuedShot,
@@ -100,6 +103,19 @@ def sanitize_input(data: Any) -> Dict[str, Any]:
             clean[key] = max(low, min(high, value))
     return clean
 
+class Beat:
+    """Keeps a loop to a steady rate, making up for sleeps that last a little too long."""
+
+    def __init__(self, hz: float) -> None:
+        self._gap = 1.0 / hz
+        self._next = time.monotonic()
+
+    async def wait(self) -> None:
+        # After a long pause, carry on from now rather than rushing to catch up.
+        self._next = max(self._next + self._gap, time.monotonic() - 0.1)
+        await asyncio.sleep(max(0.0, self._next - time.monotonic()))
+
+
 # ---------- Server ----------
 class LaserTagServer:
     def __init__(self, cfg: Dict[str, Any]):
@@ -165,6 +181,7 @@ class LaserTagServer:
         self.messagefeed: List[Dict[str, Any]] = []
         self.nav_graph = None
         self.bot_debug: Dict[int, Dict[str, Any]] = {}
+        self._bot_debug_viewers: Set[asyncio.StreamWriter] = weakref.WeakSet()
         self.spectator_clients: List[asyncio.StreamWriter] = []
         self._voxel_query: Optional[VoxelQuery] = None
 
@@ -196,6 +213,7 @@ class LaserTagServer:
 
         self._build_static_world()
         self.player_mover = PlayerMover(self.nav.solid, self.nav.cube, self.cfg["gameplay"])
+        self.arena_features = ArenaFeatures(self.mapdata, self.player_mover.height)
         systems = self.game_mode.build_systems()
         self.movement_system = systems.movement
         self.combat_system = systems.combat
@@ -203,7 +221,6 @@ class LaserTagServer:
         self._pre_physics_systems = [sys for sys in systems.pre_physics if sys is not None]
         self._post_physics_systems = [sys for sys in systems.post_physics if sys is not None]
 
-        self.arena_features = ArenaFeatures(self)
         if self.combat_system is not None:
             self.combat_system.voxel_query = self._voxel_query
         self._init_flag_entities()
@@ -571,7 +588,7 @@ class LaserTagServer:
         for team_flag, fl in self.gs.flags.items():
             if fl.carried_by and fl.carried_by in self.gs.players:
                 carrier = self.gs.players[fl.carried_by]
-                fl.x, fl.y, fl.z = carrier.x, carrier.y, carrier.z + 0.8
+                fl.x, fl.y, fl.z = carrier.x, carrier.y, carrier.z + FLAG_CARRY_HEIGHT
                 # Keep player's carrying_flag in sync (helps bot behavior)
                 if getattr(carrier, "carrying_flag", None) != team_flag:
                     carrier.carrying_flag = team_flag
@@ -880,10 +897,14 @@ class LaserTagServer:
         fire = bool(current.pop("fire", False))
         fire_t = current.pop("fire_t", None)
         entity = self.pid_to_entity.get(pid)
-        if not fire or entity is None:
+        comp = self.ecs.get_component(entity, ECSPlayerInput) if entity is not None else None
+        if comp is None:
             return
-        comp = self.ecs.get_component(entity, ECSPlayerInput)
-        if comp is None or len(comp.shots) >= self.MAX_QUEUED_SHOTS:
+        if isinstance(data, dict) and "moves" in data:
+            if comp.moves is None:
+                comp.moves = MoveQueue(now())
+            comp.moves.add(data["moves"], now())
+        if not fire or len(comp.shots) >= self.MAX_QUEUED_SHOTS:
             return
         received_at = now()
         comp.shots.append(
@@ -903,6 +924,8 @@ class LaserTagServer:
                 comp = ECSPlayerInput()
                 self.ecs.add_component(entity, comp)
 
+            if comp.moves is not None and not self.gs.players[pid].alive:
+                comp.moves.skip_all(now_t)  # or they would be carried out on coming back
             data = self.inputs.get(pid, {})
             comp.mx = float(data.get("mx", 0.0))
             comp.mz = float(data.get("mz", 0.0))
@@ -1235,6 +1258,16 @@ class LaserTagServer:
 
         return snapshot
 
+    def own_state(self, pid: int) -> Optional[Dict[str, Any]]:
+        """Return what a client needs to predict its own player, or None while they are out."""
+        entity = self.pid_to_entity.get(pid)
+        comp = self.ecs.get_component(entity, ECSPlayerInput) if entity is not None else None
+        if comp is None or comp.moves is None or not self.gs.players[pid].alive:
+            return None
+        return own_state(
+            comp.moves, self.ecs.get_component(entity, ECSPosition), self.ecs.get_component(entity, ECSPhysics)
+        )
+
     # ---------- Networking ----------
     async def handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         addr = writer.get_extra_info("peername")
@@ -1261,6 +1294,7 @@ class LaserTagServer:
                     msg = await read_json(reader)
                     if not msg:
                         break
+                    self._note_bot_debug(writer, msg)
             except Exception as e:
                 print(f"[spectator] {addr} error: {e}")
             finally:
@@ -1275,13 +1309,14 @@ class LaserTagServer:
         pid = self.add_player(name, is_bot=False)
         self.clients[pid] = writer
 
-        await send_json(writer, {"type": "welcome", "pid": pid, "team": self.gs.players[pid].team, "spectator": False})
+        await send_json(writer, {"type": "welcome", "pid": pid, "team": self.gs.players[pid].team, "spectator": False, "gameplay": self.cfg["gameplay"]})
 
         try:
             while True:
                 msg = await read_json(reader)
                 if not msg:
                     break
+                self._note_bot_debug(writer, msg)
                 if msg.get("type") == "input":
                     self.apply_client_input(pid, msg.get("data", {}))
                     p = self.gs.players.get(pid)
@@ -1298,15 +1333,23 @@ class LaserTagServer:
             except Exception:
                 pass
 
+    def _note_bot_debug(self, writer: asyncio.StreamWriter, msg: Dict[str, Any]) -> None:
+        """Remember who wants to see what the bots are thinking. It is half of every update."""
+        if msg.get("type") == "bot_debug":
+            (self._bot_debug_viewers.add if msg.get("on") else self._bot_debug_viewers.discard)(writer)
+
     async def _broadcast_loop(self):
-        snap_dt = 1.0 / float(self.cfg["server"]["snapshot_hz"])
+        beat = Beat(float(self.cfg["server"]["snapshot_hz"]))
         while True:
             s = self.build_snapshot()
+            bot_debug = {"bot_debug": s.pop("bot_debug", {})}
+            shared = json.dumps(s)
             dead = []
             # Copy: players can join or leave while a send is awaited.
             for pid, w in list(self.clients.items()):
                 try:
-                    await send_json(w, s)
+                    extra = {"you": self.own_state(pid), **(bot_debug if w in self._bot_debug_viewers else {})}
+                    await send_joined(w, shared, extra)
                 except Exception:
                     dead.append(pid)
             for pid in dead:
@@ -1314,7 +1357,7 @@ class LaserTagServer:
             dead_specs = []
             for w in list(self.spectator_clients):
                 try:
-                    await send_json(w, s)
+                    await send_joined(w, shared, bot_debug if w in self._bot_debug_viewers else {})
                 except Exception:
                     dead_specs.append(w)
             for w in dead_specs:
@@ -1324,7 +1367,7 @@ class LaserTagServer:
                     await w.wait_closed()
                 except Exception:
                     pass
-            await asyncio.sleep(snap_dt)
+            await beat.wait()
 
     # ---------- Main game loop ----------
     def _ensure_bot_fill(self):
@@ -1465,8 +1508,6 @@ class LaserTagServer:
         self._process_system_events()
         self._sync_ecs_to_gamestate()
 
-        self.arena_features.update()
-
         # Flags housekeeping
         self._carry_flags_update()
         self._dropped_flags_auto_return()
@@ -1520,12 +1561,10 @@ class LaserTagServer:
     async def run(self):
         tick_dt = 1.0 / float(self.cfg["server"]["tick_hz"])
 
+        beat = Beat(1.0 / tick_dt)
         while True:
-            t0 = now()
-            self.tick(t0, tick_dt)
-
-            # Tick pacing
-            await asyncio.sleep(max(0, tick_dt - (now() - t0)))
+            self.tick(now(), tick_dt)
+            await beat.wait()
 
 # ---------- Entrypoint ----------
 async def main_async(args):
