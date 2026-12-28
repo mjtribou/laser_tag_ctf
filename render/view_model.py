@@ -16,7 +16,7 @@ SHOULDER = Vec3(0.27, 0.12, -0.25)
 AIM = (4.0, 3.0)  # degrees in and up, so that the barrel points at the crosshair
 NEAREST = 0.05  # share of the depth range kept for the arm, so that walls never cut into it
 
-KICK_BACK, KICK_UP = 0.05, 5.0  # metres and degrees for one shot
+KICK_BACK, KICK_UP = 0.12, 1.2  # metres and degrees for one shot: mostly straight back
 KICK_FADE = 14.0  # per second
 KICK_MOST = 1.4  # shots' worth, when firing without a break
 FLASH_TIME = 0.05
