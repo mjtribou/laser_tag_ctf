@@ -72,6 +72,7 @@ class SurfaceNav:
         self._moves: Dict[Cell, List[Tuple[Cell, float, str]]] = {}
         self._reachable: Set[Cell] = self.cells
         self._searched_at = -math.inf
+        self._walks: Dict[Tuple[Cell, Cell], bool] = {}
         self._links: List[List[Tuple[int, float, str]]] = []  # filled in by _prepare
         self._routes: "OrderedDict[Tuple[Cell, Cell, int], List[Step]]" = OrderedDict()
         # For each base and lane, the best next move from everywhere.
@@ -441,6 +442,14 @@ class SurfaceNav:
         """Return True if a player can walk straight between two cells on one floor."""
         if a[2] != b[2]:
             return False
+        known = self._walks.get((a, b))
+        if known is None:
+            if len(self._walks) >= 60_000:
+                self._walks.clear()
+            known = self._walks[(a, b)] = self._check_walk(a, b)
+        return known
+
+    def _check_walk(self, a: Cell, b: Cell) -> bool:
         z = a[2]
         dx, dy = b[0] - a[0], b[1] - a[1]
         length = math.hypot(dx, dy)
@@ -449,13 +458,16 @@ class SurfaceNav:
         # Check both edges of the player's path as well as its middle.
         sx, sy = -dy / length * 0.42, dx / length * 0.42
         steps = int(length * 3) + 1
-        for i in range(steps + 1):
-            t = i / steps
-            x, y = a[0] + 0.5 + dx * t, a[1] + 0.5 + dy * t
-            for side in (-1, 0, 1):
-                cell = (math.floor(x + sx * side), math.floor(y + sy * side), z)
-                if cell not in self.cells or (cell in self._special and cell != b):
-                    return False
+        cells, special, floor = self.cells, self._special, math.floor
+        for ox, oy in ((sx, sy), (0.0, 0.0), (-sx, -sy)):
+            x0, y0, last = a[0] + 0.5 + ox, a[1] + 0.5 + oy, None
+            for i in range(steps + 1):
+                t = i / steps
+                cell = (floor(x0 + dx * t), floor(y0 + dy * t), z)
+                if cell != last:
+                    if cell not in cells or (cell in special and cell != b):
+                        return False
+                    last = cell
         return True
 
     def route_length(self, start: Sequence[float], steps: Sequence[Step]) -> float:
