@@ -1,4 +1,7 @@
 """Shots drawn as fast pulses: they leave the barrel, fly, spark where they land, and are cleared away."""
+from collections import deque
+from types import SimpleNamespace
+
 import pytest
 from panda3d.core import NodePath, Point3
 
@@ -75,3 +78,60 @@ def test_awkward_directions_are_harmless(tracers, end):
 def test_colours_are_strengthened_not_changed():
     red = vivid((0.9, 0.2, 0.1))
     assert red[0] == 1.0 and red[1] < 0.2 / 0.9 and red[2] < red[1]
+
+
+def _flashes(tracers):
+    return tracers.root.getTop().findAllMatches("**/robot_flash")
+
+
+def test_a_robots_flash_moves_with_its_arm_and_is_brief(tracers):
+    arm = tracers.root.getTop().attachNewNode("arm")
+    arm.setPos(0, 10, 1)
+    arm.setScale(0.5)
+    tracers.flash(1, arm)
+    flash = _flashes(tracers)[0]
+    size = flash.getScale(tracers.root)[0]
+    assert 0.3 < size < 0.6  # whatever the arm's own scale
+    arm.setPos(3, 10, 1)
+    tracers.update(FRAME)
+    assert flash.getPos(tracers.root).x == pytest.approx(3.0) and flash.getScale(tracers.root)[0] < size
+    for _ in range(8):
+        tracers.update(FRAME)
+    assert _flashes(tracers).getNumPaths() == 0
+
+
+def test_a_robot_leaving_mid_flash_is_harmless(tracers):
+    arm = tracers.root.getTop().attachNewNode("arm")
+    tracers.flash(0, arm)
+    arm.removeNode()
+    tracers.update(FRAME)
+    assert _flashes(tracers).getNumPaths() == 0 and not tracers._flashes
+
+
+def test_every_shot_is_shown_once_even_if_frames_are_slow():
+    """A shot is in only a few updates, all of which may pass between two frames."""
+    from client import GameApp
+
+    drawn = []
+    muzzle = NodePath("blaster")
+    app = SimpleNamespace(
+        snapshots=[], snap_times=[], latest_server_time=0.0, _newest_beam=0.0, _beams_waiting=deque(), render_time=0.0,
+        client=SimpleNamespace(pid=1), predictor=object(), robot_parts={2: {"blaster": muzzle}}, render=muzzle,
+        tracers=SimpleNamespace(update=lambda dt: None, flash=lambda team, at: drawn.append("flash"),
+                                fire=lambda team, start, end, hit, age: drawn.append(round(end[0]))),
+    )
+
+    def beam(t, owner, x):
+        return {"t": t, "owner": owner, "team": 0, "sx": 0, "sy": 0, "sz": 0, "ex": x, "ey": 0, "ez": 0, "hit": True}
+
+    shots = [beam(10.01, 2, 11), beam(10.05, 1, 12), beam(10.05, 3, 13), beam(10.21, 2, 14)]
+    for i in range(12):
+        now = 10.0 + i / 30
+        GameApp._insert_snapshot(app, {"time": now, "beams": [b for b in shots if 0.0 <= now - b["t"] < 0.07]})
+    app.render_time = 10.2  # the first frame since they all arrived
+    GameApp._render_beams(app, 0.2)
+    assert drawn == ["flash", 11, 13]  # not your own, which was drawn as you fired
+    GameApp._render_beams(app, 0.01)
+    app.render_time = 10.3
+    GameApp._render_beams(app, 0.1)
+    assert drawn == ["flash", 11, 13, "flash", 14]

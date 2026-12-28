@@ -1231,7 +1231,8 @@ class GameApp(ShowBase):
         self.tracers = Tracers(
             self.render, self.camera, {t: self._get_flag_color(t) for t in (TEAM_RED, TEAM_BLUE)}, cfg.get("laser_visual", {})
         )
-        self._beams_shown: Dict[Tuple[Any, float], None] = {}  # oldest first
+        self._beams_waiting: deque = deque()  # shots received but not shown yet, oldest first
+        self._newest_beam = 0.0
 
         # --- Player/Bot visuals ---
         # Try to load the robot GLB once (requires panda3d-gltf)
@@ -1798,6 +1799,12 @@ class GameApp(ShowBase):
         self.snapshots.insert(idx, snap)
         self.snap_times.insert(idx, t)
         self.latest_server_time = max(self.latest_server_time, t)
+
+        # Queue each shot once. It is only in a few updates, which slow frames may never show.
+        new = [b for b in snap.get("beams", []) if b["t"] > self._newest_beam]
+        if new:
+            self._newest_beam = max(b["t"] for b in new)
+            self._beams_waiting.extend(sorted(new, key=lambda b: b["t"]))
 
         # Trim by max count
         MAX_SNAPS = 120
@@ -2475,25 +2482,22 @@ class GameApp(ShowBase):
 
     # --- Render helpers ---------------------------------------------------
 
-    def _render_beams(self, s0, s1, dt: float) -> None:
+    def _render_beams(self, dt: float) -> None:
         """Start a tracer for each shot others have fired by now, and move all of them on."""
         self.tracers.update(dt)
-        for state in (s0, s1) if s1 is not s0 else (s0,):
-            for beam in (state or {}).get("beams", []):
-                key = (beam.get("owner"), beam["t"])
-                age = self.render_time - beam["t"]
-                if key in self._beams_shown or age < 0.0:
-                    continue
-                self._beams_shown[key] = None
-                if beam.get("owner") == self.client.pid and self.predictor is not None:
-                    continue  # already drawn, the moment it was fired
-                start = (beam["sx"], beam["sy"], beam["sz"])
-                blaster = self.robot_parts.get(beam.get("owner"), {}).get("blaster")
-                if blaster is not None:
-                    start = blaster.getPos(self.render)
-                self.tracers.fire(beam.get("team"), start, (beam["ex"], beam["ey"], beam["ez"]), beam.get("hit", True), age)
-        while len(self._beams_shown) > 200:
-            del self._beams_shown[next(iter(self._beams_shown))]
+        while self._beams_waiting and self._beams_waiting[0]["t"] <= self.render_time:
+            beam = self._beams_waiting.popleft()
+            age = self.render_time - beam["t"]
+            if age > 0.5:
+                continue  # from before a long pause
+            if beam.get("owner") == self.client.pid and self.predictor is not None:
+                continue  # already drawn, the moment it was fired
+            start = (beam["sx"], beam["sy"], beam["sz"])
+            blaster = self.robot_parts.get(beam.get("owner"), {}).get("blaster")
+            if blaster is not None:
+                start = blaster.getPos(self.render)
+                self.tracers.flash(beam.get("team"), blaster)
+            self.tracers.fire(beam.get("team"), start, (beam["ex"], beam["ey"], beam["ez"]), beam.get("hit", True), age)
 
     def show_own_shot(self, number: int, yaw: float, pitch: float, spread_deg: float) -> None:
         """Draw a shot of yours at once, ending where the server will find that it does."""
@@ -2968,7 +2972,7 @@ class GameApp(ShowBase):
                         self.blaster_view.hide()
 
         # draw recent beams from the current snapshots
-        self._render_beams(s0, s1, dt)
+        self._render_beams(dt)
         # draw flags (neutral/team)
         self._render_flags(s0, s1, a)
 
