@@ -1,5 +1,6 @@
 """Every shipped arena must be playable and fair."""
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -63,6 +64,15 @@ def test_pads_and_portals_can_be_used(make_server, path):
         assert nav.cell_at(pos) in nav.reachable, f"nobody can stand at {pos}"
     for pad in m.pads:
         assert nav.moves(nav.cell_at(pad.pos)), f"the pad at {pad.pos} leads nowhere"
+
+
+@every_map
+def test_tactical_points_are_spread_out(make_server, path):
+    """They used to pile up under low ceilings, which were taken for walls."""
+    points = [n.pos for n in make_server(map_file=str(path)).mapdata.nav_nodes]
+    assert len(points) >= 100
+    crowds = [sum(math.dist(p, q) < 4.0 for q in points) for p in points]
+    assert max(crowds) <= 8, f"{max(crowds)} points within 4 m of each other"
 
 
 @pytest.mark.parametrize("name", make_arenas.ARENAS)

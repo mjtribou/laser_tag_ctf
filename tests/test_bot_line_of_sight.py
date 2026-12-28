@@ -82,8 +82,39 @@ def test_decide_fire_requires_clear_sight():
 
     brain_clear._evaluate_behaviors = lambda ctx: BotDecision("hold", 0.0, (ctx.me.x, ctx.me.y, ctx.me.z))
 
+    me_clear.yaw_rad = -math.pi / 2  # already facing the enemy
     inputs_clear = brain_clear.decide(me_clear, gs_clear, map_clear)
     assert inputs_clear["fire"] is True
+
+
+@pytest.mark.parametrize("ticks_a_think", [1, 6])
+def test_bots_turn_at_their_real_speed_and_fire_once_on_target(monkeypatch, ticks_a_think):
+    clock = [1000.0]
+    monkeypatch.setattr("game.bot_ai.time.time", lambda: clock[0])
+    brain = AStarBotBrain(TEAM_RED, (-10.0, 0.0, 0.0), (10.0, 0.0, 0.0), engaged_turn_rate_deg=420.0)
+    brain._evaluate_behaviors = lambda ctx: BotDecision("hold", 0.0, (ctx.me.x, ctx.me.y, ctx.me.z))
+    me, enemy, gs = _make_entities()
+    mapdata = _make_map([])
+    me.yaw_rad = math.pi / 2  # facing directly away
+    brain._turned_at = clock[0]
+    for tick in range(60):
+        inputs = brain.steer(me) if tick % ticks_a_think else brain.decide(me, gs, mapdata)
+        off = abs((math.degrees(me.yaw_rad) + 90 + 180) % 360 - 180)
+        assert inputs["yaw"] == pytest.approx(math.degrees(me.yaw_rad))
+        assert inputs["fire"] == (off < 3.0)
+        if inputs["fire"]:
+            break
+        clock[0] += 1 / 60
+    assert tick / 60 == pytest.approx(180 / 420, abs=0.04)
+
+
+def test_a_bot_that_has_not_turned_for_long_does_not_snap_round(monkeypatch):
+    monkeypatch.setattr("game.bot_ai.time.time", lambda: 1000.0)
+    brain = AStarBotBrain(TEAM_RED, (-10.0, 0.0, 0.0), (10.0, 0.0, 0.0), engaged_turn_rate_deg=420.0)
+    me, enemy, gs = _make_entities()
+    me.yaw_rad = math.pi / 2
+    brain.decide(me, gs, _make_map([]))
+    assert abs(math.degrees(me.yaw_rad) - 90) <= 42.1
 
 
 def test_decide_strafes_when_aiming_off_path():

@@ -995,8 +995,8 @@ class LaserTagServer:
     # ---------- Snapshots ----------
     def _trim_old_beams(self):
         vis_cfg = self.cfg.get("laser_visual", {})
-        speed = float(vis_cfg.get("projectile_speed_mps", 180.0))
-        fade  = float(vis_cfg.get("fadeout_s", 0.05))
+        speed = float(vis_cfg.get("projectile_speed_mps", 1200.0))
+        fade  = float(vis_cfg.get("fadeout_s", 0.12))
 
         now_t = now()
         alive = []

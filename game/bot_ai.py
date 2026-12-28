@@ -6,7 +6,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any, Dict, Tuple, List, Optional, NamedTuple, Iterable, Sequence
 
-from .constants import TEAM_RED, TEAM_BLUE, TEAM_NEUTRAL, PLAYER_HEIGHT
+from .constants import TEAM_RED, TEAM_BLUE, TEAM_NEUTRAL, PLAYER_HEIGHT, PLAYER_RADIUS
 from .bot_coordination import SquadRole
 from .bot_movement import RouteFollower
 from .surface_nav import SurfaceNav
@@ -15,12 +15,8 @@ from world.map_adapter import TacticalGraph, TacticalNode, TacticalLink
 def _wrap_pi(a: float) -> float:
     return ((a + math.pi) % (2 * math.pi)) - math.pi
 
-def _turn_toward(curr: float, target: float, rate_rad_per_s: float, dt: float) -> float:
-    diff = ((target - curr + math.pi) % (2 * math.pi)) - math.pi
-    maxstep = rate_rad_per_s * dt
-    if diff > maxstep:  diff = maxstep
-    if diff < -maxstep: diff = -maxstep
-    return curr + diff
+def _turn_toward(curr: float, target: float, step: float) -> float:
+    return curr + max(-step, min(step, _wrap_pi(target - curr)))
 
 
 class SimpleBotBrain:
@@ -57,7 +53,7 @@ class SimpleBotBrain:
         if abs(dx)+abs(dy) > 0.5:
             desired_yaw = math.atan2(-dx, dy)
             curr = getattr(me, "yaw_rad", 0.0)
-            me.yaw_rad = _turn_toward(curr, desired_yaw, rate_rad_per_s=math.radians(220), dt=0.016)
+            me.yaw_rad = _turn_toward(curr, desired_yaw, math.radians(220) * 0.016)
             inputs["yaw"] = math.degrees(me.yaw_rad)
 
         inputs["mx"] = 0.0
@@ -210,6 +206,8 @@ FLAG_CHASERS = 3  # cut off an enemy carrying it
 FLAG_GUARDS = 2  # stay by a flag held at our base (rounds mode)
 ESCORT_GAP = 3.0  # metres kept behind the carrier
 HOME_RADIUS = 8.0  # a flag resting this close to a base is held there
+AIM_TOLERANCE = math.radians(1.5)  # how far off a shot at a distant enemy may be
+MAX_TURN_STEP = 0.1  # seconds of turning at most in one go
 
 
 @dataclass
@@ -384,6 +382,10 @@ class AStarBotBrain:
         self._micro_target: Optional[Tuple[float, float]] = None
         self._micro_retreat_vec: Optional[Tuple[float, float]] = None
         self._suppression_timer: float = 0.0
+        self._aim_point: Optional[Tuple[float, float, float]] = None
+        self._aim_rate = self._turn_rate_idle
+        self._may_fire = False
+        self._turned_at = 0.0
 
         # Cached geometry for cheap line-of-sight checks
         self._los_cache_key: Optional[Tuple[int, int, float]] = None
@@ -1098,8 +1100,6 @@ class AStarBotBrain:
             "walk": decision.walk,
             "fire": False,
             "interact": False,
-            "yaw": math.degrees(getattr(me, "yaw_rad", 0.0)),
-            "pitch": math.degrees(getattr(me, "pitch_rad", 0.0)),
         }
 
         self.mover.set_goal(me, decision.target, now)
@@ -1119,46 +1119,33 @@ class AStarBotBrain:
                 candidates=carriers or ctx.visible_enemies,
                 prechecked_line=True,
             )
-        aim_point = None
-        turn_rate = self._turn_rate_idle
+        self._aim_point = None
+        self._aim_rate = self._turn_rate_idle
+        self._may_fire = False
         if enemy is not None:
-            dist = math.hypot(enemy.x - me.x, enemy.y - me.y)
-            inputs["fire"] = dist <= self._engagement_range
-            aim_point = (enemy.x, enemy.y, enemy.z)
-            turn_rate = self._turn_rate_engaged
+            self._aim_point = (enemy.x, enemy.y, enemy.z)
+            self._aim_rate = self._turn_rate_engaged
+            self._may_fire = math.dist((enemy.x, enemy.y), (me.x, me.y)) <= self._engagement_range
         elif self._micro_state == "peek" and self._micro_target:
             inputs["crouch"] = False
-            aim_point = (self._micro_target[0], self._micro_target[1], me.z)
-            turn_rate = self._turn_rate_engaged
-        if aim_point is None and decision.focus is not None:
-            fx, fy, _ = decision.focus
-            aim_point = (fx, fy, me.z)
-        if aim_point is None:
-            dx, dy, _ = self.mover.steer(me, now)
-            if dx or dy:
-                aim_point = (me.x + dx, me.y + dy, me.z)
+            self._aim_point = (self._micro_target[0], self._micro_target[1], me.z)
+            self._aim_rate = self._turn_rate_engaged
+        elif decision.focus is not None:
+            self._aim_point = (decision.focus[0], decision.focus[1], me.z)
 
-        pitch = getattr(me, "pitch_rad", 0.0)
-        if aim_point is not None:
-            away = math.hypot(aim_point[0] - me.x, aim_point[1] - me.y)
-            if away > 1e-6:
-                yaw = math.atan2(-(aim_point[0] - me.x), aim_point[1] - me.y)
-                me.yaw_rad = _turn_toward(getattr(me, "yaw_rad", 0.0), yaw, rate_rad_per_s=turn_rate, dt=0.016)
-            me.pitch_rad = _turn_toward(pitch, math.atan2(aim_point[2] - me.z, away), rate_rad_per_s=turn_rate, dt=0.016)
-        inputs["yaw"] = math.degrees(getattr(me, "yaw_rad", 0.0))
-        inputs["pitch"] = math.degrees(getattr(me, "pitch_rad", 0.0))
         inputs["interact"] = self._flag_interact_needed(me, gs)
         if self._micro_state == "retreat" and self._micro_retreat_vec is not None:
             inputs["crouch"] = True
-            inputs["fire"] = False
+            self._may_fire = False
 
         self._last_inputs = inputs
         return self.steer(me)
 
     def steer(self, me) -> Dict[str, Any]:
-        """Update only the movement part of the last decision. Cheap enough to run every tick."""
-        inputs = self._last_inputs
-        dx, dy, inputs["jump"] = self.mover.steer(me, time.time())
+        """Carry out the last decision: move, turn and shoot. Cheap enough to run every tick."""
+        inputs, now = self._last_inputs, time.time()
+        dx, dy, inputs["jump"] = self.mover.steer(me, now)
+        self._turn(me, (dx, dy), now)
         if getattr(me, "on_ground", True):
             if self._micro_state == "peek":
                 dx = dy = 0.0
@@ -1166,11 +1153,44 @@ class AStarBotBrain:
                 dx, dy = self._micro_retreat_vec
                 if not self.mover.floor_ahead(me, dx, dy):
                     dx = dy = 0.0  # do not back off a ledge
-        yaw = getattr(me, "yaw_rad", 0.0)
+        yaw = me.yaw_rad
         sin_yaw, cos_yaw = math.sin(yaw), math.cos(yaw)
         inputs["mx"] = cos_yaw * dx + sin_yaw * dy
         inputs["mz"] = -sin_yaw * dx + cos_yaw * dy
+        inputs["yaw"], inputs["pitch"] = math.degrees(yaw), math.degrees(me.pitch_rad)
+        inputs["fire"] = self._may_fire and self._on_target(me)
         return inputs
+
+    def _turn(self, me, heading: Tuple[float, float], now: float) -> None:
+        """Turn towards the aim point, or the way the bot is going, as far as time allows."""
+        # A bot that has not turned for a while, such as after respawning, does not catch up in one go.
+        dt = min(max(0.0, now - self._turned_at), MAX_TURN_STEP)
+        self._turned_at = now
+        aim = self._aim_point
+        if aim is None and (heading[0] or heading[1]):
+            aim = (me.x + heading[0], me.y + heading[1], me.z)
+        if aim is None:
+            return
+        yaw, pitch = self._angles_to(me, aim)
+        step = self._aim_rate * dt
+        me.yaw_rad = _turn_toward(me.yaw_rad, me.yaw_rad if yaw is None else yaw, step)
+        me.pitch_rad = _turn_toward(me.pitch_rad, pitch, step)
+
+    @staticmethod
+    def _angles_to(me, point: Sequence[float]) -> Tuple[Optional[float], float]:
+        """Return the yaw and pitch that look at a point. There is no yaw to one straight above."""
+        dx, dy = point[0] - me.x, point[1] - me.y
+        away = math.hypot(dx, dy)
+        return (math.atan2(-dx, dy) if away > 1e-6 else None), math.atan2(point[2] - me.z, away)
+
+    def _on_target(self, me) -> bool:
+        """Return True if a shot now would go through the aim point's surroundings."""
+        yaw, pitch = self._angles_to(me, self._aim_point)
+        off = abs(pitch - me.pitch_rad)
+        if yaw is not None:
+            off = max(off, abs(_wrap_pi(yaw - me.yaw_rad)) * math.cos(pitch))
+        away = math.dist((me.x, me.y, me.z), self._aim_point)
+        return off <= max(AIM_TOLERANCE, math.atan2(PLAYER_RADIUS, away))
 
     def debug_payload(self, me, now: float) -> Dict[str, Any]:
         payload: Dict[str, Any] = {

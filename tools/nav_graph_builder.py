@@ -256,7 +256,7 @@ class NavBuilder:
         return max(self.agent_radius + 0.3, 1.0)
 
     def _has_wall(self, x: int, y: int, z: int) -> bool:
-        return any(self._is_solid(x, y, z + dz) for dz in (0, 1, 2))
+        return any(self._is_solid(x, y, z + dz) for dz in (0, 1))  # higher up is a ceiling
 
     def _corner_open(self, x: int, y: int, z: int) -> bool:
         return all(not self._is_solid(x, y, z + dz) for dz in (0, 1))
@@ -360,7 +360,7 @@ class NavBuilder:
     def _has_solid_column(self, x: int, y: int, z: int) -> bool:
         if not (0 <= x < self.grid.size_x and 0 <= y < self.grid.size_y):
             return False
-        for dz in (0, 1, 2):
+        for dz in (0, 1):  # higher up is a ceiling
             zz = z + dz
             if 0 <= zz < self.grid.size_z and self._is_solid(x, y, zz):
                 return True

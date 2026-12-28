@@ -433,6 +433,20 @@ def turned(node: dict) -> dict:
     return {**node, "id": node["id"] + "_turned", "pos": [-x, -y, z], "facing": [-fx, -fy, fz], "tags": tags}
 
 
+def _spread_out(nodes: List[dict], count: int) -> List[dict]:
+    """Choose points that are as far from each other as possible, one at a time."""
+    left = {i: math.inf for i in range(len(nodes))}  # to the nearest one chosen
+    chosen = []
+    while left and len(chosen) < count:
+        best = max(left, key=left.get)
+        if left.pop(best) <= 0.5:
+            break  # only other sides of the same spots remain
+        chosen.append(nodes[best])
+        for i in left:
+            left[i] = min(left[i], math.dist(nodes[i]["pos"], nodes[best]["pos"]))
+    return chosen
+
+
 def add_tactical_points(path: Path, count: int = NAV_NODES) -> None:
     """Add cover positions for the bots, spread out and only where they can get to."""
     data = json.loads(path.read_text())
@@ -447,8 +461,7 @@ def add_tactical_points(path: Path, count: int = NAV_NODES) -> None:
     # Choose them on the red side and turn a copy for blue, so neither side has better ones.
     nodes = [n for n in nodes if n["pos"][0] < 0]
     random.Random(1).shuffle(nodes)
-    nodes.sort(key=lambda n: "cover" not in n["tags"])
-    nodes = sorted(nodes[: count // 2], key=lambda n: n["id"])
+    nodes = sorted(_spread_out([n for n in nodes if "cover" in n["tags"]] or nodes, count // 2), key=lambda n: n["id"])
     data["nav"] = {"nodes": nodes + [turned(n) for n in nodes]}
     path.write_text(json.dumps(data, separators=(",", ":")).replace("},{", "},\n{") + "\n")
 
