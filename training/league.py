@@ -193,7 +193,8 @@ class League:
             home = self.dice.random() < 0.5
             keep = (TEAM_RED, TEAM_BLUE) if live else (TEAM_RED if home else TEAM_BLUE,)
             games.append(Game(setup(self.dice, kind=self.state.kind), *((me, you) if home else (you, me)), keep=keep))
-        return sorted(games, key=lambda g: g.setup.arena not in self.kind.lengthy)
+        # The longest first, so that nobody waits for them: they take longer with more robots
+        return sorted(games, key=lambda g: (g.setup.arena not in self.kind.lengthy, -g.setup.per_team))
 
     # ---------- Learning ----------
     def _note(self, me: str, you: str, score: float) -> None:
