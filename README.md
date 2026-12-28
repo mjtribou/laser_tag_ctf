@@ -128,6 +128,7 @@ python -m training.skill_use training/runs/first            # do they allow for 
 - A run can be stopped at any time. The same command goes on with it.
 - Matches vary in arena, team size and bot skills. Some arenas are held back, to see how well a commander plays where it never trained (`training/plan.py`).
 - Commanders are trained to win, and a little for playing in their own style (`training/rewards.py`).
+- Styles, and giving the right jobs to the right bots, are too faint next to winning and losing to be learned from the score. They are pushed directly, up to a set level (`training/taste.py`).
 - A trained network placed in `configs/commanders/NAME.npz` can be chosen by name, or by `learned` or `random`.
 
 ### Watching bots
