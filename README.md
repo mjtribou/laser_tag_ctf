@@ -42,7 +42,7 @@ Spectator mode (free-fly camera, no gameplay interaction) is available for devel
 ```bash
 python client.py --spectator
 ```
-Additional preferences (FOV, HUD scale, audio, keybinds, etc.) can be set in `configs/client_settings.json`. The client will remember the last server in `configs/client_state.json`.
+Additional preferences (FOV, HUD scale, audio, keybinds, etc.) can be set in `configs/client_settings.json`. If the game runs slowly, set `video.shadows` to `false` there. The client will remember the last server in `configs/client_state.json`.
 
 ## Controls (default)
 - `WASD` move, `Space` jump, `Ctrl` crouch, `Shift` walk, `E` interact
@@ -56,10 +56,14 @@ Key sections in `configs/defaults.json`:
 - `server`: ports, tick/snapshot rates, bot behaviour, victory conditions
 - `gameplay`: movement speeds, acceleration, spread/recoil, grenade tuning, respawn timers
 - `map`: select the arena layout JSON under `configs/maps/`
-- `cube_atlas`: which tile of the `models/cube.glb` texture atlas each block type (and side) shows, plus the red/blue team tint
+- `theme`: the arena look, `night` or `sunset`. Themes (lights, fog, sky, trim colours) live in `configs/themes.json`; add an entry there to make your own
+- `cube_atlas`: which tiles each block type shows on its `top` and `sides`, plus the red/blue team tint. Use one tile number, a list to mix tiles, or a list of lists to give each 4x4 block area one of several mixes. Repeat a number to make it more common
 - `gameplay.character_collider`: choose `aabb` or `capsule` for player physics bodies
 - `colors`, `hud`, `audio`, `cosmetics`: team tinting, killfeed TTL, footsteps, nameplates
 - `ragdoll`, `laser_visual`: tweak knockback, beam rendering
+
+### Block textures
+The tiles are drawn by `tools/make_block_textures.py`. Edit it and run `python tools/make_block_textures.py` to rebuild `models/textures/`. Tiles are numbered from the bottom-left of the 4x4 sheet, left to right.
 
 ### Map authoring
 Map JSON files now support constructive solid geometry style operations alongside simple axis-aligned blocks. Each entry inside `blocks` can be either a classic block with `pos`, `size`, and `box_type`, or an operation node with an `op` and nested `children`/`shapes`. Supported operations are `union`, `intersect`, and `subtract` (aliases: `add`, `merge`, `difference`, `minus`, `and`). Operations inherit the parent `box_type` by default, but any node can override it.
@@ -119,6 +123,7 @@ laser_tag_ctf/
     constants.py         # Shared gameplay constants/enums
     transform.py         # Math helpers (angles, movement deltas)
     nav_grid.py          # Grid-building & pathfinding helpers for bots
+  render/                # Chunk meshes, block textures, arena themes
   tests/                 # Unit and integration tests
   tools/                 # Development scripts/utilities
   requirements.txt

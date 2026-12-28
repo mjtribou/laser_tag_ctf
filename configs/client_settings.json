@@ -37,6 +37,7 @@
     "max_fps": 120,
     "render_distance": 120.0,
     "show_fps": true,
+    "shadows": true,
     "hud_scale": 1.0
   },
   "cosmetics": {
