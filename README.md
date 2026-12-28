@@ -134,7 +134,7 @@ Set `BOT_DEBUG=1` when launching the client (e.g. `BOT_DEBUG=1 python client.py`
 Clients mirror many of these options in `configs/client_settings.json` (video, audio, HUD, cosmetics, discovery preferences).
 
 ## Architecture Notes
-- `game/player_movement.py` moves players: running, jumping, falling and colliding with blocks. It needs neither Panda3D nor Bullet, so a client can run the same code. Bullet handles grenades and ragdolls.
+- `game/player_movement.py` moves players: running, jumping, falling and colliding with blocks. It needs neither Panda3D nor Bullet, so clients run the same code. `game/prediction.py` uses it to move you at once and then agree with the server. Bullet handles grenades and ragdolls.
 - `server.py` bootstraps Panda3D/Bullet, constructs the ECS world, spawns flags & players as entities, and runs pre/post physics systems each frame.
 - `game/ecs/` contains component definitions, the minimal ECS world, movement/combat/collision systems, snapshot serialization, and view facades for legacy code.
 - `common/net.py` handles LAN discovery (UDP broadcast) and TCP JSON streams.
@@ -160,6 +160,7 @@ laser_tag_ctf/
     player_movement.py   # How players move and collide with blocks
     bot_movement.py      # Moves a bot along its route
     arena_features.py    # Launch pads and portals
+    prediction.py        # Moves you at once, then agrees with the server
   render/                # Chunk meshes, block textures, arena themes
   tests/                 # Unit and integration tests
   tools/                 # Development scripts/utilities
@@ -171,7 +172,7 @@ laser_tag_ctf/
 - ✅ Bullet occlusion for hitscan, recoil decay, ragdoll knockback, grenade AoE tags
 - ✅ ECS-driven movement/combat/collision; snapshots sourced directly from components
 - ✅ Live scoreboard, killfeed, message feed in client HUD
-- 🚧 Client-side prediction is limited (camera only)—full reconciliation still on the roadmap
+- ✅ Your own movement is predicted on the client and reconciled with the server (`game/prediction.py`)
 - 🚧 Authentication/persistence is absent; server trusts LAN clients
 - 🚧 Audio set includes placeholders; richer SFX/music still planned
 - 🚧 Additional game modes (multi-flag, king-of-the-hill) can be layered by adding systems/components

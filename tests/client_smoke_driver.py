@@ -72,6 +72,12 @@ out["moved_while_walking"] = run_until(
 keyboard.buttonUp(w_key)
 keyboard.buttonUp(KeyboardButton.shift())
 
+# Standing still again, the view must be exactly where the server has the player.
+run_until(lambda: False, 1.0)
+eye = app.camera.getPos()
+out["predicting"] = app.predictor is not None and app.predictor.active
+out["view_error"] = ((eye.x - me()["x"]) ** 2 + (eye.y - me()["y"]) ** 2) ** 0.5
+
 shots = me()["shots"]
 keyboard.buttonDown(MouseButton.one())
 out["fired"] = run_until(lambda: me()["shots"] < shots)

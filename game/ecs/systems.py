@@ -5,12 +5,14 @@ import math
 import random
 import time
 from dataclasses import dataclass, replace
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from panda3d.core import LPoint3, NodePath
 from panda3d.bullet import BulletWorld
 
+from game.arena_features import ArenaFeatures
 from game.player_movement import PlayerMover
+from game.prediction import carry_out
 from game.transform import deg_to_rad, forward_vector, wrap_pi
 from world.voxel_query import VoxelQuery
 
@@ -47,9 +49,15 @@ class GrenadeRequest:
 class MovementSystem(System):
     """Moves living players according to their input."""
 
-    def __init__(self, world: World, mover: PlayerMover) -> None:
+    def __init__(
+        self,
+        world: World,
+        mover: PlayerMover,
+        features: ArenaFeatures,
+        show_effect: Callable[[str, Sequence[float]], None],
+    ) -> None:
         super().__init__(world)
-        self.mover = mover
+        self.mover, self.features, self.show_effect = mover, features, show_effect
 
     def update(self, dt: float) -> None:
         for entity, (pos, phys, inputs, body, health) in self.world.query(
@@ -63,17 +71,25 @@ class MovementSystem(System):
                 move_state.crouching = bool(inputs.crouch)
             pos.yaw = wrap_pi(deg_to_rad(float(inputs.yaw)))
             pos.pitch = wrap_pi(deg_to_rad(float(inputs.pitch)))
-            self.mover.step(
-                pos,
-                phys,
-                float(inputs.mx),
-                float(inputs.mz),
-                pos.yaw,
-                dt,
-                jump=bool(inputs.jump),
-                walk=bool(inputs.walk),
-                crouch=bool(inputs.crouch),
-            )
+            if inputs.moves is not None:
+                effects = []
+                for move in inputs.moves.take(time.time()):
+                    effects += carry_out(move, self.mover, self.features, pos, phys)
+            else:
+                self.mover.step(
+                    pos,
+                    phys,
+                    float(inputs.mx),
+                    float(inputs.mz),
+                    pos.yaw,
+                    dt,
+                    jump=bool(inputs.jump),
+                    walk=bool(inputs.walk),
+                    crouch=bool(inputs.crouch),
+                )
+                effects = self.features.apply(pos, phys)
+            for kind, spot in effects:
+                self.show_effect(kind, spot)
             body.nodepath.setPos(pos.x, pos.y, pos.z)
 
 

@@ -12,6 +12,12 @@ async def send_json(writer: asyncio.StreamWriter, obj: Dict[str, Any]):
     writer.write(data)
     await writer.drain()
 
+async def send_joined(writer: asyncio.StreamWriter, shared: str, extra: Dict[str, Any]):
+    """Send an object already in JSON with a few more fields, without encoding it again for everyone."""
+    more = ", " + json.dumps(extra)[1:] if extra else "}"
+    writer.write((shared[:-1] + more + "\n").encode("utf-8"))
+    await writer.drain()
+
 async def read_json(reader: asyncio.StreamReader) -> Dict[str, Any]:
     line = await reader.readline()
     if not line:
