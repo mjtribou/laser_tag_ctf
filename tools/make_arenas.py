@@ -32,12 +32,14 @@ from world.box_merge import merge_voxels
 
 MAPS = ROOT / "configs" / "maps"
 FLOOR, PANEL, TECH, CRATE = 0, 1, 2, 3  # block looks, see "cube_atlas" in configs/defaults.json
-MAX_NAV_NODES = 110
+NAV_NODES = 110  # tactical points for the bots
 
 
 class Arena:
-    def __init__(self, name: str, about: str, base: Tuple[float, float, float], flag: Tuple[float, float, float]) -> None:
+    def __init__(self, name: str, about: str, base: Tuple[float, float, float], flag: Tuple[float, float, float], reach: int = 50, nav_nodes: int = NAV_NODES) -> None:
         self.name, self.about, self.base, self.flag = name, about, base, flag
+        self.reach = reach  # how far from the middle ``where`` looks
+        self.nav_nodes = nav_nodes
         self.cells: Dict[Tuple[int, int, int], int] = {}
         self.pads: List[dict] = []
         self.portals: List[dict] = []
@@ -57,10 +59,10 @@ class Arena:
                 for z in range(z0, z1):
                     self._put(x, y, z, look)
 
-    def where(self, inside: Callable[[float, float], bool], z0, z1, look=PANEL, reach=50) -> None:
+    def where(self, inside: Callable[[float, float], bool], z0, z1, look=PANEL) -> None:
         """Fill every column whose middle satisfies ``inside``."""
-        for x in range(-reach, reach):
-            for y in range(-reach, reach):
+        for x in range(-self.reach, self.reach):
+            for y in range(-50, 50):
                 if inside(x + 0.5, y + 0.5):
                     for z in range(z0, z1):
                         self._put(x, y, z, look)
@@ -338,7 +340,80 @@ def warp_works() -> Arena:
     return a
 
 
-ARENAS = {f.__name__: f for f in (reactor, skyline, ziggurat, pinball, trench, warp_works)}
+def frontier() -> Arena:
+    a = Arena(
+        "Frontier",
+        "Two strongholds, a long run apart. Take the road, the canal or the ridge, and look before you leap: it is a long way back.",
+        base=(-102, 0, 0), flag=(0, 0, 1), reach=110, nav_nodes=240,
+    )
+    a.box(-110, 110, -32, 32, -2, 0, FLOOR)
+    a.where(lambda x, y: abs(x) > 109 or 31 < abs(y) < 32, 0, 6, PANEL)
+    for x in (-110, 109):  # ``where`` also fills beyond the ends of the side walls
+        a.box(x, x + 1, -50, -32, 0, 6, None)
+        a.box(x, x + 1, 32, 50, 0, 6, None)
+    # Stronghold, with a gate for each way out
+    a.box(-90, -89, -31, 31, 0, 5, TECH)
+    for y0, y1 in ((-3, 3), (17, 23), (-26, -20)):
+        a.box(-90, -89, y0, y1, 0, 4, None)
+    a.box(-96, -95, -5, 5, 0, 3, PANEL)
+    for y in (-14, 12):
+        a.box(-96, -94, y, y + 2, 0, 2, CRATE)
+    # Canal, on red's left: out of sight, but closed in
+    a.box(-82, -34, 14, 32, -5, -2, PANEL)
+    a.box(-80, -36, 16, 30, -3, 0, None)
+    a.stairs(-75, 20, -1, 0, 6, -3, 3)
+    a.stairs(-41, 19, 1, 0, 6, -3, 3)
+    a.stairs(-60, 21, 0, -1, 4, -3, 3)  # half way, up to the road
+    a.box(-70, -62, 16, 30, -1, 0, TECH)  # a bridge to pass under
+    a.box(-72, -71, 16, 24, -3, 0, CRATE)
+    a.box(-54, -53, 22, 30, -3, 0, CRATE)
+    a.box(-47, -46, 16, 23, -3, 0, CRATE)
+    a.box(-80, -36, 12, 16, 0, 4, PANEL)  # wall between the canal and the road
+    a.box(-80, -36, 30, 31, 0, 4, PANEL)
+    a.box(-77, -72, 12, 16, 0, 4, None)  # drop in here
+    a.box(-61, -55, 12, 16, 0, 4, None)
+    # Ridge, on red's right: overlooks the road through gaps in its parapet
+    a.box(-78, -34, -31, -16, 0, 2, PANEL)
+    a.box(-78, -34, -31, -16, 2, 3, FLOOR)
+    a.stairs(-84, -26, 1, 0, 6, 0, 3)
+    a.stairs(-29, -26, -1, 0, 6, 0, 3)
+    for x in (-76, -66, -56, -46):
+        a.box(x, x + 6, -17, -16, 3, 5, PANEL)
+    a.box(-70, -69, -31, -24, 3, 6, CRATE)
+    a.box(-60, -59, -25, -17, 3, 6, CRATE)
+    a.box(-48, -47, -31, -23, 3, 6, CRATE)
+    # Road: the shortest way, with staggered walls so nobody sees far along it
+    a.box(-78, -77, -16, 0, 0, 4, PANEL)
+    a.box(-66, -65, -4, 12, 0, 4, PANEL)
+    a.box(-54, -53, -9, 6, 0, 4, TECH)
+    a.box(-43, -42, -16, -8, 0, 4, PANEL)
+    a.box(-43, -42, 0, 12, 0, 4, PANEL)
+    for x, y in ((-73, 6), (-71, -9), (-60, -12), (-59, 3), (-48, -3), (-49, 9)):
+        a.box(x, x + 2, y, y + 2, 0, 2, CRATE)
+    # Ruins between the ways out and the fort
+    a.box(-25, -24, -7, 7, 0, 4, PANEL)
+    a.box(-31, -30, 7, 15, 0, 3, PANEL)
+    a.box(-31, -30, -15, -9, 0, 3, PANEL)
+    a.box(-21, -19, 17, 25, 0, 3, CRATE)
+    a.box(-21, -19, -24, -17, 0, 3, CRATE)
+    a.box(-9, -3, 19, 21, 0, 2, CRATE)
+    a.disc(-14, 28, 0, 1.9, 0, 6, TECH)
+    a.box(2, 3, 23, 31, 0, 4, PANEL)
+    # Fort: doors out of line with each other, and a gallery on top
+    a.where(lambda x, y: 11 < max(abs(x), abs(y)) < 12, 0, 4, TECH)
+    a.where(lambda x, y: 8 < max(abs(x), abs(y)) < 12, 4, 5, FLOOR)
+    a.box(-12, -11, 4, 8, 0, 3, None)
+    a.box(-12, -11, -9, -5, 0, 3, None)
+    a.box(-6, -2, 11, 12, 0, 3, None)
+    a.box(-6, -5, -3, 3, 0, 2, CRATE)
+    a.disc(0, 0, 0, 2.5, 0, 1, TECH)
+    a.box(-12, -11, -8, -2, 5, 6, CRATE)
+    a.box(-12, -11, 3, 9, 5, 6, CRATE)
+    a.pad(-15, -11, 0, 12)
+    return a
+
+
+ARENAS = {f.__name__: f for f in (reactor, skyline, ziggurat, pinball, trench, warp_works, frontier)}
 
 
 OPPOSITE = {"N": "S", "S": "N", "E": "W", "W": "E", "north": "south", "south": "north", "east": "west", "west": "east",
@@ -358,7 +433,7 @@ def turned(node: dict) -> dict:
     return {**node, "id": node["id"] + "_turned", "pos": [-x, -y, z], "facing": [-fx, -fy, fz], "tags": tags}
 
 
-def add_tactical_points(path: Path) -> None:
+def add_tactical_points(path: Path, count: int = NAV_NODES) -> None:
     """Add cover positions for the bots, spread out and only where they can get to."""
     data = json.loads(path.read_text())
     mapdata = load_from_file(str(path))
@@ -373,7 +448,7 @@ def add_tactical_points(path: Path) -> None:
     nodes = [n for n in nodes if n["pos"][0] < 0]
     random.Random(1).shuffle(nodes)
     nodes.sort(key=lambda n: "cover" not in n["tags"])
-    nodes = sorted(nodes[: MAX_NAV_NODES // 2], key=lambda n: n["id"])
+    nodes = sorted(nodes[: count // 2], key=lambda n: n["id"])
     data["nav"] = {"nodes": nodes + [turned(n) for n in nodes]}
     path.write_text(json.dumps(data, separators=(",", ":")).replace("},{", "},\n{") + "\n")
 
@@ -383,8 +458,9 @@ def main() -> None:
     for name in sys.argv[1:] or ARENAS:
         with tempfile.TemporaryDirectory() as folder:
             draft = Path(folder) / f"{name}.json"
-            draft.write_text(json.dumps(ARENAS[name]().to_dict()))
-            add_tactical_points(draft)
+            arena = ARENAS[name]()
+            draft.write_text(json.dumps(arena.to_dict()))
+            add_tactical_points(draft, arena.nav_nodes)
             (MAPS / f"{name}.json").write_text(draft.read_text())
         print(f"configs/maps/{name}.json: {(MAPS / f'{name}.json').stat().st_size // 1024} KB")
 
