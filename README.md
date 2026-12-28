@@ -65,6 +65,9 @@ Key sections in `configs/defaults.json`:
 ### Block textures
 The tiles are drawn by `tools/make_block_textures.py`. Edit it and run `python tools/make_block_textures.py` to rebuild `models/textures/`. Tiles are numbered from the bottom-left of the 4x4 sheet, left to right.
 
+### Robot paint
+`tools/make_robot_textures.py` paints the robots. Edit it and run `python tools/make_robot_textures.py` to rebuild `models/robot_textured.glb` and the `robot_*.jpg` images. The shapes come from `models/robot.glb`, so run it again if you change that model. Armour and lights take the `team_red` and `team_blue` colours from `configs/defaults.json`.
+
 ### Map authoring
 Map JSON files now support constructive solid geometry style operations alongside simple axis-aligned blocks. Each entry inside `blocks` can be either a classic block with `pos`, `size`, and `box_type`, or an operation node with an `op` and nested `children`/`shapes`. Supported operations are `union`, `intersect`, and `subtract` (aliases: `add`, `merge`, `difference`, `minus`, `and`). Operations inherit the parent `box_type` by default, but any node can override it.
 
