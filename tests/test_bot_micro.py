@@ -1,3 +1,4 @@
+import math
 from pathlib import Path
 import sys
 
@@ -93,6 +94,7 @@ def test_micro_peek_holds_position():
     brain.set_squad_role(SquadRole(name="anchor", target_node="anchor", priority=0.9), brain.nav_index)
     brain.last_decision = BotDecision("hold_angle", 70.0, node.pos, metadata={"tactic": "hold"})
     me = _make_bot()
+    me.yaw_rad = -math.pi / 2  # facing the enemy
 
     enemy = SimpleNamespace(pid=9, team=1, x=4.0, y=0.0, z=0.0, alive=True)
     ctx = _make_context(brain, mapdata, me, enemies=(enemy,))

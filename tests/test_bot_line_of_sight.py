@@ -34,7 +34,7 @@ def _make_entities():
         team=TEAM_RED,
         x=-5.0,
         y=0.0,
-        z=0.0,
+        z=0.9,
         yaw_rad=0.0,
         pitch_rad=0.0,
         alive=True,
@@ -45,7 +45,7 @@ def _make_entities():
         team=TEAM_BLUE,
         x=5.0,
         y=0.0,
-        z=0.0,
+        z=0.9,
         yaw_rad=0.0,
         pitch_rad=0.0,
         alive=True,
@@ -91,7 +91,7 @@ def test_decide_fire_requires_clear_sight():
 def test_bots_turn_at_their_real_speed_and_fire_once_on_target(monkeypatch, ticks_a_think):
     clock = [1000.0]
     monkeypatch.setattr("game.bot_ai.time.time", lambda: clock[0])
-    brain = AStarBotBrain(TEAM_RED, (-10.0, 0.0, 0.0), (10.0, 0.0, 0.0), engaged_turn_rate_deg=420.0)
+    brain = AStarBotBrain(TEAM_RED, (-10.0, 0.0, 0.0), (10.0, 0.0, 0.0), engaged_turn_rate_deg=420.0, fov_deg=(360, 180))
     brain._evaluate_behaviors = lambda ctx: BotDecision("hold", 0.0, (ctx.me.x, ctx.me.y, ctx.me.z))
     me, enemy, gs = _make_entities()
     mapdata = _make_map([])
@@ -110,7 +110,7 @@ def test_bots_turn_at_their_real_speed_and_fire_once_on_target(monkeypatch, tick
 
 def test_a_bot_that_has_not_turned_for_long_does_not_snap_round(monkeypatch):
     monkeypatch.setattr("game.bot_ai.time.time", lambda: 1000.0)
-    brain = AStarBotBrain(TEAM_RED, (-10.0, 0.0, 0.0), (10.0, 0.0, 0.0), engaged_turn_rate_deg=420.0)
+    brain = AStarBotBrain(TEAM_RED, (-10.0, 0.0, 0.0), (10.0, 0.0, 0.0), engaged_turn_rate_deg=420.0, fov_deg=(360, 180))
     me, enemy, gs = _make_entities()
     me.yaw_rad = math.pi / 2
     brain.decide(me, gs, _make_map([]))

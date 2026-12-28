@@ -73,3 +73,11 @@ def place(run_ticks):
         return player
 
     return _place
+
+
+@pytest.fixture(autouse=True)
+def _bots_start_knowing_nothing():
+    """What a team has seen is shared between its bots, but not between tests."""
+    from game.bot_ai import forget_all_enemies
+
+    forget_all_enemies()

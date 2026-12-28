@@ -236,6 +236,7 @@ class GameMode:
             engaged_turn_rate_deg=engaged_turn,
             engagement_range_m=engagement_range,
             target_acquire_range_m=target_acquire_range,
+            fov_deg=bot_cfg.get("fov_deg", (90.0, 60.0)),
         )
 
     def spawn_weapon_state(self, team: int, is_bot: bool) -> Dict[str, float]:

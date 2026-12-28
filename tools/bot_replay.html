@@ -242,6 +242,17 @@ function draw() {
       const tx = X(d.target[0]), ty = Y(d.target[1]); g.beginPath(); g.moveTo(tx - 4, ty - 4); g.lineTo(tx + 4, ty + 4); g.moveTo(tx + 4, ty - 4); g.lineTo(tx - 4, ty + 4); g.stroke(); g.globalAlpha = 1;
     }
   }
+  if (picked !== null) {  // what the picked player can see
+    const s = state(picked, at), d = s?.[4] && plan(picked, whole);
+    if (d && R.fov) {
+      const x = X(s[0]), y = Y(s[1]), reach = 25 * scale, half = R.fov * Math.PI / 360, ahead = -Math.PI / 2 - s[3];
+      const glow = g.createRadialGradient(x, y, 0, x, y, reach); glow.addColorStop(0, 'rgba(255,255,255,.22)'); glow.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = glow; g.beginPath(); g.moveTo(x, y); g.arc(x, y, reach, ahead - half, ahead + half); g.fill();
+      g.strokeStyle = '#fff'; g.lineWidth = 1; g.setLineDash([2, 3]);
+      for (const id of d.sees) { const o = state(id, at); if (o?.[4]) { g.beginPath(); g.moveTo(x, y); g.lineTo(X(o[0]), Y(o[1])); g.stroke(); } }
+      g.setLineDash([]);
+    }
+  }
   drawShots(now);
   const [fx, fy, holder] = R.flag[whole], labels = [], brief = w < 760 || h < 420;  // on small maps only the picked player's job fits
   // Lowest first, so that players on a bridge are drawn over those under it.
@@ -306,7 +317,7 @@ function detail() {
   head.textContent = R.players[picked].name; if (!s?.[4]) { box.append('Waiting to respawn'); return; } if (!d) return;
   const table = make('table'); box.append(table);
   const row = (a, b) => { const r = table.insertRow(); r.insertCell().append(a); r.insertCell().append(b); };
-  row('Job', words(d.job)); row('Role', d.role ? words(d.role).toLowerCase() : 'none'); if (d.state) row('Stance', words(d.state)); row('Enemies seen', String(d.sees));
+  row('Job', words(d.job)); row('Role', d.role ? words(d.role).toLowerCase() : 'none'); if (d.state) row('Stance', words(d.state)); row('Enemies seen', Array.isArray(d.sees) ? d.sees.map(nameOf).join(', ') || 'nobody' : String(d.sees));
   row('Position', `${s[0].toFixed(1)}, ${s[1].toFixed(1)}`); row('Height', `${Math.max(0, s[2] - 0.9).toFixed(1)} m`); row('Target', d.target.join(', '));
   const h = make('h2', 'Options considered'); h.style.marginTop = '10px'; box.append(h);
   const t2 = make('table'); box.append(t2);
