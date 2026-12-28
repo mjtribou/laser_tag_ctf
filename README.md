@@ -38,6 +38,8 @@ To join a specific host:
 ```bash
 python client.py --host 192.168.1.50 --port 50007 --name "Player"
 ```
+To play on an Android phone, build the app in [`android/`](android/README.md).
+
 Spectator mode (free-fly camera, no gameplay interaction) is available for development:
 ```bash
 python client.py --spectator

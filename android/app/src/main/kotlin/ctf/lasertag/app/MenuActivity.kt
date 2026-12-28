@@ -1,0 +1,90 @@
+package ctf.lasertag.app
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import android.text.InputFilter
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowInsets
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+
+/** Where to play and under which name. */
+class MenuActivity : Activity() {
+    private lateinit var settings: Settings
+    private lateinit var host: EditText
+    private lateinit var port: EditText
+    private lateinit var name: EditText
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        settings = Settings(this)
+
+        host = field("Server address", settings.host, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
+        port = field("Port", settings.port.toString(), InputType.TYPE_CLASS_NUMBER)
+        name = field("Your name", settings.name, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_FLAG_CAP_WORDS)
+        name.filters = arrayOf(InputFilter.LengthFilter(32))
+        name.imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_FULLSCREEN
+
+        val where = LinearLayout(this).apply {
+            addView(column(label("Server address"), host), LinearLayout.LayoutParams(0, WRAP_CONTENT, 3f))
+            addView(column(label("Port"), port), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(12f) })
+        }
+        val join = column(
+            label("LASER TAG", 28f, Color.WHITE), label("Capture the flag", 14f),
+            where, label("Your name"), name,
+            button("Play", Color.rgb(38, 100, 220)) { play() }.apply { id = R.id.play },
+        )
+        val choices = column(
+            label("Settings", 18f, Color.WHITE), *playSettings(settings).toTypedArray(),
+            slider("Graphics", 0, 2, settings.quality, { Settings.QUALITIES[it] }) { settings.quality = it },
+        )
+        val both = LinearLayout(this).apply {
+            setPadding(dp(24f), dp(12f), dp(24f), dp(16f))
+            addView(join, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(choices, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(36f) })
+        }
+        val scroll = ScrollView(this).apply { isFillViewport = true; addView(both) }
+        scroll.setOnApplyWindowInsetsListener { v, insets -> keepClear(v, insets); insets }
+        setContentView(LinearLayout(this).apply { gravity = Gravity.CENTER; addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) })
+    }
+
+    @Suppress("DEPRECATION")
+    private fun keepClear(v: View, insets: WindowInsets) {
+        var left = insets.systemWindowInsetLeft; var right = insets.systemWindowInsetRight
+        if (Build.VERSION.SDK_INT >= 28) insets.displayCutout?.let { left = maxOf(left, it.safeInsetLeft); right = maxOf(right, it.safeInsetRight) }
+        v.setPadding(left, insets.systemWindowInsetTop, right, insets.systemWindowInsetBottom)
+    }
+
+    private fun field(hint: String, value: String, type: Int) = EditText(this).apply {
+        this.hint = hint
+        contentDescription = hint
+        inputType = type
+        isSingleLine = true
+        setText(value)
+        setTextColor(Color.WHITE)
+        setHintTextColor(Color.GRAY)
+        imeOptions = EditorInfo.IME_ACTION_NEXT or EditorInfo.IME_FLAG_NO_FULLSCREEN
+    }
+
+    private fun play() {
+        val given = port.text.toString().toIntOrNull()?.takeIf { it in 1..65535 }
+        if (given == null) { port.error = "A number from 1 to 65535"; return }
+        val (address, number) = Settings.split(host.text.toString(), given)
+        if (address.isEmpty()) { host.error = "The address of the computer that runs the game"; return }
+        settings.host = address
+        settings.port = number
+        settings.name = name.text.toString().trim().ifEmpty { "Player" }
+        host.setText(address)
+        port.setText(number.toString())
+        startActivity(Intent(this, PlayActivity::class.java))
+    }
+}
