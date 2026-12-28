@@ -93,7 +93,7 @@ Every player gets a hat in their team's colours: `ballcap`, `top_hat`, `headband
 Both take a `type` and a `skin`, and `any` leaves the choice to the game. Shapes and skins are made by `tools/make_hat_textures.py`; run it again after editing (it takes about 20 seconds).
 
 ### Watching bots
-`python tools/bot_replay.py` plays a bot match without the game client and adds a top-down replay to `replays/`. Open `replays/index.html` in a browser, on a computer or a phone, and pick a replay from the list. Play, pause and scrub, and pick a bot to see its job, path and the options it weighed up. Useful options:
+`python tools/bot_replay.py` plays a bot match without the game client and adds a top-down replay to `replays/`. Open `replays/index.html` in a browser, on a computer or a phone, and pick a replay from the list. Play, pause and scrub, and pick a bot to see its job, path, field of view, who it can see and the options it weighed up. Useful options:
 - `--all`: record every arena and scenario
 - `--scenario escort_home`: play a set-up situation from `configs/scenarios/` instead of a full match. Copy one of those files to make your own
 - `--map`, `--seconds`, `--seed`: choose the match. The same seed always gives the same match, so you can compare before and after a change

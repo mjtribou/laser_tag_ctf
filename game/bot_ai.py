@@ -4,12 +4,15 @@ import random
 import time
 from collections import defaultdict
 from dataclasses import dataclass
+from functools import partial
+from types import SimpleNamespace
 from typing import Any, Dict, Tuple, List, Optional, NamedTuple, Iterable, Sequence
 
 from .constants import TEAM_RED, TEAM_BLUE, TEAM_NEUTRAL, PLAYER_HEIGHT, PLAYER_RADIUS
 from .bot_coordination import SquadRole
 from .bot_movement import RouteFollower
-from .surface_nav import SurfaceNav
+from .bot_vision import Clear, best_outlook, eye_of, open_between, visible_part
+from .surface_nav import RUN_SPEED, SurfaceNav
 from world.map_adapter import TacticalGraph, TacticalNode, TacticalLink
 
 def _wrap_pi(a: float) -> float:
@@ -77,11 +80,14 @@ class SimpleBotBrain:
 # --- Shared nav-cache across all brains (one grid per map/settings) ---
 _ENEMY_MEMORY: Dict[int, Dict[int, Tuple[Tuple[float, float, float], float]]] = defaultdict(dict)
 _ENEMY_MEMORY_TTL = 12.0
+# For each team: which enemy has the flag, where they were last seen, and when.
+_CARRIER_SEEN: Dict[int, Tuple[int, Tuple[float, float, float], float]] = {}
 
 
 def forget_all_enemies() -> None:
     """Clear what both teams remember. Sightings must not carry over into a new game."""
     _ENEMY_MEMORY.clear()
+    _CARRIER_SEEN.clear()
 
 
 @dataclass
@@ -208,6 +214,8 @@ ESCORT_GAP = 3.0  # metres kept behind the carrier
 HOME_RADIUS = 8.0  # a flag resting this close to a base is held there
 AIM_TOLERANCE = math.radians(1.5)  # how far off a shot at a distant enemy may be
 MAX_TURN_STEP = 0.1  # seconds of turning at most in one go
+LOOK_AROUND = math.radians(40.0)  # either way, while standing guard
+ALARM_SECONDS = 3.0  # how long defenders react to an enemy nobody sees any more
 
 
 @dataclass
@@ -352,6 +360,7 @@ class AStarBotBrain:
         engaged_turn_rate_deg: float = 420.0,
         engagement_range_m: float = 40.0,
         target_acquire_range_m: float = 45.0,
+        fov_deg: Sequence[float] = (90.0, 60.0),
     ) -> None:
         self.team = team
         self.base_pos = base_pos
@@ -385,7 +394,12 @@ class AStarBotBrain:
         self._aim_point: Optional[Tuple[float, float, float]] = None
         self._aim_rate = self._turn_rate_idle
         self._may_fire = False
+        self._on_guard = True
         self._turned_at = 0.0
+        self._fov = (math.radians(fov_deg[0]), math.radians(fov_deg[1]))  # width and height
+        self._seen_parts: Dict[int, Tuple[float, float, float]] = {}  # by pid, what to aim at
+        self._outlooks: Dict[Any, Tuple[float, float, float]] = {}
+        self._glance = random.uniform(0.0, 2.0 * math.pi)
 
         # Cached geometry for cheap line-of-sight checks
         self._los_cache_key: Optional[Tuple[int, int, float]] = None
@@ -514,57 +528,26 @@ class AStarBotBrain:
             return None
         return hit_t
 
-    def _has_line_of_sight(self, me, target, mapdata) -> bool:
+    def _clear_view(self, mapdata) -> Clear:
+        """Return a function telling whether nothing is between two points."""
         self._ensure_los_blocks(mapdata)
         if self._voxel_lookup is not None:
-            eye_offset = 0.30 * PLAYER_HEIGHT
-            start = (
-                float(getattr(me, "x", 0.0)),
-                float(getattr(me, "y", 0.0)),
-                float(getattr(me, "z", 0.0)) + eye_offset,
-            )
-            end = (
-                float(getattr(target, "x", 0.0)),
-                float(getattr(target, "y", 0.0)),
-                float(getattr(target, "z", 0.0)) + eye_offset,
-            )
-            return not self._voxel_lookup.ray_hits_solid(start, end, ignore_start=True, ignore_end=True)
+            return partial(open_between, self._voxel_lookup.solid, self._voxel_lookup.cube)
 
-        if not self._los_blocks:
+        def clear(a, b) -> bool:
+            for bounds in self._los_blocks:
+                # Skip the block if either end is inside it; these represent floors/ramps.
+                if any(all(low <= v <= high for v, low, high in zip(p, bounds[::2], bounds[1::2])) for p in (a, b)):
+                    continue
+                if self._segment_hits_box(a, b, bounds) is not None:
+                    return False
             return True
 
-        eye_offset = 0.30 * PLAYER_HEIGHT
-        sx = float(getattr(me, "x", 0.0))
-        sy = float(getattr(me, "y", 0.0))
-        sz = float(getattr(me, "z", 0.0)) + eye_offset
+        return clear
 
-        ex = float(getattr(target, "x", 0.0))
-        ey = float(getattr(target, "y", 0.0))
-        ez = float(getattr(target, "z", 0.0)) + eye_offset
-
-        start = (sx, sy, sz)
-        end = (ex, ey, ez)
-        EPS = 1e-4
-
-        for bounds in self._los_blocks:
-            minx, maxx, miny, maxy, minz, maxz = bounds
-            # Skip the block if shooter or target is inside it; these represent floors/ramps.
-            if (
-                (minx - EPS <= sx <= maxx + EPS)
-                and (miny - EPS <= sy <= maxy + EPS)
-                and (minz - EPS <= sz <= maxz + EPS)
-            ):
-                continue
-            if (
-                (minx - EPS <= ex <= maxx + EPS)
-                and (miny - EPS <= ey <= maxy + EPS)
-                and (minz - EPS <= ez <= maxz + EPS)
-            ):
-                continue
-
-            if self._segment_hits_box(start, end, bounds, eps=EPS) is not None:
-                return False
-        return True
+    def _has_line_of_sight(self, me, target, mapdata) -> bool:
+        """Return True if some part of ``target`` is in the open, whichever way ``me`` is facing."""
+        return visible_part(me, target, self._clear_view(mapdata)) is not None
 
     def _flag_interact_needed(self, me, gs) -> bool:
         for flag in gs.flags.values():
@@ -609,14 +592,46 @@ class AStarBotBrain:
         return pos, now - seen_at, pid
 
     def _update_visible_enemies(self, me, gs, mapdata, now: float) -> Tuple[any, ...]:
-        visible: List[any] = []
+        """Look around, and tell the team who is where."""
+        clear = self._clear_view(mapdata)
+        self._seen_parts = {}
         for enemy in gs.players.values():
-            if enemy.team == me.team or not getattr(enemy, "alive", True):
+            if enemy.team == me.team:
                 continue
-            if self._has_line_of_sight(me, enemy, mapdata):
+            if not getattr(enemy, "alive", True):
+                self._enemy_memory_bucket().pop(enemy.pid, None)
+                continue
+            part = visible_part(me, enemy, clear, self._fov)
+            if part is not None:
+                self._seen_parts[enemy.pid] = part
                 self._remember_enemy(enemy, now)
-                visible.append(enemy)
-        return tuple(visible)
+                if getattr(enemy, "carrying_flag", None) is not None:
+                    _CARRIER_SEEN[self.team] = (enemy.pid, (enemy.x, enemy.y, enemy.z), now)
+        return tuple(gs.players[pid] for pid in self._seen_parts)
+
+    def _carrier_spot(self, ctx: BotContext, carrier) -> Tuple[float, float, float]:
+        """Return where the team believes an enemy carrier is.
+
+        That is where someone last saw them, or where the flag was taken, moved
+        along the way to their base for the time since.
+        """
+        seen = _CARRIER_SEEN.get(self.team)
+        if seen is None or seen[0] != carrier.pid:
+            seen = _CARRIER_SEEN[self.team] = (carrier.pid, (carrier.x, carrier.y, carrier.z), ctx.now)
+        _, spot, seen_at = seen
+        run = RUN_SPEED * (ctx.now - seen_at)
+        if run < 1.0 or self.mover.nav is None:
+            return spot
+        here = (spot[0], spot[1], spot[2] - 0.5 * PLAYER_HEIGHT)
+        for step in self.mover.nav.route(here, ctx.enemy_base):
+            leg = math.dist(here, step.pos)
+            if leg >= run:
+                t = run / leg
+                here = tuple(a + (b - a) * t for a, b in zip(here, step.pos))
+                break
+            run -= leg
+            here = self.mover.nav.portal_exit(step.pos) if step.move == "portal" else step.pos
+        return (here[0], here[1], here[2] + 0.5 * PLAYER_HEIGHT)
 
     def _nearest_enemy(
         self,
@@ -724,6 +739,7 @@ class AStarBotBrain:
         carrier = ctx.gs.players.get(flag.carried_by) if flag.carried_by is not None else None
 
         if carrier is None:
+            _CARRIER_SEEN.pop(self.team, None)
             spot = (flag.x, flag.y, flag.z)
             if flag.at_base and math.dist(spot[:2], ctx.base_pos[:2]) <= HOME_RADIUS:
                 # Watch from the enemy's side, without stepping on the flag.
@@ -737,6 +753,7 @@ class AStarBotBrain:
             # Shield the carrier's back: the carrier runs home, away from the enemy.
             behind = self._shifted(spot, ctx.enemy_base, ESCORT_GAP)
             return self._flag_job(ctx, "escort_carrier", 85.0, spot, behind, FLAG_ESCORTS, exclude=carrier.pid)
+        spot = self._carrier_spot(ctx, carrier)
         meet = self._intercept_point(ctx.me, spot, ctx.enemy_base, self.mover.nav)
         return self._flag_job(ctx, "chase_carrier", 88.0, spot, meet, FLAG_CHASERS)
 
@@ -795,12 +812,12 @@ class AStarBotBrain:
         threat = None
         threat_dist = float("inf")
         bx, by, _ = ctx.base_pos
-        for enemy in ctx.enemies():
-            if not enemy.alive:
+        for pid, (spot, seen_at) in self._enemy_memory_bucket().items():
+            if ctx.now - seen_at > ALARM_SECONDS:
                 continue
-            dist = math.hypot(enemy.x - bx, enemy.y - by)
+            dist = math.hypot(spot[0] - bx, spot[1] - by)
             if dist < 18.0 and dist < threat_dist:
-                threat = enemy
+                threat = SimpleNamespace(pid=pid, x=spot[0], y=spot[1], z=spot[2])
                 threat_dist = dist
         if threat is None:
             return None
@@ -832,13 +849,11 @@ class AStarBotBrain:
         dist = math.hypot(hold_pos[0] - ctx.me.x, hold_pos[1] - ctx.me.y)
 
         focus = None
-        if node is not None and getattr(node, "facing", None):
-            fx, fy, fz = node.facing
-            focus = (
-                hold_pos[0] + fx * 10.0,
-                hold_pos[1] + fy * 10.0,
-                hold_pos[2] + fz * 10.0,
-            )
+        if dist < 3.0:  # until then, watch the way there
+            if hold_pos not in self._outlooks:
+                eye = eye_of(SimpleNamespace(x=hold_pos[0], y=hold_pos[1], z=ctx.me.z))
+                self._outlooks[hold_pos] = best_outlook(eye, ctx.enemy_base, self._clear_view(ctx.mapdata))
+            focus = self._outlooks[hold_pos]
         metadata = {
             "tactic": "hold",
             "role": self._squad_role.name,
@@ -1052,7 +1067,7 @@ class AStarBotBrain:
         best_score = -float("inf")
         for node in candidates:
             nx, ny, nz = node.pos
-            fx, fy, fz = getattr(node, "facing", (0.0, 1.0, 0.0))
+            fx, fy, fz = getattr(node, "facing", None) or (0.0, 1.0, 0.0)
             facing_len = math.sqrt(fx * fx + fy * fy + fz * fz) or 1.0
             facing_dir = (fx / facing_len, fy / facing_len, fz / facing_len)
 
@@ -1123,15 +1138,16 @@ class AStarBotBrain:
         self._aim_rate = self._turn_rate_idle
         self._may_fire = False
         if enemy is not None:
-            self._aim_point = (enemy.x, enemy.y, enemy.z)
+            self._aim_point = self._seen_parts[enemy.pid]
             self._aim_rate = self._turn_rate_engaged
             self._may_fire = math.dist((enemy.x, enemy.y), (me.x, me.y)) <= self._engagement_range
         elif self._micro_state == "peek" and self._micro_target:
             inputs["crouch"] = False
-            self._aim_point = (self._micro_target[0], self._micro_target[1], me.z)
+            self._aim_point = (self._micro_target[0], self._micro_target[1], eye_of(me)[2])
             self._aim_rate = self._turn_rate_engaged
         elif decision.focus is not None:
-            self._aim_point = (decision.focus[0], decision.focus[1], me.z)
+            self._aim_point = (decision.focus[0], decision.focus[1], eye_of(me)[2])
+        self._on_guard = enemy is None
 
         inputs["interact"] = self._flag_interact_needed(me, gs)
         if self._micro_state == "retreat" and self._micro_retreat_vec is not None:
@@ -1166,12 +1182,12 @@ class AStarBotBrain:
         # A bot that has not turned for a while, such as after respawning, does not catch up in one go.
         dt = min(max(0.0, now - self._turned_at), MAX_TURN_STEP)
         self._turned_at = now
-        aim = self._aim_point
-        if aim is None and (heading[0] or heading[1]):
-            aim = (me.x + heading[0], me.y + heading[1], me.z)
+        aim, moving, level = self._aim_point, bool(heading[0] or heading[1]), eye_of(me)[2]
         if aim is None:
-            return
+            aim = (me.x + heading[0], me.y + heading[1], level) if moving else (*self.enemy_base[:2], level)
         yaw, pitch = self._angles_to(me, aim)
+        if yaw is not None and self._on_guard and not moving:
+            yaw += LOOK_AROUND * math.sin(0.9 * now + self._glance)
         step = self._aim_rate * dt
         me.yaw_rad = _turn_toward(me.yaw_rad, me.yaw_rad if yaw is None else yaw, step)
         me.pitch_rad = _turn_toward(me.pitch_rad, pitch, step)
@@ -1179,9 +1195,9 @@ class AStarBotBrain:
     @staticmethod
     def _angles_to(me, point: Sequence[float]) -> Tuple[Optional[float], float]:
         """Return the yaw and pitch that look at a point. There is no yaw to one straight above."""
-        dx, dy = point[0] - me.x, point[1] - me.y
+        dx, dy, dz = (p - e for p, e in zip(point, eye_of(me)))
         away = math.hypot(dx, dy)
-        return (math.atan2(-dx, dy) if away > 1e-6 else None), math.atan2(point[2] - me.z, away)
+        return (math.atan2(-dx, dy) if away > 1e-6 else None), math.atan2(dz, away)
 
     def _on_target(self, me) -> bool:
         """Return True if a shot now would go through the aim point's surroundings."""
@@ -1189,7 +1205,7 @@ class AStarBotBrain:
         off = abs(pitch - me.pitch_rad)
         if yaw is not None:
             off = max(off, abs(_wrap_pi(yaw - me.yaw_rad)) * math.cos(pitch))
-        away = math.dist((me.x, me.y, me.z), self._aim_point)
+        away = math.dist(eye_of(me), self._aim_point)
         return off <= max(AIM_TOLERANCE, math.atan2(PLAYER_RADIUS, away))
 
     def debug_payload(self, me, now: float) -> Dict[str, Any]:

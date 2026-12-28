@@ -164,7 +164,7 @@ class Recorder:
             "options": [[name, round(score)] for name, score in brain.last_candidates],
             "role": brain._squad_role.name if brain._squad_role else "",
             "state": brain._micro_state,
-            "sees": len(brain.last_visible),
+            "sees": sorted(p.pid for p in brain.last_visible),
         }
         if not plans or plans[-1][1] != plan:
             plans.append([self.frames, plan])
@@ -226,6 +226,7 @@ def record(
         "title": title or (scenario or {}).get("name") or f"{map_name}, seed {seed}",
         "about": (scenario or {}).get("about", ""),
         "fps": TICK_HZ / FRAME_TICKS,
+        "fov": cfg["server"]["bot"]["fov_deg"][0],
         "frames": recorder.frames,
         "map": {**heights, "bases": [m.red_base[:2], m.blue_base[:2]],
                 "pads": [pad.pos[:2] for pad in m.pads], "portals": [[p.a[:2], p.b[:2]] for p in m.portals]},

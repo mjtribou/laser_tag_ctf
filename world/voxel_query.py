@@ -63,6 +63,14 @@ class VoxelQuery:
 
     # ------------------------------------------------------------------
     # Queries
+    @property
+    def solid(self) -> Set[GridIndex]:
+        return self._solid
+
+    @property
+    def cube(self) -> float:
+        return self._cube
+
     def point_inside(self, x: float, y: float, z: float, margin: float = 0.0) -> bool:
         if not self._solid:
             return False
