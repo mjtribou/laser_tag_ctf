@@ -6,7 +6,7 @@ whatever a bot sees it can also hit, and the other way round.
 from __future__ import annotations
 
 import math
-from typing import Any, Callable, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Hashable, List, Mapping, Optional, Sequence, Set, Tuple
 
 from game.constants import PLAYER_HEIGHT, PLAYER_RADIUS
 from game.shooting import EYE_HEIGHT, distance_to_wall
@@ -15,6 +15,8 @@ Point = Tuple[float, float, float]
 Clear = Callable[[Point, Point], bool]  # whether nothing is between two points
 
 OUTLOOK_REACH = 40.0  # metres
+LOOKOUT_NEAR, LOOKOUT_BEST, LOOKOUT_FAR = 8.0, 20.0, 40.0  # metres from the flag
+LOOKOUTS_APART = 6.0
 
 
 def eye_of(player: Any) -> Point:
@@ -80,3 +82,28 @@ def best_outlook(eye: Point, toward: Sequence[float], clear: Clear) -> Point:
             best_score = score
             best = (eye[0] + math.cos(angle) * OUTLOOK_REACH, eye[1] + math.sin(angle) * OUTLOOK_REACH, eye[2])
     return best
+
+
+def lookout_spots(
+    spots: Mapping[Hashable, Point], flag: Point, home: Point, away: Point, clear: Clear, count: int = 4
+) -> List[Hashable]:
+    """Choose places on our side of the flag from which most of its surroundings can be seen.
+
+    ``spots`` are positions at floor height. The best comes first, and they are kept apart.
+    """
+    around = [(flag[0] + dx, flag[1] + dy, flag[2] + 1.0) for dx in (-4, 0, 4) for dy in (-4, 0, 4)]
+    side = 1.0 if home[0] < away[0] else -1.0  # so that both teams choose matching places
+    ranked = []
+    for name, spot in spots.items():
+        far = math.dist(spot[:2], flag[:2])
+        if not LOOKOUT_NEAR <= far <= LOOKOUT_FAR or math.dist(spot, home) >= math.dist(spot, away):
+            continue
+        eye = (spot[0], spot[1], spot[2] + (0.5 + EYE_HEIGHT) * PLAYER_HEIGHT)
+        views = sum(clear(eye, point) for point in around)
+        if views:
+            ranked.append((-views, round(abs(far - LOOKOUT_BEST)), round(side * spot[1], 1), name))
+    chosen: List[Hashable] = []
+    for *_, name in sorted(ranked, key=lambda r: r[:3]):
+        if len(chosen) < count and all(math.dist(spots[name], spots[c]) >= LOOKOUTS_APART for c in chosen):
+            chosen.append(name)
+    return chosen

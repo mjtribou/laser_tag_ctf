@@ -59,14 +59,24 @@ def test_assign_roles_rotates_anchor_entry_flank():
     assert snapshot[str(3)]["target_node"] == "flank"
 
 
-def test_assign_roles_reuses_when_more_bots_than_roles():
+def test_only_one_bot_stays_back_however_many_there_are():
     index = _make_index()
     coordinator = SquadCoordinator(team=TEAM_RED)
-    bots = [1, 2, 3, 4]
+    bots = [1, 2, 3, 4, 5, 6]
     coordinator.assign_roles(bots, nav_index=index, enemy_base=(10.0, 0.0, 0.0), friendly_base=(-10.0, 0.0, 0.0))
-    snapshot = coordinator.snapshot()
+    assert [coordinator.get_role(b).name for b in bots] == ["anchor", "entry", "flank", "entry", "flank", "entry"]
 
-    assert snapshot[str(4)]["target_node"] == "anchor"
+
+def test_the_lookout_moves_between_spots():
+    index = _make_index()
+    coordinator = SquadCoordinator(team=TEAM_RED)
+    coordinator.lookouts = ["neutral", "flank"]
+
+    def spot(now):
+        coordinator.assign_roles([1], nav_index=index, enemy_base=(10, 0, 0), friendly_base=(-10, 0, 0), now=now)
+        return coordinator.get_role(1).target_node
+
+    assert [spot(t) for t in (0.0, 20.0, 26.0, 51.0)] == ["neutral", "neutral", "flank", "neutral"]
 
 
 def test_snapshot_empty_without_roles():

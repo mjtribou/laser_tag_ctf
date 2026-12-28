@@ -75,6 +75,18 @@ def test_tactical_points_are_spread_out(make_server, path):
     assert max(crowds) <= 8, f"{max(crowds)} points within 4 m of each other"
 
 
+@every_map
+def test_both_teams_have_matching_lookouts_that_can_be_reached(make_server, run_ticks, path):
+    server = make_server(map_file=str(path), bots=1)
+    run_ticks(server, 0.1)
+    nodes, m = {n.node_id: n.pos for n in server.mapdata.nav_nodes}, server.mapdata
+    red, blue = ([nodes[n] for n in server.squad_coordinators[t].lookouts] for t in (0, 1))
+    assert len(red) >= 2 and red == [(-x, -y, z) for x, y, z in blue]
+    for spot in red:
+        assert server.nav.route(m.red_base, spot)
+        assert math.dist(spot, m.red_base) < math.dist(spot, m.blue_base)
+
+
 @pytest.mark.parametrize("name", make_arenas.ARENAS)
 def test_arena_files_match_the_builder(name):
     """Run tools/make_arenas.py after changing it."""

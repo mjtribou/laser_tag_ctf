@@ -9,6 +9,9 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 from game.constants import TEAM_RED, TEAM_BLUE
 
 
+LOOKOUT_SECONDS = 25.0  # before moving to the next spot, so that nobody learns where to look
+
+
 @dataclass
 class SquadRole:
     name: str
@@ -24,6 +27,7 @@ class SquadCoordinator:
         self.team = team
         self.roles: Dict[int, SquadRole] = {}
         self._revision = 0
+        self.lookouts: Optional[Sequence[str]] = None  # nodes to watch the flag from, once worked out
 
     def assign_roles(
         self,
@@ -32,8 +36,9 @@ class SquadCoordinator:
         nav_index,
         enemy_base: Tuple[float, float, float],
         friendly_base: Tuple[float, float, float],
+        now: float = 0.0,
     ) -> None:
-        """Assign anchor/entry/flank roles based on the current nav graph."""
+        """Assign roles: one anchor, who watches the flag, and the rest entry and flank in turn."""
 
         bot_ids = list(sorted(bots))
         if not bot_ids or nav_index is None:
@@ -70,7 +75,10 @@ class SquadCoordinator:
         friendly_ref = (friendly_base[0], friendly_base[1])
         mid_ref = ((enemy_base[0] + friendly_base[0]) * 0.5, (enemy_base[1] + friendly_base[1]) * 0.5)
 
-        anchor_node = _closest_node(anchor_nodes, friendly_ref) if anchor_nodes else None
+        if self.lookouts:
+            anchor_node = self.lookouts[int(now / LOOKOUT_SECONDS) % len(self.lookouts)]
+        else:
+            anchor_node = _closest_node(anchor_nodes, friendly_ref) if anchor_nodes else None
         entry_node = _closest_node(neutral_nodes, mid_ref) if neutral_nodes else None
         flank_node = _closest_node(enemy_nodes, enemy_ref) if enemy_nodes else None
 
@@ -85,8 +93,12 @@ class SquadCoordinator:
         if not assignments:
             return
 
+        others = [a for a in assignments if a[0] != "anchor"] or assignments
         for idx, bot_id in enumerate(bot_ids):
-            role_name, node_id, priority = assignments[idx % len(assignments)]
+            if idx < len(assignments):
+                role_name, node_id, priority = assignments[idx]
+            else:
+                role_name, node_id, priority = others[(idx - len(assignments)) % len(others)]
             self.roles[bot_id] = SquadRole(role_name, node_id, priority)
 
         self._revision += 1

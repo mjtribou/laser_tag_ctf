@@ -2,6 +2,7 @@
 # grenades, ragdolls and laser ray tests against the block-built world.
 import gc
 import asyncio, json, math, time, random, argparse, signal, importlib, weakref
+from functools import partial
 from typing import Dict, Any, List, Tuple, Optional, Set, Type
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from game.surface_nav import SurfaceNav
 from game.transform import wrap_pi, deg_to_rad, rad_to_deg, forward_vector, heading_forward_xy
 from game.bot_ai import SimpleBotBrain, forget_all_enemies
 from game.bot_coordination import SquadCoordinator
+from game.bot_vision import lookout_spots, open_between
 from game.ecs import (
     World as ECSWorld,
     CharacterBody,
@@ -1245,7 +1247,15 @@ class LaserTagServer:
                     break
             enemy_base = self.mapdata.blue_base if team == TEAM_RED else self.mapdata.red_base
             friendly_base = self.mapdata.red_base if team == TEAM_RED else self.mapdata.blue_base
-            coord.assign_roles(bots, nav_index=nav_index, enemy_base=enemy_base, friendly_base=friendly_base)
+            if coord.lookouts is None and nav_index is not None and self._voxel_query is not None:
+                coord.lookouts = lookout_spots(
+                    {n.node_id: n.pos for n in nav_index.nodes_with_tags(["cover"])},
+                    self.mapdata.neutral_flag_stand, friendly_base, enemy_base,
+                    partial(open_between, self._voxel_query.solid, self._voxel_query.cube),
+                )
+            coord.assign_roles(
+                bots, nav_index=nav_index, enemy_base=enemy_base, friendly_base=friendly_base, now=tnow
+            )
             for bot_id in bots:
                 brain = self.bot_brains.get(bot_id)
                 if brain is None:

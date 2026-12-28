@@ -852,7 +852,10 @@ class AStarBotBrain:
         if dist < 3.0:  # until then, watch the way there
             if hold_pos not in self._outlooks:
                 eye = eye_of(SimpleNamespace(x=hold_pos[0], y=hold_pos[1], z=ctx.me.z))
-                self._outlooks[hold_pos] = best_outlook(eye, ctx.enemy_base, self._clear_view(ctx.mapdata))
+                clear = self._clear_view(ctx.mapdata)
+                x, y, z = getattr(ctx.mapdata, "neutral_flag_stand", None) or ctx.enemy_base
+                flag = (x, y, z + 1.0)
+                self._outlooks[hold_pos] = flag if clear(eye, flag) else best_outlook(eye, flag, clear)
             focus = self._outlooks[hold_pos]
         metadata = {
             "tactic": "hold",
@@ -1146,7 +1149,7 @@ class AStarBotBrain:
             self._aim_point = (self._micro_target[0], self._micro_target[1], eye_of(me)[2])
             self._aim_rate = self._turn_rate_engaged
         elif decision.focus is not None:
-            self._aim_point = (decision.focus[0], decision.focus[1], eye_of(me)[2])
+            self._aim_point = tuple(decision.focus)
         self._on_guard = enemy is None
 
         inputs["interact"] = self._flag_interact_needed(me, gs)
