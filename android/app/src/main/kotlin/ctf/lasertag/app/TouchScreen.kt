@@ -12,10 +12,12 @@ import android.graphics.Typeface
 import android.os.Build
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowInsets
 import ctf.lasertag.core.BLUE
 import ctf.lasertag.core.Bit
 import ctf.lasertag.core.Controls
+import ctf.lasertag.core.Fingers
 import ctf.lasertag.core.GameClient
 import ctf.lasertag.core.HudState
 import ctf.lasertag.core.PlayerState
@@ -33,15 +35,15 @@ import kotlin.math.min
 /**
  * The buttons, and everything written over the picture.
  *
- * A finger on the left moves you, from wherever it is put down. One on the right turns you, and
- * goes on doing so while it holds a button there, so that you can aim while you fire.
+ * What fingers do beside the buttons is up to [Fingers]. One that holds a button on the right
+ * turns you too, so that you can aim while you fire.
  *
  * With [watch] there are other buttons, for choosing what to see of a match.
  */
 @SuppressLint("ViewConstructor")
 class TouchScreen(context: Context, private val settings: Settings, private val controls: Controls, private val watch: WatchControls?, private val openMenu: () -> Unit) : View(context) {
-    private enum class Job { MOVE, TURN, FIRE, FIRE_LEFT, JUMP, CROUCH, GRENADE, SCORES, MENU, WAY, AUTO, PREVIOUS, NEXT, UP, DOWN, MAP }
-    private class Finger(val job: Job, val startX: Float, val startY: Float, var x: Float, var y: Float)
+    private enum class Job { FREE, FIRE, FIRE_LEFT, JUMP, CROUCH, GRENADE, SCORES, MENU, WAY, AUTO, PREVIOUS, NEXT, UP, DOWN, MAP }
+    private class Finger(val job: Job, var x: Float, var y: Float)
     /** A round button, or a long one if it goes on for [w] to both sides. */
     private class Spot(val job: Job, val x: Float, val y: Float, val r: Float, val w: Float = 0f) {
         fun distance(px: Float, py: Float) = hypot((abs(px - x) - w).coerceAtLeast(0f), py - y)
@@ -59,7 +61,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
     private var spots = emptyList<Spot>()
     private var restX = 0f
     private var restY = 0f
-    private val stickReach = dp(58f)
+    private val loose = Fingers(controls, ViewConfiguration.get(context).scaledTouchSlop / density.toDouble(), STICK.toDouble())
     private var hintUntil = 0.0
 
     // What the cut-out for the camera and the rounded corners leave free.
@@ -82,6 +84,12 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
 
     fun settingsChanged() { place() }
 
+    private fun useSettings() {
+        loose.taps = settings.tapFire && watch == null
+        loose.turning = settings.turning
+        loose.invertPitch = settings.invertPitch
+    }
+
     // ---------- Layout ----------
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
         if (Build.VERSION.SDK_INT >= 28) insets.displayCutout?.let { inset.set(it.safeInsetLeft, it.safeInsetTop, it.safeInsetRight, it.safeInsetBottom) } ?: inset.setEmpty()
@@ -100,11 +108,11 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         restX = left + dp(104f); restY = bottom - dp(92f)
         if (watch != null) { placeForWatching(watch); invalidate(); return }
         spots = listOfNotNull(
-            Spot(Job.FIRE, right - dp(118f), bottom - dp(104f), dp(42f)),
+            Spot(Job.FIRE, right - dp(118f), bottom - dp(104f), dp(42f)).takeIf { settings.fireButtons },
             Spot(Job.JUMP, right - dp(38f), bottom - dp(60f), dp(31f)),
             Spot(Job.CROUCH, right - dp(202f), bottom - dp(42f), dp(27f)),
             Spot(Job.GRENADE, right - dp(38f), bottom - dp(146f), dp(28f)),
-            Spot(Job.FIRE_LEFT, left + dp(40f), top + dp(116f), dp(30f)).takeIf { settings.leftFire },
+            Spot(Job.FIRE_LEFT, left + dp(40f), top + dp(116f), dp(30f)).takeIf { settings.fireButtons && settings.leftFire },
             Spot(Job.MENU, left + dp(20f), top + dp(20f), dp(18f)),
             Spot(Job.SCORES, right - dp(20f), top + dp(20f), dp(18f)),
         )
@@ -136,25 +144,28 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> e.actionIndex.let { down(e.getPointerId(it), e.getX(it), e.getY(it)) }
-            MotionEvent.ACTION_MOVE -> if (fingers.values.any { it.job == Job.MAP }) moveMap(e) else for (i in 0 until e.pointerCount) moved(e.getPointerId(i), e.getX(i), e.getY(i))
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> up(e.getPointerId(e.actionIndex))
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> e.actionIndex.let { down(e.getPointerId(it), e.getX(it), e.getY(it), e.eventTime / 1000.0) }
+            MotionEvent.ACTION_MOVE -> if (fingers.values.any { it.job == Job.MAP }) moveMap(e) else for (i in 0 until e.pointerCount) moved(e.getPointerId(i), e.getX(i), e.getY(i), e.eventTime / 1000.0)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> e.actionIndex.let {
+                // Android may find out late that it was the palm of a hand.
+                val meant = Build.VERSION.SDK_INT < 33 || e.flags and MotionEvent.FLAG_CANCELED == 0
+                up(e.getPointerId(it), e.getX(it), e.getY(it), e.eventTime / 1000.0, meant)
+            }
             MotionEvent.ACTION_CANCEL -> release()
         }
         invalidate()
         return true
     }
 
-    private fun down(id: Int, x: Float, y: Float) {
+    private fun down(id: Int, x: Float, y: Float, time: Double) {
         val spot = spots.filter { it.distance(x, y) <= it.r + dp(9f) }.minByOrNull { it.distance(x, y) / it.r }
-        val job = spot?.job ?: when {
-            watch?.way == Way.ABOVE -> Job.MAP
-            watch?.way == Way.FOLLOW -> Job.TURN
-            else -> if (x < width * 0.42f) Job.MOVE else Job.TURN
-        }
-        if (job == Job.MOVE && fingers.values.any { it.job == Job.MOVE }) return
-        fingers[id] = Finger(job, x, y, x, y)
+        val job = spot?.job ?: if (watch?.way == Way.ABOVE) Job.MAP else Job.FREE
+        fingers[id] = Finger(job, x, y)
         when (job) {
+            Job.FREE -> {
+                useSettings()
+                loose.down(id, x.toDouble() / density, y.toDouble() / density, time, left = watch?.way != Way.FOLLOW && x < width * 0.42f)
+            }
             Job.FIRE, Job.FIRE_LEFT -> controls.pressFire()
             Job.JUMP -> controls.pressJump()
             Job.CROUCH -> controls.crouch = !controls.crouch
@@ -200,28 +211,21 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         )
     }
 
-    private fun moved(id: Int, x: Float, y: Float) {
+    private fun moved(id: Int, x: Float, y: Float, time: Double) {
         val f = fingers[id] ?: return
         val dx = (x - f.x) / density; val dy = (y - f.y) / density
         f.x = x; f.y = y
         when (f.job) {
-            Job.MOVE -> {
-                val ox = x - f.startX; val oy = f.startY - y
-                val far = hypot(ox, oy) / stickReach
-                // A little slack in the middle, and full speed before the edge.
-                val share = if (far < 0.12f) 0f else min(1f, (far - 0.12f) / 0.6f) / far
-                controls.strafe = (ox / stickReach * share).toDouble()
-                controls.forward = (oy / stickReach * share).toDouble()
-            }
+            Job.FREE -> loose.move(id, x.toDouble() / density, y.toDouble() / density, time)
             Job.MENU, Job.SCORES, Job.FIRE_LEFT, Job.WAY, Job.AUTO, Job.MAP -> {}
             else -> controls.turn(-dx * settings.turning, -dy * settings.turning * (if (settings.invertPitch) -1 else 1))
         }
     }
 
-    private fun up(id: Int) {
+    private fun up(id: Int, x: Float, y: Float, time: Double, meant: Boolean) {
         val f = fingers.remove(id) ?: return
         when (f.job) {
-            Job.MOVE -> { controls.strafe = 0.0; controls.forward = 0.0 }
+            Job.FREE -> if (meant) loose.up(id, x.toDouble() / density, y.toDouble() / density, time) else loose.cancel(id)
             Job.FIRE, Job.FIRE_LEFT -> controls.fire = fingers.values.any { it.job == Job.FIRE || it.job == Job.FIRE_LEFT }
             Job.JUMP -> controls.jump = false
             Job.GRENADE -> controls.grenade = false
@@ -232,6 +236,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
 
     fun release() {
         fingers.clear()
+        loose.clear()
         controls.release()
         watch?.lift = 0.0
         invalidate()
@@ -384,11 +389,8 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
             when (s.job) {
                 Job.FIRE, Job.FIRE_LEFT -> {
                     drawButton(c, s, s.job in held, RED_LIGHT)
-                    val reloading = hud.reloading
-                    if (reloading != null) arc(c, s, reloading, Color.LTGRAY)
-                    else if (hud.alive) arc(c, s, hud.ammo.toFloat() / hud.magazine.coerceAtLeast(1), RED_LIGHT)
+                    drawAmmo(c, hud, s, words = s.job == Job.FIRE)
                     if (s.job == Job.FIRE_LEFT) drawIcon(c, s)
-                    else write(c, if (reloading != null) "Reload" else "${hud.ammo}", s.x, s.y + dp(if (reloading != null) 5f else 9f), if (reloading != null) 14f else 26f)
                 }
                 Job.GRENADE -> {
                     val alpha = if (hud.hasGrenade) 255 else 90
@@ -402,16 +404,28 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
                 else -> { drawButton(c, s, s.job in held); drawIcon(c, s) }
             }
         }
+        if (!settings.fireButtons) drawAmmo(c, hud, Spot(Job.FIRE, right - dp(118f), bottom - dp(30f), dp(25f)), words = true)
         drawStick(c)
     }
 
+    private fun drawAmmo(c: Canvas, hud: HudState, s: Spot, words: Boolean) {
+        val reloading = hud.reloading
+        if (reloading != null) arc(c, s, reloading, Color.LTGRAY)
+        else if (hud.alive) arc(c, s, hud.ammo.toFloat() / hud.magazine.coerceAtLeast(1), RED_LIGHT)
+        if (!words) return
+        val size = s.r / dp(42f)
+        if (reloading != null) write(c, "Reload", s.x, s.y + dp(5f) * size, maxOf(11f, 14f * size))
+        else write(c, "${hud.ammo}", s.x, s.y + dp(9f) * size, 26f * size)
+    }
+
     private fun drawStick(c: Canvas) {
-        val stick = fingers.values.firstOrNull { it.job == Job.MOVE }
-        val x = stick?.startX ?: restX; val y = stick?.startY ?: restY
-        drawButton(c, Spot(Job.MOVE, x, y, stickReach), false)
-        val ox = (stick?.x ?: x) - x; val oy = (stick?.y ?: y) - y
-        val pull = min(1f, stickReach / hypot(ox, oy).coerceAtLeast(1f))
-        drawButton(c, Spot(Job.MOVE, x + ox * pull, y + oy * pull, dp(24f)), stick != null)
+        val stick = loose.stick
+        val reach = dp(STICK)
+        val x = stick?.let { dp(it.x.toFloat()) } ?: restX; val y = stick?.let { dp(it.y.toFloat()) } ?: restY
+        drawButton(c, Spot(Job.FREE, x, y, reach), false)
+        val ox = stick?.let { dp((it.fingerX - it.x).toFloat()) } ?: 0f; val oy = stick?.let { dp((it.fingerY - it.y).toFloat()) } ?: 0f
+        val pull = min(1f, reach / hypot(ox, oy).coerceAtLeast(1f))
+        drawButton(c, Spot(Job.FREE, x + ox * pull, y + oy * pull, dp(24f)), stick != null)
     }
 
     private fun drawWatching(c: Canvas, hud: WatchHud) {
@@ -506,7 +520,10 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         }
     }
 
-    private companion object { val WARNING = Color.rgb(255, 190, 70) }
+    private companion object {
+        val WARNING = Color.rgb(255, 190, 70)
+        const val STICK = 58f  // how far it goes, in dp
+    }
 
     // ---------- Scores ----------
     private fun drawScores(c: Canvas, hud: HudState) {

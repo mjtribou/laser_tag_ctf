@@ -27,6 +27,14 @@ class Watching {
         else if (watched !in mates || clicked) pid = mates.firstOrNull { watched != null && it > watched } ?: mates[0]
     }
 
+    /** Moves on to the next one for a tap, which is over at once. */
+    fun next(now: Double, me: PlayerState, players: List<PlayerState>) {
+        val held = pressed
+        pressed = false
+        update(now, me, players, true)
+        pressed = held
+    }
+
     fun stop() { pid = null; outSince = null }
 
     companion object {

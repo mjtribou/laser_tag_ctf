@@ -71,14 +71,23 @@ fun Context.slider(name: String, low: Int, high: Int, value: Int, words: (Int) -
 }
 
 /** The settings that can be changed both before and during a game. */
-fun Context.playSettings(s: Settings): List<View> = listOf(
-    slider("Turning speed", 0, 100, s.sensitivity, { "$it" }) { s.sensitivity = it },
-    slider("Field of view", 70, 115, s.fieldOfView, { "$it°" }) { s.fieldOfView = it },
-    tick("Swap up and down", s.invertPitch) { s.invertPitch = it },
-    tick("Second fire button on the left", s.leftFire) { s.leftFire = it },
-    tick("Vibrate", s.vibrate) { s.vibrate = it },
-    tick("Show frame rate and ping", s.showRate) { s.showRate = it },
-)
+fun Context.playSettings(s: Settings): List<View> {
+    val left = tick("Second fire button on the left", s.leftFire) { s.leftFire = it }
+    fun usable(v: View, on: Boolean) { v.isEnabled = on; v.alpha = if (on) 1f else 0.4f }
+    val show = tick("Show fire buttons", s.showFire) { s.showFire = it; usable(left, s.fireButtons) }
+    fun see() { usable(show, s.tapFire); usable(left, s.fireButtons) }
+    see()
+    return listOf(
+        slider("Turning speed", 0, 100, s.sensitivity, { "$it" }) { s.sensitivity = it },
+        slider("Field of view", 70, 115, s.fieldOfView, { "$it°" }) { s.fieldOfView = it },
+        tick("Swap up and down", s.invertPitch) { s.invertPitch = it },
+        tick("Tap to fire", s.tapFire) { s.tapFire = it; see() },
+        show,
+        left,
+        tick("Vibrate", s.vibrate) { s.vibrate = it },
+        tick("Show frame rate and ping", s.showRate) { s.showRate = it },
+    )
+}
 
 val RED_LIGHT = Color.rgb(255, 92, 70)
 val BLUE_LIGHT = Color.rgb(92, 155, 255)
