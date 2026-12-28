@@ -4,6 +4,7 @@
     python tools/bot_replay.py                                  # 60 s match on the default map
     python tools/bot_replay.py --map skyline --seconds 120 --seed 3
     python tools/bot_replay.py --scenario escort_home           # from configs/scenarios/
+    python tools/bot_replay.py --red Hammer --blue Spider       # commanders; see game/commander/scripted.py
     python tools/bot_replay.py --all                            # every arena and scenario
 
 Replays are kept in replays/. Open replays/index.html in any browser, or add
@@ -15,6 +16,7 @@ players, and optionally the flag:
     "flag": {"x": 5, "y": 0}   or   {"carrier": "R1"}
 
 "still" players stand in place, and nobody respawns unless "respawn" is true.
+Bots choose for themselves unless there are "commanders": {"red": "Hammer"}.
 """
 from __future__ import annotations
 
@@ -100,6 +102,10 @@ def _set_up(server, scenario: Dict[str, Any], heights: Dict[str, Any]) -> None:
             server._drop_flag(team, x, y, _height_at(heights, x, y))
 
 
+def _about(commander) -> str:
+    return getattr(getattr(commander, "personality", None), "about", "")
+
+
 class Recorder:
     def __init__(self, server, start: float) -> None:
         self.server, self.start = server, start
@@ -107,6 +113,7 @@ class Recorder:
         self.flags: List[Any] = []
         self.shots: List[Any] = []
         self.effects: List[Any] = []
+        self.commanders: Dict[int, Dict[str, Any]] = {}
         self.events: List[Any] = []
         self.counts: Counter = Counter()
         self.frames = 0
@@ -152,6 +159,11 @@ class Recorder:
                 self._plan(track["plans"], brain)
         flag = next(iter(self.server.gs.flags.values()))
         self.flags.append([round(flag.x, 2), round(flag.y, 2), flag.carried_by])
+        for team, commander in self.server.commander_desk.commanders.items():
+            if commander is not None:
+                told = self.commanders.setdefault(team, {"name": commander.name, "about": _about(commander), "plans": []})
+                if not told["plans"] or told["plans"][-1][1] != commander.plan:
+                    told["plans"].append([self.frames, commander.plan])
         self.frames += 1
 
     def _plan(self, plans: List[Any], brain) -> None:
@@ -164,6 +176,7 @@ class Recorder:
             "options": [[name, round(score)] for name, score in brain.last_candidates],
             "role": brain._squad_role.name if brain._squad_role else "",
             "state": brain._micro_state,
+            "order": str(brain.order) if brain.order is not None else "",
             "sees": sorted(p.pid for p in brain.last_visible),
         }
         if not plans or plans[-1][1] != plan:
@@ -177,8 +190,13 @@ def record(
     scenario: Optional[Dict[str, Any]] = None,
     per_team: int = 5,
     title: str = "",
+    red: Any = "random",
+    blue: Any = "random",
 ) -> Dict[str, Any]:
-    """Simulate faster than real time and return the replay data."""
+    """Simulate faster than real time and return the replay data.
+
+    ``red`` and ``blue`` are commanders, by name or as objects.
+    """
     from server import LaserTagServer
 
     cfg = json.loads((ROOT / "configs" / "defaults.json").read_text())
@@ -187,6 +205,7 @@ def record(
     cfg["map"]["file"] = str(ROOT / "configs" / "maps" / f"{map_name}.json")
     cfg["server"]["captures_to_win"] = 10**6
     cfg["server"]["bot"].update(fill=scenario is None, per_team_target=per_team)
+    cfg["server"]["bot"]["commanders"] = scenario.get("commanders", {}) if scenario else {"red": red, "blue": blue}
     if scenario and not scenario.get("respawn", False):
         cfg["server"]["respawn_seconds"] = 10**6
 
@@ -223,7 +242,8 @@ def record(
     return {
         "format": FORMAT,
         "kind": "scenario" if scenario else "match",
-        "title": title or (scenario or {}).get("name") or f"{map_name}, seed {seed}",
+        "title": title or (scenario or {}).get("name") or _title(map_name, seed, recorder.commanders),
+        "commanders": recorder.commanders,
         "about": (scenario or {}).get("about", ""),
         "fps": TICK_HZ / FRAME_TICKS,
         "fov": cfg["server"]["bot"]["fov_deg"][0],
@@ -239,6 +259,11 @@ def record(
         "counts": dict(recorder.counts),
         "errors": [line for line in log.getvalue().splitlines() if "error" in line.lower()][:20],
     }
+
+
+def _title(map_name: str, seed: int, commanders: Dict[int, Dict[str, Any]]) -> str:
+    who = [commanders[t]["name"] if t in commanders else "nobody" for t in (TEAM_RED, TEAM_BLUE)]
+    return f"{map_name}: {who[0]} v {who[1]}" if commanders else f"{map_name}, seed {seed}"
 
 
 def load_scenario(name: str) -> Dict[str, Any]:
@@ -344,6 +369,8 @@ def main() -> None:
     parser.add_argument("--seconds", type=float, default=60.0)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--per-team", type=int, default=5)
+    parser.add_argument("--red", default="random", help="who commands red: a name, random or none")
+    parser.add_argument("--blue", default="random", help="who commands blue")
     parser.add_argument("--name", help="what to call it, to keep it beside others made with the same options")
     parser.add_argument("--folder", type=Path, default=ROOT / "replays", help="where replays are kept (default: replays/)")
     parser.add_argument("--refresh", action="store_true", help="only bring the page and its list up to date")
@@ -353,7 +380,7 @@ def main() -> None:
     maps, scenarios = ([], [args.scenario]) if args.scenario else ([args.map], [])
     if args.all:
         maps, scenarios = (sorted(p.stem for p in (ROOT / "configs" / kind).glob("*.json")) for kind in ("maps", "scenarios"))
-    options = {"seconds": args.seconds, "seed": args.seed, "per_team": args.per_team}
+    options = {"seconds": args.seconds, "seed": args.seed, "per_team": args.per_team, "red": args.red, "blue": args.blue}
     jobs = [{"name": f"{m}_seed{args.seed}", "record": {"map_name": m, **options}} for m in maps]
     for scenario in map(load_scenario, scenarios):
         jobs.append({"name": scenario["name"], "record": {**options, "scenario": scenario}})

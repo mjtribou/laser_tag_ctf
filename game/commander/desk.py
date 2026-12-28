@@ -1,0 +1,111 @@
+"""Puts a commander in charge of each team's bots."""
+from __future__ import annotations
+
+import random
+from typing import Any, Callable, Dict, List, Mapping, Optional
+
+from game.constants import TEAM_BLUE, TEAM_RED
+
+from .orders import Ground, Order, turns
+from .scripted import PERSONALITIES, ScriptedCommander
+from .situation import Commander, Situation, look
+
+DECIDE_SECONDS = 2.0
+SOONEST = 0.5  # seconds between decisions, however much happens
+SIDES = {TEAM_RED: "red", TEAM_BLUE: "blue"}
+NOBODY = ("", "none", None)  # every bot for itself
+
+Watcher = Callable[[Situation, Commander, Mapping[int, Order]], None]
+
+
+def make_commander(name: str, seed: Optional[float] = None) -> Commander:
+    """Return a commander by name, whatever the case. "random" picks a scripted one."""
+    known = {n.lower(): p for n, p in PERSONALITIES.items()}
+    key = str(name).lower()
+    if key == "random":
+        key = random.choice(sorted(known))
+    if key not in known:
+        raise ValueError(f"There is no commander '{name}'. Choose from: random, none, {', '.join(PERSONALITIES)}")
+    return ScriptedCommander(known[key], seed)
+
+
+class CommanderDesk:
+    def __init__(self, server: Any, chosen: Optional[Mapping[str, Any]] = None) -> None:
+        self._server = server
+        self._chosen = {team: (chosen or {}).get(side, "none") for team, side in SIDES.items()}
+        self.commanders: Dict[int, Optional[Commander]] = {team: None for team in SIDES}
+        self.orders: Dict[int, Dict[int, Order]] = {team: {} for team in SIDES}
+        self.watchers: List[Watcher] = []  # called after every decision
+        self.time_left = 1.0  # share of the match, if it is timed
+        self.strict = False  # let a commander's errors through, for tests and training
+        self._ground: Optional[Ground] = None
+        self._next = {team: 0.0 for team in SIDES}
+        self._last = {team: -1e9 for team in SIDES}
+        self._flag_was: Any = None
+        self.new_match()
+
+    def new_match(self) -> None:
+        """Pick commanders afresh. One given as an object, rather than a name, stays."""
+        for team, choice in self._chosen.items():
+            commander = None if choice in NOBODY else make_commander(choice) if isinstance(choice, str) else choice
+            self.commanders[team], self.orders[team] = commander, {}
+            self._next[team], self._last[team] = 0.0, -1e9
+            if commander is not None:
+                commander.reset()
+                print(f"[commander] {SIDES[team]}: {commander.name}")
+
+    @property
+    def ground(self) -> Ground:
+        if self._ground is None:
+            m = self._server.mapdata
+            cover = [n.pos for n in (m.nav_nodes or ()) if "cover" in getattr(n, "tags", ())]
+            self._ground = Ground(self._server.nav, m.red_base, m.blue_base, m.neutral_flag_stand, cover)
+        return self._ground
+
+    def update(self, now: float) -> None:
+        """Ask for new orders when it is time to, or when the flag has changed hands."""
+        flag = next(iter(self._server.gs.flags.values()), None)
+        if flag is None:
+            return
+        state = (flag.carried_by, flag.at_base)
+        if state != self._flag_was:
+            self._flag_was = state
+            for team in SIDES:
+                self._next[team] = min(self._next[team], self._last[team] + SOONEST)
+        for team, commander in self.commanders.items():
+            if commander is None:
+                continue
+            idle = any(p.team == team and self._server.bot_brains[pid].order is None
+                       for pid, p in self._server.gs.players.items() if pid in self._server.bot_brains)
+            if now >= self._next[team] or (idle and now >= self._last[team] + SOONEST):
+                self._decide(team, commander, now)
+
+    def _decide(self, team: int, commander: Commander, now: float) -> None:
+        self._last[team], self._next[team] = now, now + DECIDE_SECONDS
+        situation = self.situation(team, now)
+        mine = {m.pid for m in situation.bots}
+        try:
+            given = {pid: order for pid, order in commander.decide(situation).items() if pid in mine}
+        except Exception as exc:
+            if self.strict:
+                raise
+            print(f"[commander] {commander.name} error: {exc!r}")
+            given = {}
+        orders = {pid: order for pid, order in {**self.orders[team], **given}.items() if pid in mine}
+        self.orders[team] = orders
+        for pid, turn in turns(orders).items():
+            self._server.bot_brains[pid].follow(orders[pid], turn, self.ground)
+        for watcher in self.watchers:
+            watcher(situation, commander, orders)
+
+    def situation(self, team: int, now: float) -> Situation:
+        """Return what a team knows at this moment."""
+        from game.bot_ai import believed_carrier_spot, sightings
+
+        m = self._server.mapdata
+        flag = next(iter(self._server.gs.flags.values()))
+        carrier = self._server.gs.players.get(flag.carried_by) if flag.carried_by is not None else None
+        spot = (flag.x, flag.y, flag.z)
+        if carrier is not None and carrier.team != team:
+            spot = believed_carrier_spot(team, carrier, self._server.nav, m.blue_base if team == TEAM_RED else m.red_base, now)
+        return look(self._server, team, self.ground, now, self.orders[team], sightings(team), spot, self.time_left)

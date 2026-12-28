@@ -40,6 +40,8 @@ class ModeSystems:
 class GameMode:
     """Abstract game mode facade used by the authoritative server."""
 
+    uses_commanders = False  # whether their orders make sense in this mode
+
     def __init__(self, server: "LaserTagServer", cfg: Dict[str, Any]) -> None:
         self.server = server
         self.cfg = cfg

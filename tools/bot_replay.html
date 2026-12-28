@@ -46,7 +46,7 @@ footer button, footer select { background:#2a2f42; border:1px solid var(--line);
   body { grid-template:minmax(0,1fr) auto / auto minmax(0,1fr) auto; grid-template-areas:"list stage side" "foot foot foot"; }
   .small { display:block; }
   header { grid-area:stage; z-index:1; align-self:start; border:0; padding:6px 10px; pointer-events:none; gap:0 12px; text-shadow:0 0 4px var(--bg),0 0 4px var(--bg); }
-  header p { display:none; } h1 { font-size:13px; } #totals { font-size:12px; }
+  header { flex-wrap:nowrap; white-space:nowrap; overflow:hidden; } header p { display:none; } #plans-now { font-size:12px; } h1 { font-size:13px; } #totals { font-size:12px; }
   nav, aside { width:min(270px,42vw); display:none; } body.list nav { display:block; } body.side aside { display:flex; }
   nav button { padding:9px 8px; } #roster button, #events button { padding:7px 6px; } #detail { order:-1; }
   footer { padding:5px 10px calc(5px + env(safe-area-inset-bottom)); gap:8px; } footer button, footer select { min-height:40px; padding:5px 11px; } #play { width:66px; }
@@ -61,7 +61,7 @@ footer button, footer select { background:#2a2f42; border:1px solid var(--line);
 </style>
 </head>
 <body>
-<header><h1 id="title">Bot replays</h1><p id="about"></p><span id="totals"></span></header>
+<header><h1 id="title">Bot replays</h1><span id="plans-now"></span><p id="about"></p><span id="totals"></span></header>
 <nav id="list" aria-label="Replays"></nav>
 <div id="stage"><canvas id="view" aria-label="Top-down view of the match"></canvas><div id="note" role="status">Loading…</div></div>
 <aside aria-label="Players and events">
@@ -317,7 +317,7 @@ function detail() {
   head.textContent = R.players[picked].name; if (!s?.[4]) { box.append('Waiting to respawn'); return; } if (!d) return;
   const table = make('table'); box.append(table);
   const row = (a, b) => { const r = table.insertRow(); r.insertCell().append(a); r.insertCell().append(b); };
-  row('Job', words(d.job)); row('Role', d.role ? words(d.role).toLowerCase() : 'none'); if (d.state) row('Stance', words(d.state)); row('Enemies seen', Array.isArray(d.sees) ? d.sees.map(nameOf).join(', ') || 'nobody' : String(d.sees));
+  row('Job', words(d.job)); if (d.order) row('Order', d.order); row('Role', d.role ? words(d.role).toLowerCase() : 'none'); if (d.state) row('Stance', words(d.state)); row('Enemies seen', Array.isArray(d.sees) ? d.sees.map(nameOf).join(', ') || 'nobody' : String(d.sees));
   row('Position', `${s[0].toFixed(1)}, ${s[1].toFixed(1)}`); row('Height', `${Math.max(0, s[2] - 0.9).toFixed(1)} m`); row('Target', d.target.join(', '));
   const h = make('h2', 'Options considered'); h.style.marginTop = '10px'; box.append(h);
   const t2 = make('table'); box.append(t2);
@@ -325,13 +325,20 @@ function detail() {
 }
 
 // ---------- Playing ----------
+function plansNow() {  // what each commander is up to
+  const box = $('plans-now'); box.replaceChildren(); if (!R.commanders) return;
+  for (const [team, c] of Object.entries(R.commanders)) {
+    const said = c.plans.findLast(p => p[0] <= at); box.append(box.childNodes.length ? ' · ' : '');
+    const e = make('span', `${c.name}: ${said?.[1] || 'waiting'}`, team === '0' ? 'red' : 'blue'); e.title = c.about; box.append(e);
+  }
+}
 let sideStamp = 0;
 function refresh(light) {
   draw(); if (!R) return;
   $('seek').value = at; $('clock').textContent = `${clockText(at / R.fps)} / ${clockText(last / R.fps)}`; $('play').textContent = playing ? 'Pause' : 'Play';
   if (light && performance.now() - sideStamp < 150) return; sideStamp = performance.now();
   for (const { id, b, job } of roster) { const s = state(id, at), d = plan(id, Math.floor(at)), alive = !!s?.[4]; b.setAttribute('aria-pressed', picked === id); b.classList.toggle('out', !alive); job.textContent = alive ? (d ? words(d.job) : '') : 'out'; }
-  for (const { t, b } of eventRows) b.classList.toggle('past', t > at / R.fps); detail();
+  for (const { t, b } of eventRows) b.classList.toggle('past', t > at / R.fps); detail(); plansNow();
 }
 function tick(t) {
   if (!playing) return;
