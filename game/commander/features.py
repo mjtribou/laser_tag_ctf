@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Dict, List, Sequence, Tuple
+from typing import Callable, Dict, List, Mapping, Sequence, Tuple
 
 import numpy as np
 
@@ -33,18 +33,46 @@ class View:
     whole: np.ndarray
 
 
-def head_slices() -> Dict[str, slice]:
+def head_slices(heads: Mapping[str, int]) -> Dict[str, slice]:
     out, start = {}, 0
-    for name, size in HEADS.items():
+    for name, size in heads.items():
         out[name] = slice(start, start + size)
         start += size
     return out
 
 
-SLICES = head_slices()
+SLICES = head_slices(HEADS)
 
 
-def _one_hot(index: int, size: int) -> List[float]:
+@dataclass(frozen=True)
+class Layout:
+    """What goes into a network and comes out of it, which differs from one kind of game to another.
+
+    Actions have a column for every head, in order; "keep" and "job" come first.
+    """
+
+    name: str
+    version: int
+    heads: Mapping[str, int]
+    mate: int  # numbers for each mate, each enemy and the whole situation
+    enemy: int
+    whole: int
+    see: Callable[..., View]
+    to_order: Callable[..., Order]
+    to_action: Callable[..., Tuple[int, ...]]
+    describe: Callable[[Dict[int, Order]], str]
+    only_alive: bool = False  # whether those who are out get no orders, as they stay out
+
+    @property
+    def outputs(self) -> int:
+        return sum(self.heads.values())
+
+    @property
+    def slices(self) -> Dict[str, slice]:
+        return head_slices(self.heads)
+
+
+def one_hot(index: int, size: int) -> List[float]:
     return [1.0 if i == index else 0.0 for i in range(size)]
 
 
@@ -77,11 +105,11 @@ def see(s: Situation, mirror: bool = False) -> View:
             m.skill.wits, m.skill.aim, m.skill.eyes, ranks[m.pid] / max(1, len(s.mates) - 1),
             apart(m.spot, carrier.spot) if carrier is not None else 0.0,
             min((apart(m.spot, e.spot) for e in seen), default=2.0),
-            float(order is not None), *(_one_hot(order.job, len(Job)) if order is not None else [0.0] * len(Job)),
+            float(order is not None), *(one_hot(order.job, len(Job)) if order is not None else [0.0] * len(Job)),
             (depth_of(order.place) - 2) / 2.0 if order is not None and order.job is Job.GO else 0.0,
             float(_side(lane_of(order.place), mirror) - 1) if order is not None and order.job is Job.GO else 0.0,
             float(_side(order.lane, mirror) - 1) if order is not None else 0.0,
-            *(_one_hot(order.stance, len(Stance)) if order is not None else [0.0] * len(Stance)), to_go,
+            *(one_hot(order.stance, len(Stance)) if order is not None else [0.0] * len(Stance)), to_go,
             float(order is not None and order.job is Job.GO and to_go * half < 0.12 * ground.length),
         ])
     enemies = [[
@@ -93,7 +121,7 @@ def see(s: Situation, mirror: bool = False) -> View:
     lanes = [ground.travel_share(_side(lane, mirror)) for lane in Lane]
     crowd = [sum(e.spot is not None and _third(flip * e.spot[1] / wide) == lane for e in seen) / size for lane in Lane]
     whole = [
-        *_one_hot(s.flag, len(FlagState)), *spot(s.flag_spot), min(1.0, s.flag_returns_in / 10.0),
+        *one_hot(s.flag, len(FlagState)), *spot(s.flag_spot), min(1.0, s.flag_returns_in / 10.0),
         s.score[0] / max(1, s.to_win), s.score[1] / max(1, s.to_win), np.clip((s.score[0] - s.score[1]) / 2.0, -1, 1), s.time_left,
         sum(m.alive for m in s.mates) / size, sum(e.alive for e in s.enemies) / max(1, len(s.enemies)), len(seen) / max(1, len(s.enemies)),
         ground.length / 200.0, wide / 50.0, *lanes, *crowd, size / 5.0, len(s.enemies) / 5.0,
@@ -109,7 +137,7 @@ def _third(across: float) -> int:
     return Lane.LEFT if across > 0.31 else Lane.RIGHT if across < -0.31 else Lane.CENTRE
 
 
-Action = Tuple[int, int, int, int, int]  # keep, job, place, lane, stance
+Action = Tuple[int, ...]  # keep, job, place, lane, stance
 
 
 def to_order(action: Sequence[int], current: Order, mirror: bool = False) -> Order:
@@ -133,3 +161,6 @@ def describe(orders: Dict[int, Order]) -> str:
         what = f"{DEPTHS[depth_of(order.place)]}" if order.job is Job.GO else {Job.TAKE: "flag", Job.ESCORT: "escort", Job.HUNT: "hunt"}[order.job]
         counts[what] = counts.get(what, 0) + 1
     return ", ".join(f"{n} {what}" for what, n in sorted(counts.items(), key=lambda c: (-c[1], c[0]))[:3])
+
+
+CLASSIC = Layout("classic", VERSION, HEADS, MATE, ENEMY, WHOLE, see, to_order, to_action, describe)

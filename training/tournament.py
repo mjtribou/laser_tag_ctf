@@ -18,32 +18,32 @@ from pathlib import Path
 from typing import List
 
 from game.commander.policy import learned
-from game.commander.scripted import PERSONALITIES
 
 from . import journal
-from .plan import ARENAS, HELD_BACK, setup
+from .plan import KINDS, setup
 from .ratings import print_ratings, rate, table
 from .rollout import Crew, Game, Player
 
 
-def players(names: List[str], warmth: float = 1.0) -> List[Player]:
+def players(names: List[str], warmth: float = 1.0, kind: str = "classic") -> List[Player]:
+    scripted = KINDS[kind].scripted
     out: List[Player] = []
     for name in names:
         path = Path(name)
         if name == "scripted":
-            out += [Player(n) for n in PERSONALITIES]
+            out += [Player(n) for n in scripted]
         elif name == "learned":
-            out += [Player(n, str(p), warmth=warmth) for n, p in learned().items()]
+            out += [Player(n, str(p), warmth=warmth) for n, p in learned(kind == "rounds").items()]
         elif name.endswith(".npz"):
             out.append(Player(path.stem, str(path.resolve()), warmth=warmth))
         elif (path / "league.json").exists():
             out += [Player(x["name"], x["file"], warmth=warmth) for x in json.loads((path / "league.json").read_text())["learners"]]
         else:
-            out.append(Player(next((n for n in PERSONALITIES if n.lower() == name.lower()), name)))
+            out.append(Player(next((n for n in scripted if n.lower() == name.lower()), name)))
     return list({p.name: p for p in out}.values())
 
 
-def schedule(who: List[Player], arenas: List[str], each: int, seconds: float, seed: int, only_mixed: bool = False) -> List[Game]:
+def schedule(who: List[Player], arenas: List[str], each: int, seconds: float, seed: int, only_mixed: bool = False, kind: str = "classic") -> List[Game]:
     """Return the matches. ``only_mixed`` leaves out those between two scripted commanders."""
     dice, games = random.Random(seed), []
     for a, b in itertools.combinations(who, 2):
@@ -51,7 +51,7 @@ def schedule(who: List[Player], arenas: List[str], each: int, seconds: float, se
             continue
         for arena in arenas:
             for _ in range(each):
-                s = replace(setup(dice, seconds), arena=arena, per_team=5)
+                s = replace(setup(dice, seconds, kind), arena=arena, per_team=5)
                 games.append(Game(s, a, b))
                 games.append(Game(replace(s, skill={"red": s.skill["blue"], "blue": s.skill["red"]}), b, a))
     return games
@@ -62,17 +62,19 @@ def main() -> None:
     parser.add_argument("players", nargs="+", help="names, networks, runs, 'scripted' or 'learned'")
     parser.add_argument("--arenas", nargs="+", default=["trained"], help="names, 'trained', 'held-back' or 'all'")
     parser.add_argument("--each", type=int, default=1, help="pairs of matches for every pairing on every arena")
-    parser.add_argument("--seconds", type=float, default=180.0)
+    parser.add_argument("--seconds", type=float, default=0.0, help="length of a match, if not the usual")
     parser.add_argument("--warmth", type=float, default=1.0, help="of learned commanders: lower is less varied")
     parser.add_argument("--mixed", action="store_true", help="skip matches between two scripted commanders")
     parser.add_argument("--workers", type=int, default=14)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--name", default="tournament", help="where to write it down: training/runs/NAME")
+    parser.add_argument("--kind", choices=KINDS, default="classic", help="of game")
     args = parser.parse_args()
-    groups = {"trained": list(ARENAS), "held-back": list(HELD_BACK), "all": [*ARENAS, *HELD_BACK]}
+    kind = KINDS[args.kind]
+    groups = {"trained": list(kind.arenas), "held-back": list(kind.held_back), "all": [*kind.arenas, *kind.held_back]}
     arenas = [x for a in args.arenas for x in groups.get(a, [a])]
-    who = players(args.players, args.warmth)
-    games = schedule(who, arenas, args.each, args.seconds, args.seed, args.mixed)
+    who = players(args.players, args.warmth, args.kind)
+    games = schedule(who, arenas, args.each, args.seconds, args.seed, args.mixed, args.kind)
     print(f"{len(games)} matches between {len(who)} commanders", flush=True)
     entries, file = [], journal.RUNS / args.name / "matches.jsonl"
     with Crew(args.workers) as crew:
@@ -80,7 +82,7 @@ def main() -> None:
             entries.append(journal.match_entry(played, stage="tournament"))
             journal.add(file, entries[-1])
     results = journal.results(entries)
-    print(print_ratings(rate(results, PERSONALITIES)))
+    print(print_ratings(rate(results, kind.scripted)))
     scores = table(results)
     ranked = sorted(scores, key=lambda n: -sum(s for s, _ in scores[n].values()) / len(scores[n]))
     print("\nScore of each row against each column, in %")

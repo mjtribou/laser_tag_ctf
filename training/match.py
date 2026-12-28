@@ -40,6 +40,7 @@ class Setup:
     to_win: int = 3
     skill: Optional[Mapping[str, Any]] = None  # as "skill" under "bot" in the settings, which it replaces
     hz: int = 60
+    pauses: bool = True  # before and after a round, as in the real game; without them more fits in
 
 
 @dataclass
@@ -66,6 +67,8 @@ def config(setup: Setup) -> Dict[str, Any]:
     cfg["map"]["file"] = str(ROOT / "configs" / "maps" / f"{setup.arena}.json")
     cfg["server"].update(captures_to_win=setup.to_win, match_restart_seconds=10**9)
     cfg["server"]["bot"].update(fill=True, per_team_target=setup.per_team, commanders={"red": setup.red, "blue": setup.blue})
+    if not setup.pauses:
+        cfg["server"]["rounds"].update(ready_seconds=1.0, after_seconds=0.5)
     if setup.skill is not None:
         cfg["server"]["bot"]["skill"] = dict(setup.skill)
     return cfg

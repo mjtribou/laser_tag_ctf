@@ -2,14 +2,39 @@
 from __future__ import annotations
 
 import random
-from typing import Any, Dict
+from dataclasses import dataclass
+from typing import Any, Dict, Mapping, Tuple
+
+from game.commander.features import CLASSIC, Layout
+from game.commander.point_features import POINTS
+from game.commander.point_scripted import POINT_PERSONALITIES
+from game.commander.scripted import PERSONALITIES
 
 from .match import Setup
 
-# How often each arena comes up. The long ones are where commanders matter most.
-ARENAS = {"frontier": 3, "switchback": 3, "canyon": 3, "trench": 1, "reactor": 1, "skyline": 1, "pinball": 1}
-HELD_BACK = ("dockyard", "ziggurat", "warp_works")  # never trained on, to see how well it carries over
 SECONDS = 180.0
+
+
+@dataclass(frozen=True)
+class Kind:
+    """A kind of game to train for. Each has its own networks, scripted commanders and arenas."""
+
+    layout: Layout
+    scripted: Mapping[str, Any]
+    arenas: Mapping[str, int]  # how often each comes up
+    held_back: Tuple[str, ...] = ()  # never trained on, to see how well it carries over
+    lengthy: Tuple[str, ...] = ()  # play these first, so that nobody waits for them
+    seconds: float = SECONDS
+    to_win: int = 3
+    pauses: bool = True
+
+
+KINDS: Dict[str, Kind] = {
+    # The long arenas are where commanders matter most.
+    "classic": Kind(CLASSIC, PERSONALITIES, {"frontier": 3, "switchback": 3, "canyon": 3, "trench": 1, "reactor": 1, "skyline": 1, "pinball": 1},
+                    ("dockyard", "ziggurat", "warp_works"), ("canyon", "frontier", "switchback")),
+    "rounds": Kind(POINTS, POINT_PERSONALITIES, {"crossroads": 1, "carousel": 1, "bearpit": 1, "stockyard": 1}, seconds=120.0, to_win=5, pauses=False),
+}
 
 
 def skills(dice: random.Random, uneven: float = 0.08) -> Dict[str, Any]:
@@ -19,8 +44,10 @@ def skills(dice: random.Random, uneven: float = 0.08) -> Dict[str, Any]:
             for side in ("red", "blue")}
 
 
-def setup(dice: random.Random, seconds: float = SECONDS) -> Setup:
+def setup(dice: random.Random, seconds: float = 0.0, kind: str = "classic") -> Setup:
+    """Draw up a match. It is as long as is usual for its kind, unless ``seconds`` says otherwise."""
+    k = KINDS[kind]
     return Setup(
-        dice.choices(list(ARENAS), list(ARENAS.values()))[0], seed=dice.randrange(1, 2**31), seconds=seconds,
-        per_team=dice.choice((4, 5, 5, 5, 6)), skill=skills(dice),
+        dice.choices(list(k.arenas), list(k.arenas.values()))[0], seed=dice.randrange(1, 2**31), seconds=seconds or k.seconds,
+        per_team=dice.choice((4, 5, 5, 5, 6)), to_win=k.to_win, skill=skills(dice), pauses=k.pauses,
     )

@@ -7,28 +7,28 @@ import pytest
 
 from game.commander.scripted import PERSONALITIES
 from training import journal
-from training.plan import ARENAS, HELD_BACK, setup
+from training.plan import KINDS, setup
 from training.ratings import rate, table
 from training.rollout import Player, play
 
 torch = pytest.importorskip("torch")
 from training.league import League, Plan, State  # noqa: E402
 from training.learn import Recipe  # noqa: E402
-from training.rewards import STYLES  # noqa: E402
+from training.rewards import ROUND_STYLES, STYLES  # noqa: E402
 from training.tournament import schedule  # noqa: E402
 
 
 class HereAndNow:
     """Plays short matches in this process."""
 
-    def __init__(self, seconds=6.0):
-        self.seconds, self.games = seconds, []
+    def __init__(self, seconds=6.0, arena="trench"):
+        self.seconds, self.arena, self.games = seconds, arena, []
 
     def play(self, games):
         from dataclasses import replace
 
         for g in games:
-            g = replace(g, setup=replace(g.setup, arena="trench", seconds=self.seconds, per_team=2))
+            g = replace(g, setup=replace(g.setup, arena=self.arena, seconds=self.seconds, per_team=2))
             self.games.append(g)
             yield play(g)
 
@@ -71,9 +71,10 @@ def test_the_table_adds_up():
 
 # ---------- Matches ----------
 def test_training_matches_vary_and_leave_arenas_for_testing():
-    dice = random.Random(1)
+    dice, kind = random.Random(1), KINDS["classic"]
     setups = [setup(dice) for _ in range(300)]
-    assert {s.arena for s in setups} == set(ARENAS) and not set(ARENAS) & set(HELD_BACK)
+    assert {s.arena for s in setups} == set(kind.arenas) and not set(kind.arenas) & set(kind.held_back)
+    assert {setup(dice, kind="rounds").arena for _ in range(60)} == set(KINDS["rounds"].arenas)
     assert {s.per_team for s in setups} == {4, 5, 6} and len({s.seed for s in setups}) == 300
     levels = [(s.skill["red"]["level"], s.skill["blue"]["level"]) for s in setups]
     assert min(r for r, _ in levels) < 0.4 < 0.8 < max(r for r, _ in levels)
@@ -177,3 +178,23 @@ def test_the_report_is_one_page_with_everything_in_it(league):
     data = report.collect(league.folder)
     assert "/*DATA*/null" not in page and "http" not in page.replace("http://www.w3.org/2000/svg", "")
     assert data["matches"] == 8 and set(data["lines"]) == {"Rookie", *STYLES} and data["rounds"] == 2
+
+
+def test_a_league_for_rounds(tmp_path):
+    """From school to the league, with networks, opponents and styles of its own."""
+    from game.commander.point_scripted import POINT_PERSONALITIES
+    from game.commander.policy import load
+
+    torch.manual_seed(1)
+    crew = HereAndNow(arena="crossroads")
+    league = League(tmp_path / "run", Plan(matches=4), Recipe(rounds=1, size=64), seed=1, kind="rounds")
+    league.begin(None)
+    league.round(crew)
+    league.graduate()
+    assert [x.name for x in league.state.learners] == list(ROUND_STYLES)
+    again = League(league.folder, league.plan, league.recipe, seed=1)  # the kind of game is written down
+    again.save()
+    again.round(crew)
+    assert all(load(x.file)[1]["version"] == 2 for x in again.state.learners)
+    scripted = {p.name for g in crew.games for p in (g.red, g.blue) if not p.file}
+    assert scripted <= set(POINT_PERSONALITIES)

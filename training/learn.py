@@ -35,7 +35,7 @@ def _batches(data: Dict[str, np.ndarray], size: int) -> Iterator[Dict[str, torch
 
 def _look(net: Net, b: Dict[str, torch.Tensor]):
     outputs, values = net(Batch(b["mates"], b["is_mate"], b["enemies"], b["is_enemy"], b["whole"]))
-    likely, choice = judge(outputs, b["actions"], b["may_keep"])
+    likely, choice = judge(outputs, b["actions"], b["may_keep"], net.layout)
     return likely, choice, values, outputs
 
 
@@ -81,8 +81,8 @@ def improve(net: Net, optimiser: torch.optim.Optimizer, data: Dict[str, np.ndarr
             policy = -(torch.min(ratio * gain_, ratio.clamp(1 - recipe.clip, 1 + recipe.clip) * gain_) * bots).sum() / n
             miss = (values - b["returns"]).pow(2).mean()
             openness = (choice * bots).sum() / n
-            liking = taste(outputs, b["is_bot"], style.likes) if style else torch.zeros(())
-            staffed = staffing(outputs, b["is_bot"], b["mates"])
+            liking = taste(outputs, b["is_bot"], style.likes, net.layout) if style else torch.zeros(())
+            staffed = staffing(outputs, b["is_bot"], b["mates"], net.layout)
             optimiser.zero_grad()
             (policy + recipe.value * miss - recipe.openness * openness - recipe.taste * indulge * liking.clamp(max=style.plenty if style else 0.0)
              - recipe.staffing * staffed.clamp(max=WELL_STAFFED)).backward()

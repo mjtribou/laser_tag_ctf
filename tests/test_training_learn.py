@@ -6,9 +6,9 @@ import numpy as np
 import pytest
 
 from game.commander.desk import make_commander
-from game.commander.features import ENEMY, HEADS, MATE, OUTPUTS, SKILL, WHOLE, see, to_action, to_order
+from game.commander.features import CLASSIC, ENEMY, HEADS, MATE, OUTPUTS, SKILL, WHOLE, see, to_action, to_order
 from game.commander.orders import PLACES, Job, Lane, Order, Stance, place
-from game.commander.policy import LAYERS, PolicyCommander, choose, load, run, save
+from game.commander.policy import PolicyCommander, choose, layers, load, run, save
 from game.constants import TEAM_BLUE, TEAM_RED
 from training import rollout
 from training.match import CommanderEnv, Setup
@@ -18,10 +18,10 @@ from training.rollout import Game, Player
 SCRIPTED = Game(Setup("trench", seed=4, seconds=30, per_team=3), Player("Hammer"), Player("Blitz"), keep=(TEAM_RED, TEAM_BLUE))
 
 
-def _weights(seed=0, size=0.3):
+def _weights(seed=0, size=0.3, layout=CLASSIC):
     dice = np.random.default_rng(seed)
     out = {}
-    for name, (into, to) in LAYERS.items():
+    for name, (into, to) in layers(layout).items():
         out[f"{name}.weight"] = (dice.normal(size=(to, into)) * size).astype(np.float32)
         out[f"{name}.bias"] = np.zeros(to, np.float32)
     return out
@@ -106,8 +106,7 @@ def test_networks_are_saved_and_checked(tmp_path, monkeypatch):
     commander = make_commander("test")
     assert isinstance(commander, PolicyCommander) and commander.name == "Test" and commander.about == "A test" and commander.warmth == 0.5
     assert make_commander("learned").name == "Test" and make_commander("scripted").name != "Test"
-    monkeypatch.setattr("game.commander.features.VERSION", 99)
-    monkeypatch.setattr("game.commander.policy.VERSION", 99)
+    monkeypatch.setattr("game.commander.policy.LAYOUTS", {99: CLASSIC})
     with pytest.raises(ValueError, match="version"):
         load(file)
 
@@ -200,7 +199,7 @@ def test_practice_finds_what_pays():
 
 
 def test_all_heads_have_a_place_in_the_outputs():
-    assert sum(HEADS.values()) == OUTPUTS == LAYERS["orders"][1] == 27
+    assert sum(HEADS.values()) == OUTPUTS == layers(CLASSIC)["orders"][1] == 27
 
 
 # ---------- Style ----------

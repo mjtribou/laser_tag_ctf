@@ -12,14 +12,16 @@ from typing import Dict, Mapping, Optional
 
 from game.commander.orders import Job, Lane, Order, Stance, depth_of
 from game.commander.situation import Situation, main_flag
+from game.commander.point_ground import End, Place, end_of
 from game.constants import TEAM_RED
 
-CAPTURE = 1.0
+CAPTURE = 1.0  # or a round won
 WIN = 1.0
 CARRY = 0.15  # for having the flag...
 HOMEWARD = 0.35  # ...and as much again as this once it is home
 TAG = 0.02
 FALL = 0.03
+LEFT = 0.3  # in rounds, for having a whole team left when theirs is gone; tags as such are worth nothing there
 
 
 def flag_standing(match, team: int) -> float:
@@ -39,9 +41,20 @@ def flag_standing(match, team: int) -> float:
     return (1.0 if holder.team == team else -1.0) * (CARRY + HOMEWARD * home)
 
 
+def _numbers(match, team: int) -> float:
+    """Return what it is worth to have more robots left in a round."""
+    players = match.server.gs.players.values()
+    left = [sum(p.alive for p in players if p.team == t) / max(1, sum(p.team == t for p in players)) for t in (team, 1 - team)]
+    return LEFT * (left[0] - left[1]) if match.server.game_mode.phase == "live" else 0.0
+
+
 def standing(match, team: int) -> float:
     us, them = (0, 1) if team == TEAM_RED else (1, 0)
     r = match.result
+    if match.server.mapdata.capture_points:
+        # The rest is back to nothing once a round is over, so only winning rounds pays in the end.
+        total = CAPTURE * (r.captures[us] - r.captures[them])
+        return total if match.over else total + flag_standing(match, team) + _numbers(match, team)
     total = CAPTURE * (r.captures[us] - r.captures[them]) + TAG * (r.tags[us] - r.tags[them]) - FALL * (r.falls[us] - r.falls[them])
     if not match.over:
         return total + flag_standing(match, team)
@@ -50,11 +63,13 @@ def standing(match, team: int) -> float:
 
 # ---------- Style ----------
 # Each is a share from 0 to 1, noted at every decision.
-HABITS = ("rush", "ambush", "together", "sides", "forward", "guard", "escort", "hunt", "steadfast")
+HABITS = ("rush", "ambush", "together", "sides", "forward", "guard", "escort", "hunt", "steadfast", "apart")
 
 
 def habits(s: Situation, orders: Mapping[int, Order]) -> Dict[str, float]:
     """Return how a team is playing at this moment."""
+    living = {m.pid for m in s.mates if m.alive}
+    orders = {pid: o for pid, o in orders.items() if pid in living} if s.flags and len(s.flags) > 1 else orders
     n = max(1, len(orders))
     alive = [m.spot for m in s.mates if m.alive]
     pairs = [math.dist(a[:2], b[:2]) for i, a in enumerate(alive) for b in alive[i + 1:]]
@@ -69,10 +84,12 @@ def habits(s: Situation, orders: Mapping[int, Order]) -> Dict[str, float]:
         "together": max(0.0, 1.0 - sum(pairs) / len(pairs) / (0.3 * s.ground.length)) if pairs else 0.0,
         "sides": share(lambda o: o.lane is not Lane.CENTRE),
         "forward": sum(a[0] > 0 for a in alive) / max(1, len(alive)),
-        "guard": share(lambda o: o.job is Job.GO and depth_of(o.place) <= 1),
+        "guard": share(lambda o: o.job is Job.GO and (Place(o.place).name.startswith("POINT") if len(s.flags) > 1 else depth_of(o.place) <= 1)),
         "escort": share(lambda o: o.job is Job.ESCORT),
         "hunt": share(lambda o: o.job is Job.HUNT),
         "steadfast": sum(orders[pid] == before.get(pid) for pid in orders) / n,
+        # In rounds: how evenly they are divided between the two ends
+        "apart": 2.0 * min(share(lambda o: end_of(o.place) is end) for end in End) if len(s.flags) > 1 else 0.0,
     }
 
 
@@ -97,4 +114,13 @@ STYLES: Dict[str, Style] = {s.name: s for s in (
     Style("Phalanx", "One team, one block, one direction", {"together": 1.0, "escort": 0.5, "steadfast": 0.3}, plenty=0.6),
     Style("Mirage", "Never where you are looking", {"sides": 1.0, "together": -0.7, "hunt": 0.3}, plenty=0.27),
 )}
-PLAIN: Optional[Style] = None
+ROUND_STYLES: Dict[str, Style] = {s.name: s for s in (
+    Style("Viper", "Has taken the flag before you have left your street", {"rush": 1.0, "forward": 0.7, "guard": -0.7}, plenty=0.4),
+    Style("Mantis", "Is already at the point, and has been for a while", {"ambush": 1.0, "guard": 0.6, "rush": -0.5}),
+    Style("Phalanx", "One team, one flag, one direction", {"together": 1.0, "escort": 0.6, "apart": -0.5}, plenty=0.45),
+    Style("Mirage", "Two flags, two points, and you are looking at the wrong ones", {"apart": 1.0, "sides": 0.7, "together": -0.5}, plenty=0.4),
+)}
+
+
+def styles(kind: str) -> Dict[str, Style]:
+    return ROUND_STYLES if kind == "rounds" else STYLES

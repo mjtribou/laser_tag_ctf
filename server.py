@@ -1020,7 +1020,10 @@ class LaserTagServer:
 
     def _sync_corpses(self) -> None:
         """Copy ragdoll body positions into ECS so snapshots follow them."""
-        for pid, np in self._corpse_np.items():
+        for pid, np in list(self._corpse_np.items()):
+            if np.getZ() < self._kill_z:  # over the wall and gone
+                self._remove_corpse(pid)
+                continue
             pos = self.ecs.get_component(self.pid_to_entity.get(pid), Position)
             if pos is not None:
                 pos.x, pos.y, pos.z = (float(v) for v in np.getPos())

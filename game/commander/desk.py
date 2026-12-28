@@ -9,7 +9,7 @@ from game.constants import TEAM_BLUE, TEAM_RED
 from .orders import Ground, Order, turns
 from .point_ground import PointGround
 from .point_scripted import POINT_PERSONALITIES, PointCommander
-from .policy import PolicyCommander, learned, load
+from .policy import LAYOUTS, PolicyCommander, learned, load
 from .scripted import PERSONALITIES, ScriptedCommander
 from .situation import Commander, Situation, look, main_flag
 
@@ -26,7 +26,7 @@ def make_commander(name: str, seed: Optional[float] = None, rounds: bool = False
 
     ``rounds`` is for arenas with a capture point, which have commanders of their own.
     """
-    people, files = (POINT_PERSONALITIES, {}) if rounds else (PERSONALITIES, learned())
+    people, files = POINT_PERSONALITIES if rounds else PERSONALITIES, learned(rounds)
     known = {n.lower(): p for n, p in people.items()}
     trained = {n.lower(): p for n, p in files.items()}
     key = str(name).lower()
@@ -35,7 +35,7 @@ def make_commander(name: str, seed: Optional[float] = None, rounds: bool = False
         key = random.choice(sorted(choices or known))
     if key in trained:
         weights, about = load(trained[key])
-        return PolicyCommander(trained[key].stem, weights, seed, about.get("warmth", 1.0), about=about.get("about", ""))
+        return PolicyCommander(trained[key].stem, weights, seed, about.get("warmth", 1.0), about=about.get("about", ""), layout=LAYOUTS[about["version"]])
     if key not in known:
         raise ValueError(f"There is no commander '{name}'. Choose from: random, scripted, learned, none, {', '.join([*people, *files])}")
     return (PointCommander if rounds else ScriptedCommander)(known[key], seed)
