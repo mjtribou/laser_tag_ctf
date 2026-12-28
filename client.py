@@ -75,6 +75,7 @@ from panda3d.core import CompassEffect, BillboardEffect, LColor
 from panda3d.core import GeomNode, GeomVertexReader, GeomVertexWriter, GeomTriangles, GeomVertexFormat
 from panda3d.core import loadPrcFileData
 
+from common.link import PackedReader
 from common.net import send_json, read_json, lan_discovery_broadcast, lan_discovery_query
 from server_browser_utils import (KNOWN_SERVERS_FILE, format_uptime, load_known_servers, save_known_servers)
 from game.constants import (
@@ -888,6 +889,8 @@ class NetworkClient:
         self.gameplay: Optional[Dict[str, Any]] = None  # the server's own settings, from its welcome
         self.friendly_fire = False
         self.spectator = bool(spectator)
+        self.state_arrived, self.state_gap = time.monotonic(), 0.0  # by our own clock, and how long after the one before
+        self.pulled: List[List[float]] = []  # to tell the server about, for its log
 
     async def connect(self, host: str, port: int):
         self.reader, self.writer = await asyncio.open_connection(host, port)
@@ -899,8 +902,10 @@ class NetworkClient:
                 "team_preference": self.team_pref,
                 "hat": self.hat,
                 "spectator": self.spectator,
+                "packed": True,
             },
         )
+        self.reader = PackedReader(self.reader)
         welcome = await read_json(self.reader)
         self.pid = welcome.get("pid")
         self.team = welcome.get("team")
@@ -916,14 +921,20 @@ class NetworkClient:
             if not msg:
                 break
             if msg.get("type") == "state":
-                self.state = msg
+                arrived = time.monotonic()
+                self.state, self.state_gap, self.state_arrived = msg, arrived - self.state_arrived, arrived
                 on_state(msg)
+                if self.spectator:
+                    await send_json(self.writer, {"type": "seen", "seen": msg["time"]})
 
     async def send_input(self, data: Dict[str, Any]):
         if self.spectator or self.pid is None:
             return
         self.last_input = data
-        await send_json(self.writer, {"type": "input", "time": time.time(), "data": data})
+        about = {"seen": self.state["time"]} if self.state else {}
+        if self.pulled:
+            about["pulled"], self.pulled = self.pulled, []
+        await send_json(self.writer, {"type": "input", "time": time.time(), **about, "data": data})
 
     async def ask_for_bot_debug(self, on: bool):
         if self.writer is not None:
@@ -2473,6 +2484,8 @@ class GameApp(ShowBase):
             else:
                 self.predictor.check(state)
                 self._own_ammo = (state["shot"], state["ammo"])
+                self.client.pulled += [[*pull, round(self.client.state_gap, 3)] for pull in self.predictor.pulled]
+                self.predictor.pulled.clear()
         mx, mz, jump, crouch, walk = self.role.wanted_movement()
         keys = JUMP * jump + WALK * walk + CROUCH * crouch
         self.new_moves = self.predictor.advance(dt, mx, mz, self.yaw, keys)
