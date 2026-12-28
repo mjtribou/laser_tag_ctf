@@ -93,7 +93,7 @@ class PointGround:
         self.half_width = 0.5 * abs(self.points[End.A][1] - self.points[End.B][1])
         cover = [tuple(p) for p in cover]
         self._all, self._seen = cover, {}
-        self._traits: Dict[int, Tuple[float, float, float]] = {}
+        self._traits: Dict[int, Tuple[float, float, float, float]] = {}
         self._spots: List[List[Point]] = []
         self._centres: List[Point] = []
         self._watch: List[List[List[Tuple[Point, Sequence[Point]]]]] = []  # what to keep an eye on from each spot
@@ -168,8 +168,8 @@ class PointGround:
 
         return min(on, key=lambda p: (*seen(p), p)) if on else point
 
-    def traits(self, end: End) -> Tuple[float, float, float]:
-        """Return what sets a capture point apart: how far it is from a base and from its flag, and how open it is."""
+    def traits(self, end: End) -> Tuple[float, float, float, float]:
+        """Return what sets a capture point apart: how far it is from a base, its flag and the other flag, and how open it is."""
         if end not in self._traits:
             def way(a: Point, b: Point) -> float:
                 return self.nav.route_length(a, self.nav.route(a, b)) / self.length
@@ -177,7 +177,7 @@ class PointGround:
             x, y, z = self._holding[end]
             near = [p for p in self._all if math.dist(p[:2], (x, y)) < 25.0]
             seen = sum(open_between(self.nav.solid, self.nav.cube, (p[0], p[1], p[2] + 1.5), (x, y, z + 0.9)) for p in near)
-            self._traits[end] = (way(self.base, self.points[end]), way(self.flags[end], self.points[end]), seen / max(1, len(near)))
+            self._traits[end] = (way(self.base, self.points[end]), way(self.flags[end], self.points[end]), way(self.flags[end.other], self.points[end]), seen / max(1, len(near)))
         return self._traits[end]
 
     def holding(self, team: int, end: int) -> Point:

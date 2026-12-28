@@ -12,6 +12,7 @@ if str(ROOT) not in sys.path:
 
 from game.bot_vision import open_between
 from game.constants import CAPTURE_POINT_RADIUS, TEAM_RED
+from game.surface_nav import SurfaceNav
 from tools import make_arenas
 
 MAPS = sorted((ROOT / "configs" / "maps").glob("*.json"))
@@ -129,14 +130,32 @@ def test_flags_and_points_make_for_a_choice(make_server, path):
     assert len(m.flag_stands) == len(m.capture_points) == 2
     for end in (0, 1):
         near, far = (seconds(m.flag_stands[end], m.capture_points[e]) for e in (end, 1 - end))
-        assert 4.0 < near < 7.0 and far > 1.6 * near
+        # A portal makes the far one nearer, for whoever dares.
+        assert 4.0 < near < 7.0 and far > (1.2 if m.portals else 1.6) * near
         for base in (m.red_base, m.blue_base):  # someone who sets off at once can be there first
             assert seconds(base, m.capture_points[end]) < seconds(base, m.flag_stands[end]) + near + 1.0
-    assert seconds(*m.capture_points) > 12.0  # too far to guard both by running back and forth
+    assert seconds(*m.capture_points) > (9.0 if m.portals else 12.0)  # too far to guard both by running back and forth
     # Nobody sees the other team before getting to a flag, or both flags from their street.
     solid, cube = server.nav.solid, server.nav.cube
     west = [(x, y, z + 1.5) for x, y, z in map(nav.point, nav.reachable) if x < -12 and abs(y) < 9][::7]
     assert not any(open_between(solid, cube, p, (-q[0], q[1], q[2])) for p in west[::3] for q in west[::4])
+
+
+def test_short_cuts_are_risky(make_server):
+    """Portals save time, but whoever comes out has nothing to hide behind, and is not at the point yet."""
+    server = make_server(map_file="configs/maps/wormhole.json")
+    m, nav = server.mapdata, server.nav
+    on_foot = SurfaceNav(nav.solid, nav.cube, path=m.path)
+    on_foot.limit_to(m.places())
+    assert len(m.portals) == 4
+    for portal in m.portals:
+        into, out = sorted((portal.a, portal.b), key=lambda p: abs(p[1]))
+        flag, point = (min(places, key=lambda p: math.dist(p, end)) for places, end in ((m.flag_stands, into), (m.capture_points, out)))
+        quick, slow = (n.route_length(flag, n.route(flag, point)) for n in (nav, on_foot))
+        assert quick < 0.8 * slow and nav.route_length(out, nav.route(out, point)) > 25.0
+        near = [n for n in map(nav.point, nav.reachable) if math.dist(n, out) < 9.0]
+        seen = sum(open_between(nav.solid, nav.cube, (x, y, z + 1.5), (*out[:2], out[2] + 0.9)) for x, y, z in near)
+        assert seen > 0.75 * len(near)
 
 
 @pytest.mark.parametrize("name", make_arenas.ARENAS)

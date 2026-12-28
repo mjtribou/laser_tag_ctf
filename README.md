@@ -78,7 +78,7 @@ Start the server with `python server.py --map skyline` to choose one. Players' g
 | `canyon` | The flag stands on a rock in a canyon. The bridge to it is short and very public |
 | `dockyard` | Rows of containers, with more ways through than anyone can watch |
 
-Four arenas have two flags and two capture points, and are played in rounds. Either team can take either flag, and wins the round by holding it at point A or B for five seconds, or by tagging everyone on the other team. Only one flag can be carried at a time: the other is locked until it is dropped, and a dropped one stays where it fell. Nobody comes back before the next round, and the first team to win five has won. `server.rounds` in `configs/defaults.json` has the numbers.
+Five arenas have two flags and two capture points, and are played in rounds. Either team can take either flag, and wins the round by holding it at point A or B for five seconds, or by tagging everyone on the other team. Only one flag can be carried at a time: the other is locked until it is dropped, and a dropped one stays where it fell. Nobody comes back before the next round, and the first team to win five has won. `server.rounds` in `configs/defaults.json` has the numbers.
 
 | Arena | Point A | Point B |
 |---|---|---|
@@ -86,6 +86,9 @@ Four arenas have two flags and two capture points, and are played in rounds. Eit
 | `carousel` | Around a pillar in a round hall with six doors | The hall with a gallery |
 | `bearpit` | At the bottom of a pit, one jump down from a balcony | The round hall |
 | `stockyard` | The yard | The pit |
+| `wormhole` | A ring of columns, with a stage on either side | The hall with a gallery |
+
+Beside each flag in `wormhole` is a portal to the hall at the other end. It saves a third of the way, but it is no secret where you come out.
 
 Green rings are launch pads, and columns of light are portals: step in, and you come out of the one in the same colour. Falling off the arena counts as being tagged, and a flag that falls goes back to its stand.
 
