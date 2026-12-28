@@ -1,0 +1,151 @@
+package ctf.lasertag.core
+
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.File
+import java.net.ServerSocket
+import kotlin.concurrent.thread
+
+class GameTest {
+    private val game = File(System.getProperty("game"))
+
+    private fun flat(points: String = "") = Arena.parse(
+        """{"bounds": [40, 40], "red_base": [-15, 0, 0], "blue_base": [15, 0, 0], $points
+            "blocks": [{"pos": [0, 0, -0.5], "size": [40, 40, 1]}, {"op": "subtract", "box_type": 2, "children": [
+              {"pos": [0, 5, 1], "size": [6, 2, 2]}, {"pos": [0, 5, 1], "size": [2, 2, 2]}]}]}""",
+    )
+
+    private fun player(pid: Int, team: Int, x: Double, alive: Boolean = true) =
+        """{"pid": $pid, "name": "p$pid", "team": $team, "x": $x, "y": 0, "z": 0.9, "alive": $alive, "yaw": 350, "pitch": 0, "shots": 20, "new_field": [1]}"""
+
+    private fun snapshot(time: Double, players: String, more: String = "") =
+        Snapshot.parse(Json.parseObject("""{"type": "state", "time": $time, "players": [$players] $more}"""))
+
+    @Test fun jsonFromPython() {
+        val m = Json.parseObject("""{"a": [1, -2.5e-3, NaN, -Infinity, null, true], "b\u00e9\n": "\ud83e\udd16\"", "c": {}}""")
+        assertEquals(listOf(1.0, -0.0025, Double.NaN, Double.NEGATIVE_INFINITY, null, true), m["a"])
+        assertEquals("🤖\"", m["bé\n"])
+        assertEquals(m["b\u00e9\n"], Json.parse(Json.write(m["bé\n"])))
+        for (bad in listOf("{", "[1,]", "{\"a\" 1}", "1 2", "\"abc", "", "nul", "[".repeat(5000)))
+            assertThrows(bad, Json.Bad::class.java) { Json.parse(bad) }
+    }
+
+    @Test fun arenasWithOneSeveralOrNoCapturePoints() {
+        assertEquals(0, flat().capturePoints.size)
+        assertEquals(1, flat().flagStands.size)
+        assertEquals(listOf(Vec(0.0, 9.0, 0.0)), flat("\"capture_point\": [0, 9, 0],").capturePoints)
+        val two = flat("\"flag_stands\": [[0, 3, 0], [0, -3, 0]], \"capture_points\": [[0, 9, 0], [0, -9, 0]],")
+        assertEquals(2, two.flagStands.size)
+        assertEquals(2, two.capturePoints.size)
+        assertEquals(2, two.blocks.type(-3, 5, 0))
+        assertFalse(two.blocks.solid(0, 5, 0))
+    }
+
+    @Test fun roundsInWords() {
+        val s = snapshot(1.0, player(1, 0, 0.0), """, "flags": [{"team": 2, "carried_by": 1, "back_in": 0}, {"team": 3, "x": 4}], "winner": null,
+            "rounds": {"enabled": true, "round": 3, "phase": "live", "seconds": 71.6, "capture": {"team": 1, "seconds": 2.51, "of": 5, "point": 1},
+            "alive": {"0": 2, "1": 4}, "to_win": 5, "wins": {"0": 1, "1": 2}, "result": null}, "you": null""")
+        assertEquals(listOf(2, 3), s.flags.map { it.key })
+        assertEquals(listOf("BLUE IS CAPTURING AT B", "2.5") to 1, Words.banner(s, 2))
+        assertEquals(listOf("BLUE IS CAPTURING", "2.5") to 1, Words.banner(s, 1))
+        assertEquals("1:11", Words.clock(s).first)
+        assertNull(s.you)
+        val over = snapshot(1.0, "", """, "rounds": {"round": 3, "phase": "over", "seconds": 2, "wins": {"0": 2, "1": 2}, "result": {"team": null, "why": "time"}}""")
+        assertEquals(listOf("DRAW", "Time ran out   2 : 2") to null, Words.banner(over, 2))
+    }
+
+    @Test fun grenades() {
+        val news = NewExplosions()
+        fun heard(list: String) = news.of(snapshot(1.0, "", """, "explosions": $list""").explosions).size
+        assertEquals(listOf(1, 0, 1, 0), listOf("""[{"id": 4, "x": 1}]""", """[{"id": 4, "x": 1}]""", """[{"id": 4}, {"id": 5}]""", "[]").map(::heard))
+        assertEquals(listOf(1, 1), List(2) { heard("""[{"x": 1, "y": 2, "z": 3}]""") })  // older servers
+        val me = snapshot(1.0, """{"pid": 1, "team": 0, "grenades": 0, "grenade_in": 3.4}""").player(1)!!
+        assertEquals(0 to 3.4, me.grenades to me.grenadeIn)
+        assertNull(snapshot(1.0, player(1, 0, 0.0)).player(1)!!.grenades)
+    }
+
+    @Test fun timelineStaysJustBehindEvenIfUpdatesAreLate() {
+        val random = java.util.Random(4)
+        val line = Timeline()
+        var next = 0; var now = 0.0
+        val arrivals = generateSequence(0) { it + 1 }.take(900).map { (it / 30.0 + 0.08 + 0.05 * random.nextDouble()) to 1000.0 + it / 30.0 }.toList().sortedBy { it.first }
+        var stalls = 0; var frames = 0; var last = 0.0
+        while (next < arrivals.size) {
+            now += 1 / 90.0
+            while (next < arrivals.size && arrivals[next].first <= now) { line.add(snapshot(arrivals[next].second, ""), now); next++ }
+            line.advance(now, 1 / 90.0)
+            if (now > 2.0) {
+                frames++
+                if (line.time - last < 0.5 / 90.0) stalls++
+                assertTrue("goes backwards", line.time >= last)
+                assertTrue("too far behind: ${1000 + now - line.time}", 1000 + now - line.time < 0.3)
+            }
+            last = line.time
+        }
+        assertTrue("$stalls of $frames frames stood still", stalls < frames / 50)
+    }
+
+    @Test fun watchesTeammatesInTurn() {
+        val w = Watching()
+        val s = snapshot(1.0, listOf(player(1, 0, 0.0, false), player(2, 0, 1.0), player(3, 1, 2.0), player(4, 0, 3.0)).joinToString())
+        val me = s.player(1)!!
+        w.update(10.0, me, s.players, false); assertNull(w.pid)
+        w.update(11.5, me, s.players, false); assertEquals(2, w.pid)
+        w.update(11.6, me, s.players, true); assertEquals(4, w.pid)
+        w.update(11.7, me, s.players, true); assertEquals(4, w.pid)
+        w.update(11.8, me, s.players, false); w.update(11.9, me, s.players, true); assertEquals(2, w.pid)
+    }
+
+    @Test fun edgesOfTheMeshAreClosed() {
+        val look = Look(game.resolve("configs/defaults.json").readText())
+        val arena = flat()
+        val mesh = BlockMesh(arena.blocks, look.blocks)
+        assertEquals(mesh.faceCount * 6, mesh.chunks.sumOf { it.indexCount })
+        assertEquals(mesh.faceCount * 4 * BlockMesh.STRIDE, mesh.vertices.limit())
+        // Around every corner of every triangle, the sides must face outwards: the volume is then that of the blocks.
+        fun at(i: Int) = mesh.indices.get(i).let { n -> Vec(mesh.vertices.getShort(16 * n).toDouble(), mesh.vertices.getShort(16 * n + 2).toDouble(), mesh.vertices.getShort(16 * n + 4).toDouble()) }
+        var volume = 0.0
+        for (i in 0 until mesh.indices.limit() step 3) {
+            val a = at(i); val b = at(i + 1); val c = at(i + 2)
+            volume += (a.x * (b.y * c.z - b.z * c.y) + a.y * (b.z * c.x - b.x * c.z) + a.z * (b.x * c.y - b.y * c.x)) / 6
+        }
+        assertEquals(arena.blocks.count.toDouble(), volume, 1e-6)
+        assertTrue(Trim.build(arena, Theme.load(game.resolve("configs/themes.json").readText(), "night")).corners > 0)
+    }
+
+    @Test fun joinsAgainAfterTheConnectionIsLost() {
+        ServerSocket(0).use { server ->
+            var hellos = 0
+            thread(isDaemon = true) {
+                while (true) server.accept().use { s ->
+                    val hello = Json.parseObject(s.getInputStream().bufferedReader().readLine())
+                    val out = s.getOutputStream()
+                    if (hello["type"] == "info") { out.write("{\"type\": \"info\", \"map\": \"flat\"}\n".toByteArray()); return@use }
+                    hellos++
+                    out.write("{\"type\": \"welcome\", \"pid\": $hellos, \"team\": 1, \"gameplay\": {\"player_height\": 1.8}}\n".toByteArray())
+                    out.write("{\"type\": \"state\", \"time\": 5, \"players\": []}\n".toByteArray())
+                    Thread.sleep(300)
+                }
+            }
+            val text = game.resolve("configs/maps/reactor.json").readText()
+            val client = GameClient("127.0.0.1", server.localPort, "me") { if (it == "flat") Arena.parse(text) else null }
+            client.start()
+            val end = seconds() + 15
+            while (seconds() < end && client.session?.pid != 2) Thread.sleep(20)
+            assertEquals(2, client.session?.pid)
+            client.leave()
+            Thread.sleep(200)
+            assertEquals(Status.Left, client.status)
+        }
+    }
+
+    @Test fun saysWhyItCannotPlay() {
+        val free = ServerSocket(0).use { it.localPort }
+        val client = GameClient("127.0.0.1", free, "me") { null }
+        client.start()
+        val end = seconds() + 10
+        while (seconds() < end && client.status !is Status.Lost) Thread.sleep(20)
+        assertEquals("Cannot reach the server", (client.status as Status.Lost).why)
+        client.leave()
+    }
+}
