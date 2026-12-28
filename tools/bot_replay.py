@@ -178,7 +178,7 @@ class Recorder:
             "options": [[name, round(score)] for name, score in brain.last_candidates],
             "role": brain._squad_role.name if brain._squad_role else "",
             "state": brain._micro_state,
-            "order": str(brain.order) if brain.order is not None else "",
+            "order": brain._ground.tell(brain.order) if brain.order is not None else "",
             "sees": sorted(p.pid for p in brain.last_visible),
         }
         if not plans or plans[-1][1] != plan:

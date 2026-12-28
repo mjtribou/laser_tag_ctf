@@ -232,6 +232,7 @@ class LaserTagServer:
         self._post_physics_systems = [sys for sys in systems.post_physics if sys is not None]
 
         self._init_flag_entities()
+        self.commander_desk: Optional[CommanderDesk] = None  # the mode is first
         self.game_mode.setup()
         bot_cfg = server_cfg.get("bot", {})
         self.commander_desk = CommanderDesk(self, bot_cfg.get("commanders") if self.game_mode.uses_commanders else None)
@@ -448,12 +449,13 @@ class LaserTagServer:
 
     def _find_safe_spawn_near(self, base: Tuple[float, float, float], tries: int = 30) -> Tuple[float, float, float]:
         bx, by, bz = base
+        inward = bx - math.copysign(0.01, bx)  # or a base on the edge of a cell is a metre further out for blue
         spots = []
         for x in range(-SPAWN_RADIUS, SPAWN_RADIUS + 1):
             for y in range(-SPAWN_RADIUS, SPAWN_RADIUS + 1):
                 if x * x + y * y > SPAWN_RADIUS**2:
                     continue
-                cell = self.nav.cell_at((bx + x, by + y, bz))
+                cell = self.nav.cell_at((inward + x, by + y, bz))
                 spots.extend((cell[0], cell[1], z) for z in (cell[2], cell[2] + 1) if self.nav.is_open_floor(cell[:2], z))
         if spots:
             x, y, z = self.nav.point(random.choice(spots))
@@ -1258,6 +1260,11 @@ class LaserTagServer:
                 for name in free[:per_team - len(members)]:
                     self.add_player(name=name, is_bot=True, team=team)
 
+    def _bot_rank(self, pid: int, blue_first: bool) -> Tuple[int, int]:
+        """Return a bot's number within its team, and then which team goes first."""
+        team = self.gs.players[pid].team
+        return sum(other < pid and self.gs.players[other].team == team for other in self.bot_brains), team if not blue_first else -team
+
     def _update_bots(self):
         THINK_HZ = 10.0
         THINK_DT = 1.0 / THINK_HZ
@@ -1307,11 +1314,13 @@ class LaserTagServer:
                 if hasattr(brain, "set_squad_role"):
                     brain.set_squad_role(role, nav_idx)
 
-        for pid, brain in list(self.bot_brains.items()):
-            # Initialize per-brain cadence with deterministic jitter by pid
+        # Whoever comes first gets to look for a way first, so it is up to chance which team that is.
+        blue_first = random.random() < 0.5
+        for pid, brain in sorted(self.bot_brains.items(), key=lambda b: self._bot_rank(b[0], blue_first)):
+            # Spread their thinking out, but alike for both teams
             nxt = getattr(brain, "_next_think_t", None)
             if nxt is None:
-                jitter = ((pid % 10) / 10.0) * THINK_DT  # spread inside a slice
+                jitter = (self._bot_rank(pid, False)[0] % 5) / 5.0 * THINK_DT
                 brain._next_think_t = tnow + jitter
                 # seed a benign last input so bots stay idle until first think
                 brain._last_inputs = {

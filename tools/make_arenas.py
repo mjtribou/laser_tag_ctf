@@ -578,8 +578,9 @@ def crossroads() -> Arena:
     for y0, y1 in ((-8, -4), (-1, 3), (6, 10)):
         a.box(-44, -43, y0, y1, 0, 3, None)
     a.box(-27, -26, -4, 5, 0, 4, PANEL)
-    a.box(-20, -17, 4, 5, 0, 2, CRATE)
-    a.box(-20, -18, -7, -5, 0, 2, CRATE)
+    a.box(-20, -19, 3, 11, 0, 3, TECH)
+    a.box(-16, -15, -10, -3, 0, 3, PANEL)
+    a.box(-22, -20, -7, -5, 0, 2, CRATE)
     a.box(-35, -33, 3, 5, 0, 2, CRATE)
     a.box(-38, -36, -6, -4, 0, 1, CRATE)
     # The crossing: a tower to look down from, reached by pads that everyone can see
@@ -597,15 +598,16 @@ def crossroads() -> Arena:
     a.box(-7, -5, 42, 45, 0, 2, CRATE)
     a.box(-6, -2, 52, 53, 0, 3, PANEL)
     a.box(-22, -20, 41, 43, 0, 2, CRATE)
-    a.box(-34, -32, 24, 26, 0, 2, CRATE)
+    a.box(-36, -32, 29, 30, 0, 3, PANEL)  # the alley bends round these
+    a.box(-34, -30, 21, 22, 0, 3, PANEL)
     # To the capture point
     a.box(-9, -4, -20, -19, 0, 3, PANEL)
-    a.box(-2, 2, -26, -25, 0, 4, TECH)
-    a.box(-9, -8, -34, -32, 0, 3, CRATE)
+    a.box(-5, 5, -27, -26, 0, 4, TECH)
+    a.box(-16, -5, -37, -36, 0, 4, PANEL)  # the front way in is between these
     # Its hall: open in front, a door on each side, and a gallery at the back
     a.disc(0, -48, 0, 3.6, 0, 1, TECH)
     a.box(-9, -7, -46, -43, 0, 2, CRATE)
-    a.box(-4, -2, -41, -39, 0, 2, CRATE)
+    a.box(-6, -4, -42, -40, 0, 2, CRATE)
     a.box(-12, -8, -53, -52, 0, 3, PANEL)
     a.box(-16, 0, -58, -55, 2, 3, FLOOR)
     a.box(-11, -10, -56, -55, 0, 2, TECH)
@@ -614,7 +616,8 @@ def crossroads() -> Arena:
     a.box(-3, 0, -56, -55, 3, 4, CRATE)
     a.stairs(-16, -51, 0, -1, 3, 0, 2)
     a.box(-28, -26, -45, -43, 0, 2, CRATE)
-    a.box(-34, -32, -28, -26, 0, 2, CRATE)
+    a.box(-36, -32, -30, -29, 0, 3, PANEL)
+    a.box(-34, -30, -21, -20, 0, 3, PANEL)
     return a
 
 

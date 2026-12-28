@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from typing import Any, Dict, Optional, Set, TYPE_CHECKING
 
+from game.bot_ai import forget_all_enemies
 from game.constants import CAPTURE_POINT_RADIUS, TEAM_BLUE, TEAM_NEUTRAL, TEAM_RED
 
 from .base import GameMode
@@ -22,6 +23,8 @@ class CapturePointMode(GameMode):
     if the last of both teams go at the same moment. ``team_captures`` counts
     rounds won.
     """
+
+    uses_commanders = True
 
     def __init__(self, server, cfg: Dict[str, Any]) -> None:
         super().__init__(server, cfg)
@@ -59,6 +62,9 @@ class CapturePointMode(GameMode):
             flag.x, flag.y, flag.z = self.server._flag_home_pos(flag)
         for pid in list(self.server.gs.players):
             self.respawn_player(pid)
+        forget_all_enemies()
+        if self.server.commander_desk is not None:
+            self.server.commander_desk.new_round()
 
     def pre_tick(self, now_t: float) -> None:
         if self.server.match_over or now_t < self.ends_at:

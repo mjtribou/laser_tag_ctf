@@ -7,6 +7,8 @@ from typing import Any, Callable, Dict, List, Mapping, Optional
 from game.constants import TEAM_BLUE, TEAM_RED
 
 from .orders import Ground, Order, turns
+from .point_ground import PointGround
+from .point_scripted import POINT_PERSONALITIES, PointCommander
 from .policy import PolicyCommander, learned, load
 from .scripted import PERSONALITIES, ScriptedCommander
 from .situation import Commander, Situation, look
@@ -19,10 +21,14 @@ NOBODY = ("", "none", None)  # every bot for itself
 Watcher = Callable[[Situation, Commander, Mapping[int, Order]], None]
 
 
-def make_commander(name: str, seed: Optional[float] = None) -> Commander:
-    """Return a commander by name, whatever the case. "random" picks any, "scripted" and "learned" any of those."""
-    known = {n.lower(): p for n, p in PERSONALITIES.items()}
-    trained = {n.lower(): p for n, p in learned().items()}
+def make_commander(name: str, seed: Optional[float] = None, rounds: bool = False) -> Commander:
+    """Return a commander by name, whatever the case. "random" picks any, "scripted" and "learned" any of those.
+
+    ``rounds`` is for arenas with a capture point, which have commanders of their own.
+    """
+    people, files = (POINT_PERSONALITIES, {}) if rounds else (PERSONALITIES, learned())
+    known = {n.lower(): p for n, p in people.items()}
+    trained = {n.lower(): p for n, p in files.items()}
     key = str(name).lower()
     if key in ("random", "scripted", "learned"):
         choices = [*(known if key != "learned" else ()), *(trained if key != "scripted" else ())]
@@ -31,13 +37,14 @@ def make_commander(name: str, seed: Optional[float] = None) -> Commander:
         weights, about = load(trained[key])
         return PolicyCommander(trained[key].stem, weights, seed, about.get("warmth", 1.0), about=about.get("about", ""))
     if key not in known:
-        raise ValueError(f"There is no commander '{name}'. Choose from: random, scripted, learned, none, {', '.join([*PERSONALITIES, *learned()])}")
-    return ScriptedCommander(known[key], seed)
+        raise ValueError(f"There is no commander '{name}'. Choose from: random, scripted, learned, none, {', '.join([*people, *files])}")
+    return (PointCommander if rounds else ScriptedCommander)(known[key], seed)
 
 
 class CommanderDesk:
     def __init__(self, server: Any, chosen: Optional[Mapping[str, Any]] = None) -> None:
         self._server = server
+        self._rounds = server.mapdata.capture_point is not None
         self._chosen = {team: (chosen or {}).get(side, "none") for team, side in SIDES.items()}
         self.commanders: Dict[int, Optional[Commander]] = {team: None for team in SIDES}
         self.orders: Dict[int, Dict[int, Order]] = {team: {} for team in SIDES}
@@ -53,19 +60,25 @@ class CommanderDesk:
     def new_match(self) -> None:
         """Pick commanders afresh. One given as an object, rather than a name, stays."""
         for team, choice in self._chosen.items():
-            commander = None if choice in NOBODY else make_commander(choice) if isinstance(choice, str) else choice
+            commander = None if choice in NOBODY else make_commander(choice, rounds=self._rounds) if isinstance(choice, str) else choice
             self.commanders[team], self.orders[team] = commander, {}
             self._next[team], self._last[team] = 0.0, -1e9
             if commander is not None:
                 commander.reset()
                 print(f"[commander] {SIDES[team]}: {commander.name}")
 
+    def new_round(self) -> None:
+        """Start with fresh orders, as soon as anyone looks."""
+        for team in SIDES:
+            self.orders[team], self._next[team], self._last[team] = {}, 0.0, -1e9
+
     @property
     def ground(self) -> Ground:
         if self._ground is None:
             m = self._server.mapdata
             cover = [n.pos for n in (m.nav_nodes or ()) if "cover" in getattr(n, "tags", ())]
-            self._ground = Ground(self._server.nav, m.red_base, m.blue_base, m.neutral_flag_stand, cover)
+            self._ground = PointGround(self._server.nav, m, cover) if self._rounds else Ground(
+                self._server.nav, m.red_base, m.blue_base, m.neutral_flag_stand, cover)
         return self._ground
 
     def due(self, team: int, now: float) -> bool:
@@ -118,5 +131,6 @@ class CommanderDesk:
         carrier = self._server.gs.players.get(flag.carried_by) if flag.carried_by is not None else None
         spot = (flag.x, flag.y, flag.z)
         if carrier is not None and carrier.team != team:
-            spot = believed_carrier_spot(team, carrier, self._server.nav, m.blue_base if team == TEAM_RED else m.red_base, now)
+            goal = m.capture_point or (m.blue_base if team == TEAM_RED else m.red_base)
+            spot = believed_carrier_spot(team, carrier, self._server.nav, goal, now)
         return look(self._server, team, self.ground, now, self.orders[team], sightings(team), spot, self.time_left)

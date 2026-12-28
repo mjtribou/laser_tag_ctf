@@ -132,9 +132,10 @@ class CombatSystem(System):
 
         now_t = self._now()
 
-        for entity, comps in self.world.query(
-            Position, Physics, PlayerInput, Weapon, Health, PlayerInfo
-        ):
+        ready = list(self.world.query(Position, Physics, PlayerInput, Weapon, Health, PlayerInfo))
+        # Two who shoot each other at the same moment both get their shot, whoever is first in the list.
+        standing = {entity for entity, comps in ready if comps[4].alive}
+        for entity, comps in ready:
             pos, phys, inputs, weapon, health, info = comps
 
             if weapon.shots_remaining <= 0 and now_t >= weapon.reload_end:
@@ -142,7 +143,7 @@ class CombatSystem(System):
 
             weapon.recoil_accum = recoil_after_time(self.gameplay_cfg, weapon.recoil_accum, dt)
 
-            if not health.alive:
+            if entity not in standing:
                 while inputs.shots:
                     self._drop_shot(inputs, weapon)
                 if inputs.grenade_charge and inputs.grenade_charge > 0.0:
