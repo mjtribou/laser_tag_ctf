@@ -34,6 +34,8 @@ class PlayerMover:
             return float(gameplay.get(name, default))
 
         self._solid, self._cube = solid, cube
+        self._last_spot: Optional[Tuple[float, float]] = None
+        self._last_columns: List[Tuple[int, int]] = []
         self.radius = setting("player_radius", 0.5)
         self.height = setting("player_height", 2.0)
         self._gravity = setting("gravity", 9.81)
@@ -130,6 +132,8 @@ class PlayerMover:
 
     def _columns(self, x: float, y: float) -> List[Tuple[int, int]]:
         """Return the grid columns the player stands in, wholly or partly."""
+        if (x, y) == self._last_spot:  # looking for walls and for the floor in the same place
+            return self._last_columns
         c, r = self._cube, self.radius - TINY
         out = []
         for i in range(math.floor((x - r) / c), math.floor((x + r) / c) + 1):
@@ -138,6 +142,7 @@ class PlayerMover:
                 dy = max(j * c - y, 0.0, y - (j + 1) * c)
                 if dx * dx + dy * dy < r * r:
                     out.append((i, j))
+        self._last_spot, self._last_columns = (x, y), out
         return out
 
     def _layers(self, feet: float) -> range:

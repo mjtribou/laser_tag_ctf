@@ -144,20 +144,23 @@ class SurfaceNav:
 
     def nearest(self, pos: Sequence[float], reach: int = 12) -> Optional[Cell]:
         """Return the standing place closest to ``pos``, counting height double."""
-        cx, cy = math.floor(pos[0] / self.cube), math.floor(pos[1] / self.cube)
+        c, columns = self.cube, self._columns
+        cx, cy = math.floor(pos[0] / c), math.floor(pos[1] / c)
         best, best_cost = None, math.inf
         for ring in range(reach + 1):
-            if best_cost <= (ring - 1) * self.cube:
+            if best_cost <= (ring - 1) * c:
                 break
             for x in range(cx - ring, cx + ring + 1):
                 edge = abs(x - cx) == ring
                 for y in range(cy - ring, cy + ring + 1) if edge else (cy - ring, cy + ring):
-                    for z in self._columns.get((x, y), ()):
-                        if (x, y, z) not in self._reachable or ((x, y, z) in self._special and ring):
-                            continue
-                        px, py, pz = self.point((x, y, z))
-                        cost = math.hypot(px - pos[0], py - pos[1]) + 2.0 * abs(pz - pos[2])
-                        if cost < best_cost:
+                    if (x, y) not in columns:
+                        continue
+                    away = math.hypot((x + 0.5) * c - pos[0], (y + 0.5) * c - pos[1])
+                    if away >= best_cost:
+                        continue
+                    for z in columns[x, y]:
+                        cost = away + 2.0 * abs(z * c - pos[2])
+                        if cost < best_cost and (x, y, z) in self._reachable and not (ring and (x, y, z) in self._special):
                             best, best_cost = (x, y, z), cost
         return best
 
