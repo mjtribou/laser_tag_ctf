@@ -1,0 +1,106 @@
+"""The arm blaster seen in first person."""
+import pytest
+from panda3d.core import ColorBlendAttrib, NodePath, loadPrcFileData
+
+from conftest import ROOT
+
+RED, BLUE = (0.9, 0.15, 0.1), (0.1, 0.3, 0.9)
+HERE = (0.0, 0.0, 0.0)
+FRAME = 1 / 60
+
+
+@pytest.fixture(scope="module")
+def robot():
+    from gltf import load_model
+    from panda3d.core import Filename
+
+    loadPrcFileData("", "window-type none")
+    return NodePath(load_model(Filename.fromOsSpecific(str(ROOT / "models" / "robot_textured.glb"))))
+
+
+@pytest.fixture
+def view(robot, monkeypatch):
+    monkeypatch.chdir(ROOT)
+    from render.robot_skin import RobotSkin
+    from render.view_model import BlasterView
+
+    view = BlasterView(NodePath("camera"), robot, RobotSkin())
+    view.paint(RED)
+    view.update(FRAME, 0.0, 0.0, HERE)
+    return view
+
+
+def _still(view, seconds):
+    for _ in range(round(seconds / FRAME)):
+        view.update(FRAME, 0.0, 0.0, HERE)
+
+
+def _flash(view):
+    return view.root.find("**/muzzle_flash")
+
+
+def test_the_muzzle_is_in_view_right_of_and_below_the_crosshair(view):
+    at = view._muzzle.getPos(view.root.getParent())
+    assert 0.4 < at.y < 1.0  # in front
+    assert 0.05 < at.x / at.y < 0.6 and -0.45 < at.z / at.y < -0.1
+
+
+def test_firing_kicks_back_and_up_then_settles(view):
+    rest, level = view.root.getPos(), view.root.getP()
+    view.fire()
+    view.update(FRAME, 0.0, 0.0, HERE)
+    assert view.root.getY() < rest.y - 0.02 and view.root.getP() > level + 2.0
+    _still(view, 0.6)
+    assert (view.root.getPos() - rest).length() < 0.001 and view.root.getP() == pytest.approx(level, abs=0.05)
+
+
+def test_holding_the_trigger_does_not_push_the_arm_out_of_view(view):
+    rest = view.root.getY()
+    for _ in range(50):
+        view.fire()
+        _still(view, 0.1)
+        assert rest - 0.08 < view.root.getY() <= rest + 1e-6
+
+
+def test_the_flash_is_brief_bright_and_at_the_muzzle(view):
+    assert _flash(view).isHidden()
+    view.fire()
+    view.update(FRAME, 0.0, 0.0, HERE)
+    flash = _flash(view)
+    assert not flash.isHidden()
+    assert (flash.getPos(view.root) - view._muzzle.getPos(view.root)).length() < 1e-5
+    assert flash.getAttrib(ColorBlendAttrib).getMode() == ColorBlendAttrib.MAdd
+    _still(view, 0.1)
+    assert flash.isHidden()
+
+
+def test_going_out_clears_the_kick_and_flash(view):
+    view.fire()
+    view.hide()
+    assert not view.visible
+    view.update(FRAME, 0.0, 0.0, HERE)
+    assert view.visible and _flash(view).isHidden()
+
+
+def test_turning_and_teleporting_only_nudge_it(view):
+    rest, heading = view.root.getPos(), view.root.getH()
+    view.update(FRAME, 170.0, 0.0, HERE)
+    view.update(FRAME, -170.0, 0.0, (50.0, 50.0, 0.0))  # 20 degrees on, and through a portal
+    assert 0.1 < abs(view.root.getH() - heading) < 4.0
+    assert (view.root.getPos() - rest).length() < 0.03
+
+
+def test_changing_team_repaints_it_once(view):
+    view.paint(BLUE)
+    assert view.root.findAllMatches("**/muzzle_flash").getNumPaths() == 1
+    before = _flash(view).node()
+    view.paint(BLUE)
+    assert _flash(view).node() == before
+
+
+def test_it_casts_no_shadow_but_is_drawn(view):
+    from render.arena_theme import SHADOW_CAMERAS
+
+    draw = view.root.node().getDrawControlMask()
+    assert draw.hasBitsInCommon(SHADOW_CAMERAS) and not view.root.node().getDrawShowMask().hasBitsInCommon(SHADOW_CAMERAS)
+    assert view.visible

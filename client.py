@@ -96,6 +96,7 @@ from render.arena_theme import apply_lighting, load_theme, make_glow, make_sky, 
 from render.block_textures import load_block_textures
 from render.hats import HatRack, choose_hat
 from render.robot_skin import RobotSkin
+from render.view_model import BlasterView
 from render.chunk_mesher import ChunkMesher
 
 # ========== Cosmetics Manager ==========
@@ -1007,6 +1008,8 @@ class PlayerRole(ClientRole):
         min_dt = 1.0 / max(1e-6, app.rapid_fire_rate)
         if fire_pressed and app.render_time >= app.reload_end and app.shots_left > 0 and (app.render_time - app.last_local_fire) >= min_dt:
             app._apply_recoil()
+            if app.blaster_view is not None:
+                app.blaster_view.fire()
             data["fire"] = True
             data["fire_t"] = app.render_time
             data["yaw"] = app.yaw + app.aim_yaw_offset
@@ -1230,7 +1233,12 @@ class GameApp(ShowBase):
         # player representations
         self.player_nodes = {}  # pid -> NodePath
         self.robot_parts = {}   # pid -> dict(root, model, base, body, head, shoulder_r, blaster)
-        self._local_robot_root = None  # hidden local player model root for anchors
+        self.blaster_view: Optional[BlasterView] = None  # your own arm, in first person
+        if not self.spectator:
+            try:
+                self.blaster_view = BlasterView(self.camera, self.robot_template, self.robot_skin)
+            except Exception as e:
+                print(f"[init] Could not make the first-person blaster: {e}")
         self._prev_pos = {}     # pid -> (x, y)
         self._last_base_h = {}  # pid -> float last computed base heading
         self.grenade_nodes = {}  # gid -> NodePath
@@ -2492,7 +2500,10 @@ class GameApp(ShowBase):
             # Try to replace start with the shooter's Blaster anchor if we can
             sx, sy, sz = sx_orig, sy_orig, sz_orig
             owner = b.get("owner")
-            if owner is not None:
+            if owner is not None and owner == self.client.pid:
+                if self.blaster_view is not None and self.blaster_view.visible:
+                    sx, sy, sz = self.blaster_view.muzzle(self.render)
+            elif owner is not None:
                 parts = self.robot_parts.get(owner)
                 if parts is not None:
                     blaster = parts.get("blaster")
@@ -2974,58 +2985,13 @@ class GameApp(ShowBase):
 
                 self.camera.setPos(cx, cy, cz)
 
-                # Ensure and update hidden local robot for anchor-based visuals
-                if self.robot_template is not None:
-                    try:
-                        if self._local_robot_root is None:
-                            # Create hidden root and copy model
-                            root = self.render.attachNewNode("local-robot-hidden")
-                            root.hide()
-                            model = self.robot_template.copyTo(root)
-                            # Z-offset like remote players
-                            if self._robot_bounds is not None:
-                                min_v, max_v = self._robot_bounds
-                                czm = 0.5 * (min_v.z + max_v.z)
-                                if abs(czm) > 1e-6:
-                                    model.setZ(-czm)
-                            else:
-                                ph = float(self.cfg.get("gameplay", {}).get("player_height", 2.0))
-                                model.setZ(-0.5 * ph)
-                            # Tint to team
-                            try:
-                                team_local = self.local_team if self.local_team is not None else self.client.team
-                                self.robot_skin.apply(model, self._get_flag_color(team_local))
-                            except Exception:
-                                pass
-                            # Cache parts
-                            def _part(np, name):
-                                try:
-                                    p = np.find(f"**/{name}")
-                                    return None if p.isEmpty() else p
-                                except Exception:
-                                    return None
-                            parts = {
-                                "root": root,
-                                "model": model,
-                                "base": _part(model, "Base"),
-                                "body": _part(model, "Body"),
-                                "head": _part(model, "Head"),
-                                "shoulder_r": _part(model, "Shoulder.R"),
-                                "blaster": _part(model, "Blaster"),
-                            }
-                            self.robot_parts[my_pid] = parts
-                            self._local_robot_root = root
-                        # Update pose for hidden robot
-                        parts = self.robot_parts.get(my_pid)
-                        if parts is not None:
-                            root = parts.get("root")
-                            if root is not None:
-                                root.setPos(px, py, pz)
-                                root.setHpr(self.yaw, 0.0, 0.0)
-                                # Animate subparts using snapshots and current view
-                                self._animate_robot_parts(my_pid, parts, self.yaw, self.pitch, 0.0, me0, me1, s0, s1, a, px, py)
-                    except Exception:
-                        pass
+                if self.blaster_view is not None:
+                    if (me1 or me0).get("alive", True):
+                        team = self.local_team if self.local_team is not None else self.client.team
+                        self.blaster_view.paint(self._get_flag_color(team))
+                        self.blaster_view.update(dt, self.yaw, self.pitch, (px, py, pz))
+                    else:
+                        self.blaster_view.hide()
 
         # draw recent beams from the current snapshots
         self._render_beams(s0, s1, a)
