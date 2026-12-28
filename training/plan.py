@@ -9,7 +9,7 @@ from .match import Setup
 # How often each arena comes up. The long ones are where commanders matter most.
 ARENAS = {"frontier": 3, "switchback": 3, "canyon": 3, "trench": 1, "reactor": 1, "skyline": 1, "pinball": 1}
 HELD_BACK = ("dockyard", "ziggurat", "warp_works")  # never trained on, to see how well it carries over
-SECONDS = 150.0
+SECONDS = 180.0
 
 
 def skills(dice: random.Random, uneven: float = 0.08) -> Dict[str, Any]:
