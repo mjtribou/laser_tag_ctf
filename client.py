@@ -78,7 +78,7 @@ from panda3d.core import loadPrcFileData
 from common.net import send_json, read_json, lan_discovery_broadcast, lan_discovery_query
 from server_browser_utils import (KNOWN_SERVERS_FILE, format_uptime, load_known_servers, save_known_servers)
 from game.constants import (
-    TEAM_RED, TEAM_BLUE, TEAM_NEUTRAL, PLAYER_HEIGHT, BASE_CAPTURE_RADIUS, CAPTURE_POINT_RADIUS, FLAG_CARRY_HEIGHT, FLAG_PICKUP_RADIUS,
+    TEAM_RED, TEAM_BLUE, TEAM_NEUTRAL, PLAYER_HEIGHT, BASE_CAPTURE_RADIUS, CAPTURE_POINT_RADIUS, POINT_NAMES, FLAG_CARRY_HEIGHT, FLAG_PICKUP_RADIUS,
 )
 from scoreboard import Scoreboard
 from render.watching import Watching, camera_behind
@@ -1217,8 +1217,8 @@ class GameApp(ShowBase):
 
 
         # Light columns that show each base from across the map
-        point = self.mapdata.capture_point
-        for base_pos, side in ((self.mapdata.red_base, "red"), (self.mapdata.blue_base, "blue"), *([(point, "point")] if point else [])):
+        points = self.mapdata.capture_points
+        for base_pos, side in ((self.mapdata.red_base, "red"), (self.mapdata.blue_base, "blue"), *((p, "point") for p in points)):
             beacon = self.loader.loadModel("models/box")
             beacon.setScale(2, 2, 6)
             beacon.setPos(base_pos[0] - 1, base_pos[1] - 1, base_pos[2] + 3)
@@ -1228,6 +1228,17 @@ class GameApp(ShowBase):
             beacon.setDepthWrite(False)
             beacon.reparentTo(self.render)
             make_glow(beacon)
+
+        for letter, point in zip(POINT_NAMES, points):
+            sign = TextNode(f"point-{letter}")
+            sign.setText(letter)
+            sign.setAlign(TextNode.ACenter)
+            sign_np = self.render.attachNewNode(sign)
+            sign_np.setPos(point[0], point[1], point[2] + 7.0)
+            sign_np.setScale(3.0)
+            sign_np.setColor(*self.theme["trim"]["point"], 1.0)
+            sign_np.setBillboardPointEye()
+            make_glow(sign_np)
 
         self.arena_props = ArenaProps(self.render, self.mapdata)
 
@@ -1627,8 +1638,8 @@ class GameApp(ShowBase):
             cube_size,
             self.theme,
             rings=(
-                (self.mapdata.neutral_flag_stand, FLAG_PICKUP_RADIUS, "neutral"),
-                *([(self.mapdata.capture_point, CAPTURE_POINT_RADIUS, "point")] if self.mapdata.capture_point else
+                *((stand, FLAG_PICKUP_RADIUS, "neutral") for stand in self.mapdata.flag_stands or [self.mapdata.neutral_flag_stand]),
+                *([(p, CAPTURE_POINT_RADIUS, "point") for p in self.mapdata.capture_points] or
                   [(self.mapdata.red_base, BASE_CAPTURE_RADIUS, "red"), (self.mapdata.blue_base, BASE_CAPTURE_RADIUS, "blue")]),
             ),
         )
@@ -2396,7 +2407,7 @@ class GameApp(ShowBase):
             return f"{title}\n{how}   {wins[TEAM_RED]} : {wins[TEAM_BLUE]}", winner
         capture = rounds.get("capture")
         if capture:
-            return f"{side[capture['team']]} IS CAPTURING\n{capture['seconds']:.1f}", capture["team"]
+            return f"{side[capture['team']]} IS CAPTURING AT {POINT_NAMES[capture['point']]}\n{capture['seconds']:.1f}", capture["team"]
         return "", None
 
     def _apply_recoil(self):
@@ -2587,6 +2598,7 @@ class GameApp(ShowBase):
         f0 = {f.get("team"): f for f in (s0.get("flags", []) if s0 else [])}
         f1 = {f.get("team"): f for f in (s1.get("flags", []) if s1 else [])}
         teams = {team for team in set(f0.keys()) | set(f1.keys()) if team is not None}
+        carried = {team for team, f in f1.items() if f.get("carried_by") is not None}
 
         for team in list(self.flag_nodes.keys()):
             if team not in teams:
@@ -2626,8 +2638,8 @@ class GameApp(ShowBase):
                 self.flag_nodes[team] = root
 
             root.setPos(x, y, z)
-            # After a capture it is away for a while; its place shows as a ghost
-            away = float((a1 or a0).get("back_in", 0.0)) > 0.0
+            # After a capture it is away for a while, and while another is carried it is locked. Then it shows as a ghost.
+            away = float((a1 or a0).get("back_in", 0.0)) > 0.0 or (bool(carried) and team not in carried)
             root.setTransparency(TransparencyAttrib.MAlpha if away else TransparencyAttrib.MNone)
             root.setAlphaScale(0.18 if away else 1.0)
 
@@ -3039,7 +3051,7 @@ class GameApp(ShowBase):
                 elif evt == 'round_start':
                     parts = [f"Round {ev.get('round')}: go!"]
                 elif evt == 'capturing':
-                    parts = [(name, team), " is on the capture point!"]
+                    parts = [(name, team), f" is on point {POINT_NAMES[ev.get('point') or 0]}!"]
                 elif evt in ('round_win', 'round_draw'):
                     continue  # the banner says so
                 else:

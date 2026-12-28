@@ -217,7 +217,9 @@ def make_trim(
         )
     steps = 48
     for (cx, cy, cz), radius, side in rings:
-        z = ground_height(solid, cube, cx, cy, cz) + gap
+        # There may be a pillar in the middle, so look around it as well.
+        around = [(0.0, 0.0), *((0.6 * radius * dx, 0.6 * radius * dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))]
+        z = min(ground_height(solid, cube, cx + dx, cy + dy, cz) for dx, dy in around) + gap
         for inner, outer in ((radius - 0.12, radius), (radius + 0.18, radius + 0.23)):
             for i in range(steps):
                 (c0, s0), (c1, s1) = (

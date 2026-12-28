@@ -78,6 +78,15 @@ Start the server with `python server.py --map skyline` to choose one. Players' g
 | `canyon` | The flag stands on a rock in a canyon. The bridge to it is short and very public |
 | `dockyard` | Rows of containers, with more ways through than anyone can watch |
 
+Four arenas have two flags and two capture points, and are played in rounds. Either team can take either flag, and wins the round by holding it at point A or B for five seconds, or by tagging everyone on the other team. Only one flag can be carried at a time: the other is locked until it is dropped, and a dropped one stays where it fell. Nobody comes back before the next round, and the first team to win five has won. `server.rounds` in `configs/defaults.json` has the numbers.
+
+| Arena | Point A | Point B |
+|---|---|---|
+| `crossroads` | A hall with a gallery | A yard full of containers |
+| `carousel` | Around a pillar in a round hall with six doors | The hall with a gallery |
+| `bearpit` | At the bottom of a pit, one jump down from a balcony | The round hall |
+| `stockyard` | The yard | The pit |
+
 Green rings are launch pads, and columns of light are portals: step in, and you come out of the one in the same colour. Falling off the arena counts as being tagged, and a flag that falls goes back to its stand.
 
 After a capture, the flag is away for as long as it takes to run from a base to the middle, so that the team that scored can be there when it returns. `server.flag_rest_seconds` in `configs/defaults.json` sets a fixed time instead.

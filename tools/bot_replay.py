@@ -43,7 +43,7 @@ from game.constants import TEAM_BLUE, TEAM_RED
 TICK_HZ = 60
 FRAME_TICKS = 4  # record 15 frames per second
 TEAMS = {"red": TEAM_RED, "blue": TEAM_BLUE}
-FORMAT = 2  # raise this and the page's when replays change in a way that older pages cannot show
+FORMAT = 3  # raise this and the page's when replays change in a way that older pages cannot show
 SUMMARY = "//replay "
 STAND_HEIGHT = 0.95  # from the floor to a player's centre
 
@@ -107,7 +107,7 @@ class Recorder:
     def __init__(self, server, start: float) -> None:
         self.server, self.start = server, start
         self.players: Dict[int, Dict[str, Any]] = {}
-        self.flags: List[Any] = []
+        self.flags: List[List[Any]] = [[] for _ in server.gs.flags]  # frame by frame, for each flag
         self.shots: List[Any] = []
         self.effects: List[Any] = []
         self.commanders: Dict[int, Dict[str, Any]] = {}
@@ -117,7 +117,7 @@ class Recorder:
         self._last_shot = start - 1.0
         self._carrier = {t: f.carried_by for t, f in server.gs.flags.items()}
         # In modes with rounds: every phase as [when, round, phase, red's rounds, blue's rounds], and who was on the
-        # capture point as [when, team, or None for nobody].
+        # capture point as [when, team, which point], or [when, None, None] for nobody.
         self.rounds: List[Any] = []
         self.capturing: List[Any] = []
 
@@ -153,12 +153,12 @@ class Recorder:
             if state["phase"] in ("over", "complete"):
                 team, why = mode.result["team"], mode.result["why"]
                 if why == "capture":
-                    self._event(when, "capture", self._carrier[next(iter(self._carrier))])
+                    self._event(when, "capture", mode.holder)
                 self.counts["rounds"] += 1
                 self.events.append([when, "round", None, None, team, why])
-        team = state["capture"]["team"] if state["capture"] else None
-        if team != (self.capturing[-1][1] if self.capturing else None):
-            self.capturing.append([when, team])
+        now_ = [state["capture"]["team"], state["capture"]["point"]] if state["capture"] else [None, None]
+        if now_ != (self.capturing[-1][1:] if self.capturing else [None, None]):
+            self.capturing.append([when, *now_])
 
     def tagged(self, t: float, victim: int, attacker: Optional[int]) -> None:
         self._event(round(t - self.start, 2), "fall" if attacker is None else "tag", attacker, victim)
@@ -176,9 +176,9 @@ class Recorder:
             brain = self.server.bot_brains.get(pid)
             if brain is not None and p.alive and getattr(brain, "last_decision", None) is not None:
                 self._plan(track["plans"], brain)
-        flag = next(iter(self.server.gs.flags.values()))
-        away = max(0.0, flag.away_until - time.time())
-        self.flags.append([round(flag.x, 2), round(flag.y, 2), flag.carried_by, *([round(away, 1)] if away else [])])
+        for flag, track in zip(self.server.gs.flags.values(), self.flags):
+            away = max(0.0, flag.away_until - time.time())
+            track.append([round(flag.x, 2), round(flag.y, 2), flag.carried_by, *([round(away, 1)] if away else [])])
         for team, commander in self.server.commander_desk.commanders.items():
             if commander is not None:
                 told = self.commanders.setdefault(team, {"name": commander.name, "about": _about(commander), "plans": []})
@@ -276,11 +276,11 @@ def record(
         "fov": cfg["server"]["bot"]["fov_deg"][0],
         "frames": recorder.frames,
         "map": {**heights, "bases": [m.red_base[:2], m.blue_base[:2]],
-                "point": list(m.capture_point[:2]) if m.capture_point else None,
+                "points": [p[:2] for p in m.capture_points],
                 "pads": [pad.pos[:2] for pad in m.pads], "portals": [[p.a[:2], p.b[:2]] for p in m.portals]},
         "nav": [[round(v, 1) for v in n.pos[:2]] for n in (m.nav_nodes or ())],
         "players": recorder.players,
-        "flag": recorder.flags,
+        "flags": recorder.flags,
         "shots": recorder.shots,
         "effects": recorder.effects,
         "events": recorder.events,

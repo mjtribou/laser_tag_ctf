@@ -4,7 +4,7 @@ from __future__ import annotations
 import time
 from typing import Any, Dict, Optional, Set, TYPE_CHECKING
 
-from game.bot_ai import forget_all_enemies
+from game.bot_ai import forget_all_enemies, report_carrier
 from game.constants import CAPTURE_POINT_RADIUS, TEAM_BLUE, TEAM_NEUTRAL, TEAM_RED
 
 from .base import GameMode
@@ -40,6 +40,7 @@ class CapturePointMode(GameMode):
         self.result: Optional[Dict[str, Any]] = None  # of the last round: team, None for a draw, and why
         self.holder: Optional[int] = None  # who is capturing
         self.held = 0.0  # seconds so far
+        self.at: Optional[int] = None  # which capture point that is, from 0
         self._playing: Set[int] = set()  # teams that had anyone when the round went live
 
     # ---------- Rounds ----------
@@ -56,7 +57,7 @@ class CapturePointMode(GameMode):
         """Put everyone back at their base, where they wait for the start."""
         self.round += 1
         self.phase, self.ends_at = "ready", time.time() + self.ready_seconds
-        self.holder, self.held = None, 0.0
+        self.holder, self.held, self.at = None, 0.0, None
         for flag in self.server.gs.flags.values():
             flag.carried_by, flag.at_base, flag.dropped_at_time = None, True, 0.0
             flag.x, flag.y, flag.z = self.server._flag_home_pos(flag)
@@ -105,18 +106,22 @@ class CapturePointMode(GameMode):
     # ---------- The capture point ----------
     def after_flag_interactions(self, dt: float) -> None:
         carrier = next((self.server.gs.players.get(f.carried_by) for f in self.server.gs.flags.values() if f.carried_by is not None), None)
-        point = self.server.mapdata.capture_point
-        there = carrier is not None and carrier.alive and self.server.within_reach(carrier, point, CAPTURE_POINT_RADIUS)
-        if self.phase != "live" or not there:
-            self.holder, self.held = None, 0.0
+        at = None
+        if carrier is not None and carrier.alive and self.phase == "live":
+            points = self.server.mapdata.capture_points
+            at = next((i for i, p in enumerate(points) if self.server.within_reach(carrier, p, CAPTURE_POINT_RADIUS)), None)
+        if at is None:
+            self.holder, self.held, self.at = None, 0.0, None
             return
-        if carrier.pid != self.holder:
-            self.holder, self.held = carrier.pid, 0.0
-            self._tell("capturing", actor=carrier.pid, actor_name=carrier.name)
+        if (carrier.pid, at) != (self.holder, self.at):
+            self.holder, self.held, self.at = carrier.pid, 0.0, at
+            self._tell("capturing", actor=carrier.pid, actor_name=carrier.name, point=at)
         self.held += dt
+        report_carrier(TEAM_BLUE if carrier.team == TEAM_RED else TEAM_RED, carrier, time.time())  # everyone is told
 
     def handle_flag_touch(self, player: "PlayerView", team_flag: int, flag: "FlagView") -> bool:
-        return self.phase != "live"  # nobody can take it now
+        # Only one can be carried at a time. The others are locked until it is dropped.
+        return self.phase != "live" or any(f.carried_by is not None for f in self.server.gs.flags.values())
 
     def flag_return_seconds(self) -> Optional[float]:
         return None  # it stays where it falls
@@ -147,7 +152,7 @@ class CapturePointMode(GameMode):
             "phase": self.phase,
             "seconds": max(0.0, self.ends_at - now_t) if self.phase != "complete" else 0.0,
             "capture": None if self.holder is None else {
-                "team": players[self.holder].team, "seconds": max(0.0, self.hold_seconds - self.held), "of": self.hold_seconds,
+                "team": players[self.holder].team, "seconds": max(0.0, self.hold_seconds - self.held), "of": self.hold_seconds, "point": self.at,
             },
             "alive": {team: sum(p.alive for p in players.values() if p.team == team) for team in TEAMS},
             "to_win": self.to_win,

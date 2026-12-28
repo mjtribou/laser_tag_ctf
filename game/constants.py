@@ -16,6 +16,7 @@ FLAG_CARRY_HEIGHT = 0.8
 PAD_RADIUS = 0.7
 PORTAL_RADIUS = 0.7
 BASE_CAPTURE_RADIUS = 2.0
+POINT_NAMES = "AB"  # of the capture points, in the order that arenas list them
 CAPTURE_POINT_RADIUS = 3.0
 
 WORLD_FLOOR_Y = 0.0

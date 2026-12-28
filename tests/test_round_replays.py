@@ -28,6 +28,6 @@ def test_putting_the_flag_back_is_not_a_capture(replay):
     assert replay["counts"].get("capture", 0) == captures
 
 
-def test_the_capture_point_is_on_the_map(replay):
-    assert replay["map"]["point"] == [0, -48]
+def test_the_capture_points_are_on_the_map(replay):
+    assert replay["map"]["points"] == [(0, 48), (0, -48)] and len(replay["flags"]) == 2
     assert all("Place" not in plan["order"] and plan["order"] for p in replay["players"].values() for _, plan in p["plans"][5:])

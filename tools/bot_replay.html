@@ -84,7 +84,7 @@ footer button, footer select { background:#2a2f42; border:1px solid var(--line);
   <button id="open-side" class="small" aria-expanded="false">Players</button>
 </footer>
 <script>
-const FORMAT = 2;  // the newest kind of replay this page understands; keep in step with bot_replay.py
+const FORMAT = 3;  // the newest kind of replay this page understands; keep in step with bot_replay.py
 const $ = id => document.getElementById(id), COLORS = ['#ff6b57', '#5aa9ff'];
 const view = $('view'), g = view.getContext('2d'), compact = matchMedia('(max-width:1000px), (max-height:500px)');
 const EVENT = { pickup:['#ffd34d','took the flag'], drop:['#c98bff','dropped the flag'], capture:['#6be38a','captured'], tag:['#7a819c','tagged'], fall:['#7a819c','fell'] };
@@ -220,9 +220,10 @@ function draw() {
   for (const [x, y] of M.pads) for (const r of [0.3, 0.7]) { ring(x, y, r * scale); g.stroke(); }
   M.portals.forEach((ends, i) => { g.strokeStyle = g.fillStyle = ['#a4f', '#2f9', '#f4b', '#ddf'][i % 4]; for (const [x, y] of ends) { g.globalAlpha = 0.35; ring(x, y, 0.8 * scale); g.fill(); g.globalAlpha = 1; g.stroke(); } });
   M.bases.forEach(([x, y], t) => { g.strokeStyle = COLORS[t]; g.lineWidth = 2; ring(x, y, Math.max(4, 2 * scale)); g.stroke(); });
-  if (M.point) {  // where the flag has to be held, and who is doing so
-    const team = since(R.capturing, now)?.[1], [x, y] = M.point; g.strokeStyle = g.fillStyle = COLORS[team] ?? '#6be38a'; ring(x, y, Math.max(6, 3 * scale));
+  for (const [i, [x, y]] of (M.points ?? []).entries()) {  // where a flag has to be held, and who is doing so
+    const busy = since(R.capturing, now), team = busy?.[2] === i ? busy[1] : null; g.strokeStyle = g.fillStyle = COLORS[team] ?? '#6be38a'; ring(x, y, Math.max(6, 3 * scale));
     g.globalAlpha = team == null ? 0.12 : 0.4; g.fill(); g.globalAlpha = 1; g.stroke();
+    g.font = 'bold 16px system-ui,sans-serif'; g.textAlign = 'center'; g.fillText('AB'[i], X(x), Y(y) + 6);
   }
   for (const [t, kind, x, y] of R.effects) {
     const age = now - t; if (age < 0) break; if (age > 0.4) continue;
@@ -259,7 +260,7 @@ function draw() {
     }
   }
   drawShots(now);
-  const [fx, fy, holder, backIn] = R.flag[whole], labels = [], brief = w < 760 || h < 420;  // on small maps only the picked player's job fits
+  const flags = (R.flags ?? [R.flag]).map(f => f[whole]), taken = flags.some(f => f[2] !== null), labels = [], brief = w < 760 || h < 420;  // on small maps only the picked player's job fits
   // Lowest first, so that players on a bridge are drawn over those under it.
   for (const [id, s] of ids.map(id => [id, state(id, at)]).filter(e => e[1]).sort((a, b) => a[1][2] - b[1][2])) {
     const color = COLORS[R.players[id].team], x = X(s[0]), y = Y(s[1]);
@@ -271,11 +272,13 @@ function draw() {
     const d = plan(id, whole);
     labels.push([x, y, brief ? R.players[id].name.replace(/^Bot/, '') : R.players[id].name, d && (!brief || picked === id) ? words(d.job) : '']);
   }
+  for (const [fx, fy, holder, backIn] of flags) {
   const held = holder === null ? null : state(holder, at), lx = X(held ? held[0] : fx), ly = Y(held ? held[1] : fy);
-  g.strokeStyle = g.fillStyle = '#ffd34d'; g.lineWidth = 2.5; if (backIn) g.globalAlpha = 0.35;
+  g.strokeStyle = g.fillStyle = '#ffd34d'; g.lineWidth = 2.5; if (backIn || (taken && holder === null)) g.globalAlpha = 0.35;  // away, or locked
   if (held) { g.beginPath(); g.arc(lx, ly, size + 3, 0, 7); g.stroke(); }
   g.beginPath(); g.moveTo(lx, ly); g.lineTo(lx, ly - size * 3.2); g.stroke(); g.beginPath(); g.moveTo(lx, ly - size * 3.2); g.lineTo(lx + size * 1.7, ly - size * 2.5); g.lineTo(lx, ly - size * 1.8); g.fill(); g.globalAlpha = 1;
   if (backIn) { g.font = 'bold 13px system-ui,sans-serif'; g.textAlign = 'center'; g.fillText(Math.ceil(backIn), lx, ly + 16); }  // captured, and due back in so many seconds
+  }
   // Labels, nudged down where they would overlap.
   g.font = `${brief ? 11 : 12}px system-ui,sans-serif`; g.textAlign = 'center'; const used = [];
   for (const [x, y, name, job] of labels.sort((a, b) => a[1] - b[1])) {
