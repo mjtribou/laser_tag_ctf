@@ -17,7 +17,8 @@ from game.constants import TEAM_BLUE, TEAM_RED
 from .learn import imitate
 from .net import Net
 from .plan import KINDS, setup
-from .rollout import Crew, Game, Player, pack
+from .crew import Crew
+from .rollout import Game, Player, pack
 
 
 def main() -> None:

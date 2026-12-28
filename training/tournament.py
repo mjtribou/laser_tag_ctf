@@ -22,7 +22,8 @@ from game.commander.policy import learned
 from . import journal
 from .plan import KINDS, setup
 from .ratings import print_ratings, rate, table
-from .rollout import Crew, Game, Player
+from .crew import Crew
+from .rollout import Game, Player
 
 
 def players(names: List[str], warmth: float = 1.0, kind: str = "classic") -> List[Player]:

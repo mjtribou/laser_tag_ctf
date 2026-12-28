@@ -23,7 +23,8 @@ from game.commander.policy import Weights, load, run
 from game.constants import TEAM_BLUE, TEAM_RED
 
 from .plan import setup
-from .rollout import Crew, Game, Player
+from .crew import Crew
+from .rollout import Game, Player
 from .tournament import players
 
 LOW, HIGH = 0.2, 0.9
