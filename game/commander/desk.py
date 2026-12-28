@@ -77,8 +77,9 @@ class CommanderDesk:
         if self._ground is None:
             m = self._server.mapdata
             cover = [n.pos for n in (m.nav_nodes or ()) if "cover" in getattr(n, "tags", ())]
-            self._ground = PointGround(self._server.nav, m, cover) if self._rounds else Ground(
-                self._server.nav, m.red_base, m.blue_base, m.neutral_flag_stand, cover)
+            nav = self._server.nav
+            self._ground = nav.make_once(lambda: PointGround(nav, m, cover) if self._rounds else Ground(
+                nav, m.red_base, m.blue_base, m.neutral_flag_stand, cover))
         return self._ground
 
     def due(self, team: int, now: float) -> bool:

@@ -6,10 +6,11 @@ jump a gap, ride a launch pad or step through a portal.
 """
 from __future__ import annotations
 
+import copy
 import heapq
 import math
 from collections import OrderedDict
-from typing import Dict, Generator, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, Generator, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 from game.arena_path import ArenaPath
 
@@ -77,12 +78,25 @@ class SurfaceNav:
         self._routes: "OrderedDict[Tuple[Cell, Cell, int], List[Step]]" = OrderedDict()
         # For each base and lane, the best next move from everywhere.
         self._ways_home: Dict[Tuple[Cell, int], List[Optional[Tuple[int, str]]]] = {}
+        self._made: Optional[Tuple[Any, List[Tuple[Tuple[Cell, Cell, int], List[Step]]]]] = None  # by make_once
 
     def start_afresh(self) -> None:
         """Forget the routes found so far, so that a new match does not depend on the last one."""
         self._routes.clear()
         self._walks.clear()
         self._searched_at = -math.inf
+
+    def make_once(self, make: Callable[[], Any]) -> Any:
+        """Return a copy of what ``make`` returns, which is kept for later matches.
+
+        The routes that were known afterwards are known again each time, as bots
+        do not have to search for those. So a match does not depend on the last one.
+        """
+        if self._made is None:
+            self._made = make(), list(self._routes.items())
+        made, routes = self._made
+        self._routes = OrderedDict(routes)
+        return copy.copy(made)
 
     def limit_to(self, starts: Iterable[Sequence[float]]) -> None:
         """Only treat places that can be reached from ``starts`` as destinations.
