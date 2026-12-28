@@ -11,6 +11,7 @@ from typing import Any, Dict, Tuple, List, Optional, NamedTuple, Iterable, Seque
 from .constants import TEAM_RED, TEAM_BLUE, TEAM_NEUTRAL, PLAYER_HEIGHT, PLAYER_RADIUS
 from .bot_coordination import SquadRole
 from .bot_movement import RouteFollower
+from .bot_skill import PERFECT, BotSkill
 from .commander.orders import Ground, Job, Order, Stance
 from .bot_vision import Clear, best_outlook, eye_of, open_between, visible_part
 from .surface_nav import RUN_SPEED, SurfaceNav
@@ -249,6 +250,9 @@ AIM_TOLERANCE = math.radians(1.5)  # how far off a shot at a distant enemy may b
 MAX_TURN_STEP = 0.1  # seconds of turning at most in one go
 LOOK_AROUND = math.radians(40.0)  # either way, while standing guard
 AMBUSH_RANGE = 14.0  # metres; how close enemies may come before an ambush opens fire
+FAR_AWAY = 60.0  # metres; it takes twice as long to notice someone there
+FORGET_SECONDS = 1.0  # out of view, before someone has to be noticed again
+STRAY_SECONDS = 0.35  # before an unsteady aim drifts elsewhere
 ESCORT_PLACES = ((-3.0, 0.0), (5.0, 1.5), (0.0, -4.0), (0.0, 4.0))  # ahead and to the left of the carrier, on the way home
 ALARM_SECONDS = 3.0  # how long defenders react to an enemy nobody sees any more
 
@@ -396,6 +400,7 @@ class AStarBotBrain:
         engagement_range_m: float = 40.0,
         target_acquire_range_m: float = 45.0,
         fov_deg: Sequence[float] = (90.0, 60.0),
+        skill: BotSkill = PERFECT,
     ) -> None:
         self.team = team
         self.base_pos = base_pos
@@ -431,7 +436,13 @@ class AStarBotBrain:
         self._may_fire = False
         self._on_guard = True
         self._turned_at = 0.0
-        self._fov = (math.radians(fov_deg[0]), math.radians(fov_deg[1]))  # width and height
+        self.skill = skill
+        self._turn_rate_idle *= skill.turning
+        self._turn_rate_engaged *= skill.turning
+        self._fov = (math.radians(fov_deg[0]) * skill.view, math.radians(fov_deg[1]))  # width and height
+        self._in_view: Dict[int, Tuple[float, float]] = {}  # by pid, since when and until when
+        self._stray = (0.0, 0.0)  # how far off the aim is just now, in radians
+        self._stray_until = 0.0
         self._seen_parts: Dict[int, Tuple[float, float, float]] = {}  # by pid, what to aim at
         self._outlooks: Dict[Any, Tuple[float, float, float]] = {}
         self._glance = random.uniform(0.0, 2.0 * math.pi)
@@ -640,12 +651,25 @@ class AStarBotBrain:
                 self._enemy_memory_bucket().pop(enemy.pid, None)
                 continue
             part = visible_part(me, enemy, clear, self._fov)
-            if part is not None:
+            if part is not None and self._noticed(me, enemy, part, now):
                 self._seen_parts[enemy.pid] = part
                 self._remember_enemy(enemy, now)
                 if getattr(enemy, "carrying_flag", None) is not None:
                     _CARRIER_SEEN[self.team] = (enemy.pid, (enemy.x, enemy.y, enemy.z), now)
         return tuple(gs.players[pid] for pid in self._seen_parts)
+
+    def _noticed(self, me, enemy, part, now: float) -> bool:
+        """Return True once an enemy has been in view long enough to react to."""
+        since, until = self._in_view.get(enemy.pid, (now, -math.inf))
+        if now - until > FORGET_SECONDS:
+            since = now
+        self._in_view[enemy.pid] = (since, now)
+        if self.skill.reaction <= 0.0:
+            return True
+        needed = self.skill.reaction * (1.0 + math.dist((me.x, me.y), (enemy.x, enemy.y)) / FAR_AWAY)
+        if part != (enemy.x, enemy.y, enemy.z):
+            needed *= 1.5  # only a part of them shows
+        return now - since >= needed
 
     def _carrier_spot(self, ctx: BotContext, carrier) -> Tuple[float, float, float]:
         return believed_carrier_spot(self.team, carrier, self.mover.nav, ctx.enemy_base, ctx.now)
@@ -1282,6 +1306,10 @@ class AStarBotBrain:
         aim, moving, level = self._aim_point, bool(heading[0] or heading[1]), eye_of(me)[2]
         if aim is None:
             aim = (me.x + heading[0], me.y + heading[1], level) if moving else (*self.enemy_base[:2], level)
+        if now >= self._stray_until:
+            error = math.radians(self.skill.aim_error)
+            self._stray = (random.gauss(0.0, error), random.gauss(0.0, 0.5 * error)) if error else (0.0, 0.0)
+            self._stray_until = now + STRAY_SECONDS
         yaw, pitch = self._angles_to(me, aim)
         if yaw is not None and self._on_guard and not moving:
             yaw += LOOK_AROUND * math.sin(0.9 * now + self._glance)
@@ -1289,12 +1317,11 @@ class AStarBotBrain:
         me.yaw_rad = _turn_toward(me.yaw_rad, me.yaw_rad if yaw is None else yaw, step)
         me.pitch_rad = _turn_toward(me.pitch_rad, pitch, step)
 
-    @staticmethod
-    def _angles_to(me, point: Sequence[float]) -> Tuple[Optional[float], float]:
-        """Return the yaw and pitch that look at a point. There is no yaw to one straight above."""
+    def _angles_to(self, me, point: Sequence[float]) -> Tuple[Optional[float], float]:
+        """Return the yaw and pitch that look at a point, as well as this bot can. There is no yaw to one straight above."""
         dx, dy, dz = (p - e for p, e in zip(point, eye_of(me)))
         away = math.hypot(dx, dy)
-        return (math.atan2(-dx, dy) if away > 1e-6 else None), math.atan2(dz, away)
+        return (math.atan2(-dx, dy) + self._stray[0] if away > 1e-6 else None), math.atan2(dz, away) + self._stray[1]
 
     def _on_target(self, me) -> bool:
         """Return True if a shot now would go through the aim point's surroundings."""

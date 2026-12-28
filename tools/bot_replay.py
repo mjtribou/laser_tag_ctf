@@ -151,7 +151,7 @@ class Recorder:
     def frame(self) -> None:
         for pid, p in self.server.gs.players.items():
             track = self.players.setdefault(
-                pid, {"name": p.name, "team": p.team, "from": self.frames, "pos": [], "plans": []}
+                pid, {"name": p.name, "team": p.team, "from": self.frames, "pos": [], "plans": [], "skill": self._skill(pid)}
             )
             track["pos"].append([round(p.x, 2), round(p.y, 2), round(p.z, 1), round(p.yaw_rad, 2), int(p.alive)])
             brain = self.server.bot_brains.get(pid)
@@ -165,6 +165,10 @@ class Recorder:
                 if not told["plans"] or told["plans"][-1][1] != commander.plan:
                     told["plans"].append([self.frames, commander.plan])
         self.frames += 1
+
+    def _skill(self, pid: int) -> Optional[Dict[str, float]]:
+        brain = self.server.bot_brains.get(pid)
+        return {"wits": brain.skill.wits, "aim": brain.skill.aim, "eyes": brain.skill.eyes} if brain is not None else None
 
     def _plan(self, plans: List[Any], brain) -> None:
         d = brain.last_decision
@@ -206,6 +210,8 @@ def record(
     cfg["server"]["captures_to_win"] = 10**6
     cfg["server"]["bot"].update(fill=scenario is None, per_team_target=per_team)
     cfg["server"]["bot"]["commanders"] = scenario.get("commanders", {}) if scenario else {"red": red, "blue": blue}
+    if scenario:
+        cfg["server"]["bot"]["skill"] = scenario.get("skill", {})  # the same every time, unless it says otherwise
     if scenario and not scenario.get("respawn", False):
         cfg["server"]["respawn_seconds"] = 10**6
 

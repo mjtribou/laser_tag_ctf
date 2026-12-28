@@ -317,7 +317,7 @@ function detail() {
   head.textContent = R.players[picked].name; if (!s?.[4]) { box.append('Waiting to respawn'); return; } if (!d) return;
   const table = make('table'); box.append(table);
   const row = (a, b) => { const r = table.insertRow(); r.insertCell().append(a); r.insertCell().append(b); };
-  row('Job', words(d.job)); if (d.order) row('Order', d.order); row('Role', d.role ? words(d.role).toLowerCase() : 'none'); if (d.state) row('Stance', words(d.state)); row('Enemies seen', Array.isArray(d.sees) ? d.sees.map(nameOf).join(', ') || 'nobody' : String(d.sees));
+  row('Job', words(d.job)); if (d.order) row('Order', d.order); const skill = R.players[picked].skill; if (skill) row('Skills', Object.entries(skill).map(([k, v]) => `${k} ${Math.round(v * 100)}`).join(', ')); row('Role', d.role ? words(d.role).toLowerCase() : 'none'); if (d.state) row('Stance', words(d.state)); row('Enemies seen', Array.isArray(d.sees) ? d.sees.map(nameOf).join(', ') || 'nobody' : String(d.sees));
   row('Position', `${s[0].toFixed(1)}, ${s[1].toFixed(1)}`); row('Height', `${Math.max(0, s[2] - 0.9).toFixed(1)} m`); row('Target', d.target.join(', '));
   const h = make('h2', 'Options considered'); h.style.marginTop = '10px'; box.append(h);
   const t2 = make('table'); box.append(t2);
