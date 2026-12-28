@@ -1,14 +1,15 @@
 """Shots drawn as fast pulses: they leave the barrel, fly, spark where they land, and are cleared away."""
+import json
 from collections import deque
 from types import SimpleNamespace
 
 import pytest
-from panda3d.core import NodePath, Point3
+from panda3d.core import GeomVertexReader, NodePath, Point3
 
 from render.tracers import Tracers, vivid
 
 FRAME = 1 / 60
-LOOK = {"projectile_speed_mps": 200.0, "streak_length_m": 3.5, "trail_length_m": 9.0}
+LOOK = {"projectile_speed_mps": 200.0, "streak_length_m": 3.5, "trail_length_m": 9.0, "fadeout_s": 0.1}
 
 
 @pytest.fixture
@@ -48,6 +49,27 @@ def test_it_sparks_on_arrival_and_never_goes_past(tracers):
         assert len(sparked) < 60
     assert not sparked[2] and any(sparked)  # after 10 m, then on landing
     assert tracers.root.getNumChildren() == 0
+
+
+def test_the_line_stays_and_fades_after_landing(tracers):
+    tracers.fire(0, (0, 0, 1), (0, 20, 1), hit=True)
+    shot, glow = tracers.shots[0], []
+    while tracers.shots:
+        if shot.clock[0] > 0.1 and not shot.trail.isHidden():
+            assert _span(tracers, shot.trail) == pytest.approx((11.0, 20.0))
+            glow.append(shot.trail.getColorScale()[0])
+        tracers.update(FRAME)
+    assert len(glow) >= 4 and glow == sorted(glow, reverse=True) and glow[-1] < 0.4
+
+
+def test_shipped_settings_look_instant(tracers):
+    with open("configs/defaults.json") as f:
+        look = json.load(f)["laser_visual"]
+    quick = Tracers(tracers.root.getTop(), tracers._camera, {0: (0.9, 0.2, 0.1)}, look)
+    quick.fire(0, (0, 0, 1), (0, 100, 1), hit=True)
+    for _ in range(5):
+        quick.update(FRAME)
+    assert _span(quick, quick.shots[0].trail)[1] == pytest.approx(100.0)
 
 
 def test_no_spark_in_empty_air(tracers):
@@ -135,3 +157,21 @@ def test_every_shot_is_shown_once_even_if_frames_are_slow():
     app.render_time = 10.3
     GameApp._render_beams(app, 0.1)
     assert drawn == ["flash", 11, 13, "flash", 14]
+
+
+def test_a_shot_from_beside_the_eye_is_a_line_and_not_a_cone(tracers):
+    """Both ends look about equally wide, rather than the near one filling the view."""
+    eye = tracers._camera.getPos(tracers.root)
+    tracers.fire(0, (0.3, 0.8, 1.8), (0.3, 60, 1.8), hit=True)
+    shot = tracers.shots[0]
+    for _ in range(22):
+        tracers.update(FRAME)
+    tracers._trail_length = 100.0
+    tracers.update(0.0)
+    mat, looks = shot.trail.getMat(), {}
+    reader = GeomVertexReader(shot.trail.node().getGeom(0).getVertexData(), "vertex")
+    while not reader.isAtEnd():
+        point = reader.getData3()
+        centre = mat.xformPoint(Point3(0, point.y, 0))
+        looks.setdefault(point.y, []).append((mat.xformPoint(point) - centre).length() / (centre - eye).length())
+    assert max(looks[0.0]) < 0.05 and 0.01 < max(looks[1.0]) < 0.05

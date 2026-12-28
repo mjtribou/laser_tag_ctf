@@ -88,7 +88,7 @@ const FORMAT = 2;  // the newest kind of replay this page understands; keep in s
 const $ = id => document.getElementById(id), COLORS = ['#ff6b57', '#5aa9ff'];
 const view = $('view'), g = view.getContext('2d'), compact = matchMedia('(max-width:1000px), (max-height:500px)');
 const EVENT = { pickup:['#ffd34d','took the flag'], drop:['#c98bff','dropped the flag'], capture:['#6be38a','captured'], tag:['#7a819c','tagged'], fall:['#7a819c','fell'] };
-const SHOT_SPEED = 200, SHOT_TRAIL = 13, SPARK = 0.16;  // as in render/tracers.py
+const SHOT_SPEED = 1200, SHOT_FADE = 0.12, SPARK = 0.16;  // as in render/tracers.py
 let R = null, M, ids = [], last = 0, rows = 0, cols = 0, current = '', wanted = '', roster = [], eventRows = [];
 let at = 0, playing = false, picked = null, zoom = 1, panX = 0, panY = 0, stamp = 0, awake = null;
 
@@ -190,12 +190,13 @@ function drawShots(now) {
   for (const [t, team, sx, sy, ex, ey, hit] of R.shots) {
     const age = now - t; if (age < 0) break; if (age > 1.5) continue;
     const length = Math.hypot(ex - sx, ey - sy) || 0.01, gone = age * SHOT_SPEED, point = d => [X(sx + (ex - sx) * d / length), Y(sy + (ey - sy) * d / length)];
-    const head = Math.min(length, gone + 3), tail = Math.max(0, gone - SHOT_TRAIL);
-    if (tail < head) {
-      const a = point(tail), b = point(head), glow = g.createLinearGradient(...a, ...b);
+    const head = Math.min(length, gone + 20), left = 1 - Math.max(0, age - length / SHOT_SPEED) / SHOT_FADE;
+    if (left > 0) {
+      g.globalAlpha = left;
+      const a = point(0), b = point(head), glow = g.createLinearGradient(...a, ...b);
       glow.addColorStop(0, COLORS[team] + '00'); glow.addColorStop(1, COLORS[team]); g.strokeStyle = glow; g.lineWidth = 3;
-      g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke();
-      if (gone < length) { g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.moveTo(...point(Math.max(0, head - 2))); g.lineTo(...b); g.stroke(); }
+      g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke(); g.globalAlpha = 1;
+      if (gone < length) { g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.moveTo(...point(Math.max(0, head - 4))); g.lineTo(...b); g.stroke(); }
     }
     const landed = age - length / SHOT_SPEED;
     if (hit && landed >= 0 && landed < SPARK) { g.globalAlpha = 1 - landed / SPARK; g.fillStyle = '#fff'; ring(ex, ey, 3.5); g.fill(); g.globalAlpha = 1; }

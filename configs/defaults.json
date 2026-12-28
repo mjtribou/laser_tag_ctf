@@ -111,10 +111,10 @@
     ]
   },
   "laser_visual": {
-    "projectile_speed_mps": 200.0,
+    "projectile_speed_mps": 1200.0,
     "streak_length_m": 3.5,
-    "trail_length_m": 14.0,
-    "fadeout_s": 0.05
+    "trail_length_m": 60.0,
+    "fadeout_s": 0.12
   },
   "ragdoll": {
     "mass_kg": 75.0,
