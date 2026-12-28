@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from common.link import Link, PackedReader
 from common.net import lan_discovery_query, lan_discovery_server, read_json, send_json
 
 pytestmark = pytest.mark.slow
@@ -58,6 +59,7 @@ class Client:
     async def join(cls, port, name="Tester", **hello):
         reader, writer = await asyncio.open_connection("127.0.0.1", port, limit=2 ** 20)
         await send_json(writer, {"type": "hello", "name": name, **hello})
+        reader = PackedReader(reader) if hello.get("packed") else reader
         return cls(reader, writer, await asyncio.wait_for(read_json(reader), 5))
 
     async def send(self, **data):
@@ -299,7 +301,7 @@ def test_client_only_loads_arenas_it_has(monkeypatch, name):
 
 def test_a_client_that_stops_listening_does_not_stop_the_game(monkeypatch):
     """As a phone does that loses coverage. It is dropped after a while."""
-    monkeypatch.setattr("server.GIVE_UP_SECONDS", 1.5)
+    monkeypatch.setattr("common.link.Link.GIVE_UP", 1.5)
 
     async def scenario():
         async with running_server() as (game, port):
@@ -319,5 +321,66 @@ def test_a_client_that_stops_listening_does_not_stop_the_game(monkeypatch):
             await player.leave()
             for client in stuck:
                 client.writer.close()
+
+    asyncio.run(scenario())
+
+
+def test_updates_can_be_packed():
+    async def scenario():
+        async with running_server() as (game, port):
+            plain, packed = await Client.join(port, "Ann"), await Client.join(port, "Phone", packed=True)
+            assert packed.welcome["gameplay"] == plain.welcome["gameplay"]
+            links = {link.name: link for link in game.links.values()}
+            for client in (plain, packed):
+                await client.state_where(lambda s: len(s["players"]) == 2)
+            for link in links.values():
+                link._start_counting()
+            for client in (plain, packed):
+                until = time.time() + 1.0
+                assert client.me(await client.state_where(lambda s: s["time"] > until))["alive"]
+            assert links["'Phone'"]._bytes * 5 < links["'Ann'"]._bytes
+            await plain.leave()
+            await packed.leave()
+
+    asyncio.run(scenario())
+
+
+def test_a_slow_connection_brings_fewer_updates_and_not_old_ones(capsys):
+    """The client here reads nothing for a while, and what was under way by then is all that is old."""
+    async def scenario():
+        async with running_server() as (game, port):
+            client = await Client.join(port, "Phone", packed=True)
+            snap = await client.state_where(lambda s: True)
+            await send_json(client.writer, {"type": "input", "seen": snap["time"], "data": {}, "pulled": [[1.25, 7, 0.4], "x", [None, 1, 2]]})
+            await asyncio.sleep(1.5)
+            waiting = []
+            while not waiting or time.time() - waiting[-1] > 0.6:  # one is sent every second, to see if the client is still there
+                waiting.append((await client.state_where(lambda s: True))["time"])
+            assert 10 <= sum(t < snap["time"] + 0.9 for t in waiting) <= 20 and len(waiting) <= 22
+            await send_json(client.writer, {"type": "input", "seen": waiting[-1], "data": {}})
+            asked = time.time()
+            await client.state_where(lambda s: s["time"] > asked, timeout=0.5)
+            (link,) = game.links.values()
+            assert link._skipped >= 15
+            link._noted -= 60
+            await client.state_where(lambda s: s["time"] > asked + 0.1)
+            await client.leave()
+
+    asyncio.run(scenario())
+    said = capsys.readouterr().out
+    assert "'Phone' was pulled back 1.2 m at (" in said and "7 moves without an answer, last update 400 ms before" in said
+    assert "pulled back 1x, at most 1.2 m" in said
+
+
+def test_a_client_that_falls_silent_is_dropped(monkeypatch):
+    """Little is sent to it, so it could take very long until the connection counts as lost."""
+    monkeypatch.setattr(Link, "SILENCE", 0.5)
+
+    async def scenario():
+        async with running_server() as (game, port):
+            old, new = await Client.join(port, "Old"), await Client.join(port, "New", packed=True)
+            await send_json(new.writer, {"type": "input", "seen": (await new.state_where(lambda s: True))["time"], "data": {}})
+            await old.state_where(lambda s: [p["name"] for p in s["players"]] == ["Old"] and new.pid not in game.clients)
+            await old.leave()
 
     asyncio.run(scenario())

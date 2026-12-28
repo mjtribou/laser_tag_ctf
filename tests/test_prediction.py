@@ -228,3 +228,28 @@ def test_steady_moves_are_all_carried_out():
         number += 1
         done += queue.take(tick * TICK_DT)
     assert [m.number for m in done] == list(range(600)) and MOVE_HZ == 60.0
+
+
+def test_being_pulled_back_is_noted_for_the_log(make_server, run_ticks, clock, place):
+    server = make_server()
+    client = LaggyPlayer(server, clock)
+    place(server, client.pid, 0.0, -10.0)
+    run_ticks(server, 0.5, client.between_ticks)
+    client.player.x += 0.5
+    run_ticks(server, 0.5, client.between_ticks)
+    (pull,) = client.predictor.pulled
+    assert pull[0] == pytest.approx(0.5, abs=0.01) and 3 <= pull[1] <= 12
+
+    # The server hears nothing more, so the player runs on alone for two seconds and then comes back
+    client.predictor.pulled.clear()
+    client.delays["there"], client.held = 60.0, (0.0, 1.0, 180.0, 0)
+    run_ticks(server, 3.0, client.between_ticks)
+    pull = client.predictor.pulled[0]
+    assert pull[0] > 1.0 and pull[1] == Predictor.MOST_WAITING
+
+    # Going out while waiting for an answer is not being pulled back
+    client.predictor.pulled.clear()
+    client.predictor._left = (0.0, 0.0, 0.0)
+    client.predictor.stop()
+    client.predictor.check(server.own_state(client.pid))
+    assert not client.predictor.pulled

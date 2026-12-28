@@ -12,20 +12,6 @@ async def send_json(writer: asyncio.StreamWriter, obj: Dict[str, Any]):
     writer.write(data)
     await writer.drain()
 
-def send_joined(writer: asyncio.StreamWriter, shared: str, extra: Dict[str, Any]) -> bool:
-    """Send an object already in JSON with a few more fields, without encoding it again for everyone.
-
-    Never waits. Returns False, and sends nothing, if whoever is at the other
-    end has not even taken what was sent before.
-    """
-    if writer.is_closing():
-        raise ConnectionError("the connection is closed")
-    if writer.transport.get_write_buffer_size() > len(shared):
-        return False
-    more = ", " + json.dumps(extra)[1:] if extra else "}"
-    writer.write((shared[:-1] + more + "\n").encode("utf-8"))
-    return True
-
 async def read_json(reader: asyncio.StreamReader) -> Dict[str, Any]:
     line = await reader.readline()
     if not line:

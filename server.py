@@ -6,7 +6,8 @@ from functools import partial
 from typing import Dict, Any, List, MutableMapping, Tuple, Optional, Set, Type
 from pathlib import Path
 
-from common.net import read_json, send_joined, send_json, lan_discovery_server
+from common.link import Link
+from common.net import read_json, send_json, lan_discovery_server
 from game.constants import (
     TEAM_RED, TEAM_BLUE, TEAM_NEUTRAL, MAX_PLAYERS,
     PLAYER_HEIGHT, PLAYER_RADIUS,
@@ -82,7 +83,6 @@ def aabb_contains(x: float, y: float, z: float, center: Tuple[float,float,float]
     hx, hy, hz = sx * 0.5 - margin, sy * 0.5 - margin, sz * 0.5 - margin
     return (abs(x - cx) <= hx) and (abs(y - cy) <= hy) and (abs(z - cz) <= hz)
 
-GIVE_UP_SECONDS = 10.0  # before a client that takes nothing any more is dropped
 SPAWN_RADIUS = 4  # players start within this many metres of their base
 
 # Accepted client input fields and the range each number is clamped to.
@@ -178,7 +178,7 @@ class LaserTagServer:
         self.clients: Dict[int, asyncio.StreamWriter] = {}
         self.inputs: Dict[int, Dict[str, Any]] = {}
         self.bot_brains: Dict[int, SimpleBotBrain] = {}
-        self._behind_since: MutableMapping[asyncio.StreamWriter, float] = weakref.WeakKeyDictionary()  # clients that do not keep up
+        self.links: Dict[asyncio.StreamWriter, Link] = {}
         forget_all_enemies()
         self.squad_coordinators: Dict[int, SquadCoordinator] = {
             TEAM_RED: SquadCoordinator(team=TEAM_RED),
@@ -1182,15 +1182,24 @@ class LaserTagServer:
 
         spectator = bool(hello.get("spectator"))
         name = str(hello.get("name") or "Player")[:32]
+        link = self.links[writer] = Link(writer, repr(name), bool(hello.get("packed")))
+        try:
+            await self._play_or_watch(reader, link, hello, name, spectator)
+        finally:
+            self.links.pop(writer, None)
 
+    async def _play_or_watch(self, reader: asyncio.StreamReader, link: Link, hello: Dict[str, Any], name: str, spectator: bool) -> None:
+        writer = link.writer
+        addr = writer.get_extra_info("peername")
         if spectator:
             self.spectator_clients.append(writer)
-            await send_json(writer, {"type": "welcome", "pid": None, "team": None, "spectator": True})
+            link.write(json.dumps({"type": "welcome", "pid": None, "team": None, "spectator": True}))
             try:
                 while True:
                     msg = await read_json(reader)
                     if not msg:
                         break
+                    link.heard(msg)
                     self._note_bot_debug(writer, msg)
             except Exception as e:
                 print(f"[spectator] {addr} error: {e}")
@@ -1207,14 +1216,16 @@ class LaserTagServer:
         self.ecs.get_component(self.pid_to_entity[pid], PlayerInfo).hat = clean_choice(hello.get("hat"))
         self.clients[pid] = writer
 
-        await send_json(writer, {"type": "welcome", "pid": pid, "team": self.gs.players[pid].team, "spectator": False,
-                                 "gameplay": self.cfg["gameplay"], "friendly_fire": bool(self.cfg["server"].get("friendly_fire", False))})
+        link.write(json.dumps({"type": "welcome", "pid": pid, "team": self.gs.players[pid].team, "spectator": False,
+                               "gameplay": self.cfg["gameplay"], "friendly_fire": bool(self.cfg["server"].get("friendly_fire", False))}))
 
         try:
             while True:
                 msg = await read_json(reader)
                 if not msg:
                     break
+                p = self.gs.players.get(pid)
+                link.heard(msg, f" at ({p.x:.1f}, {p.y:.1f}, {p.z:.1f})" if p is not None else "")
                 self._note_bot_debug(writer, msg)
                 if msg.get("type") == "input":
                     self.apply_client_input(pid, msg.get("data", {}))
@@ -1237,36 +1248,37 @@ class LaserTagServer:
         if msg.get("type") == "bot_debug":
             (self._bot_debug_viewers.add if msg.get("on") else self._bot_debug_viewers.discard)(writer)
 
-    def _send_update(self, writer: asyncio.StreamWriter, shared: str, extra: Dict[str, Any]) -> bool:
-        """Send a client the latest, or skip it if the client is behind. Returns False once it is gone.
-
-        Nobody waits for anybody here: a phone without coverage must not stop the game for the rest.
-        """
+    def _send_update(self, writer: asyncio.StreamWriter, shared: str, extra: Dict[str, Any], stamp: float) -> bool:
+        """Send a client the latest. Returns False once it is gone."""
         try:
-            if send_joined(writer, shared, extra):
-                self._behind_since.pop(writer, None)
+            if self.links[writer].send_update(shared, extra, stamp):
                 return True
-            if now() - self._behind_since.setdefault(writer, now()) < GIVE_UP_SECONDS:
-                return True
-            print("[net] a client stopped listening")
         except Exception:
             pass
-        self._behind_since.pop(writer, None)
         writer.transport.abort()  # what is still to be sent will never arrive
         return False
 
+    def _note_link(self, pid: int, writer: asyncio.StreamWriter) -> None:
+        moves = self.ecs.get_component(self.pid_to_entity[pid], ECSPlayerInput).moves
+        self.links[writer].note(f"; {moves.done + 1} moves, {moves.skipped} of them skipped" if moves is not None else "")
+
     async def _broadcast_loop(self):
-        beat = Beat(float(self.cfg["server"]["snapshot_hz"]))
+        beat, last = Beat(float(self.cfg["server"]["snapshot_hz"])), time.monotonic()
         while True:
+            if time.monotonic() - last > 0.2 and self.links:
+                print(f"[slow] nothing was sent for {1000 * (time.monotonic() - last):.0f} ms")
+            last = time.monotonic()
             s = self.build_snapshot()
             bot_debug = {"bot_debug": s.pop("bot_debug", {})}
             shared = json.dumps(s)
             for pid, w in list(self.clients.items()):
                 extra = {"you": self.own_state(pid), **(bot_debug if w in self._bot_debug_viewers else {})}
-                if not self._send_update(w, shared, extra):
+                if self._send_update(w, shared, extra, s["time"]):
+                    self._note_link(pid, w)
+                else:
                     self.remove_player(pid)
             for w in list(self.spectator_clients):
-                if not self._send_update(w, shared, bot_debug if w in self._bot_debug_viewers else {}):
+                if not self._send_update(w, shared, bot_debug if w in self._bot_debug_viewers else {}, s["time"]):
                     self._remove_spectator(w)
             await beat.wait()
 
