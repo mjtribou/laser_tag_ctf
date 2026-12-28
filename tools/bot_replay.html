@@ -185,7 +185,9 @@ function refresh(light) {
   for (const { t, b } of eventRows) b.classList.toggle('past', t > at / R.fps); detail();
 }
 function tick(t) {
-  if (!playing) return; at += (t - stamp) / 1000 * R.fps * +$('speed').value; stamp = t;
+  if (!playing) return;
+  // The first frame can be stamped slightly before the click that started it.
+  at += Math.max(0, t - stamp) / 1000 * R.fps * +$('speed').value; stamp = t;
   if (at >= last) { at = last; playing = false; } refresh(playing); if (playing) requestAnimationFrame(tick);
 }
 function toggle() { playing = !playing; if (playing) { if (at >= last) at = 0; stamp = performance.now(); requestAnimationFrame(tick); } refresh(); }
