@@ -240,6 +240,8 @@ class NavGraphIndex:
 
 # How many bots on a team take on each flag job. The rest keep their squad roles.
 FLAG_RUNNERS = 2  # go for a loose flag
+FLAG_WAIT_GAP = 4.0  # metres from its stand to wait for a flag that is due back
+WAIT_RUN = 5.0  # metres a second to get there from standing still
 FLAG_RECOVERERS = 3  # go for a flag held at the enemy base (rounds mode)
 FLAG_ESCORTS = 2  # stay with a teammate carrying it
 FLAG_CHASERS = 3  # cut off an enemy carrying it
@@ -738,7 +740,7 @@ class AStarBotBrain:
         if job is Job.TAKE and carrier is not None:
             job = Job.ESCORT if carrier.team == self.team else Job.HUNT
         if job is Job.TAKE and flag is not None:
-            return self._as_ordered("get_flag", (flag.x, flag.y, flag.z))
+            return self._as_ordered("get_flag", self._where_to_get(ctx, flag, self._order_turn))
         if job is Job.ESCORT and (carrier is None or carrier.team == self.team):
             lead = carrier if carrier is not None else self._closest_to(ctx, flag)
             if lead is not None:
@@ -866,7 +868,8 @@ class AStarBotBrain:
                 watch = self._shifted(spot, ctx.enemy_base, ESCORT_GAP)
                 return self._flag_job(ctx, "guard_flag", 78.0, spot, watch, FLAG_GUARDS)
             held = flag.at_base and math.dist(spot[:2], ctx.enemy_base[:2]) <= HOME_RADIUS
-            return self._flag_job(ctx, "get_flag", 90.0, spot, spot, FLAG_RECOVERERS if held else FLAG_RUNNERS)
+            target = self._where_to_get(ctx, flag, ctx.rank_by_distance(spot))
+            return self._flag_job(ctx, "get_flag", 90.0, spot, target, FLAG_RECOVERERS if held else FLAG_RUNNERS)
 
         spot = (carrier.x, carrier.y, carrier.z)
         if carrier.team == ctx.team:
@@ -876,6 +879,22 @@ class AStarBotBrain:
         spot = self._carrier_spot(ctx, carrier)
         meet = self._intercept_point(ctx.me, spot, ctx.enemy_base, self.mover.nav)
         return self._flag_job(ctx, "chase_carrier", 88.0, spot, meet, FLAG_CHASERS)
+
+    def _where_to_get(self, ctx: BotContext, flag, turn: int) -> Tuple[float, float, float]:
+        """Return where to go for a free flag. While it is away, that is a spot beside its stand, on this team's side."""
+        stand = (flag.x, flag.y, flag.z)
+        if flag.away_until - ctx.now <= FLAG_WAIT_GAP / WAIT_RUN:
+            return stand
+        dx, dy = ctx.base_pos[0] - stand[0], ctx.base_pos[1] - stand[1]
+        away = math.hypot(dx, dy) or 1.0
+        angle = math.atan2(dy / away, dx / away) + (0.0, 0.8, -0.8, 1.5, -1.5)[turn % 5]
+        x, y = stand[0] + FLAG_WAIT_GAP * math.cos(angle), stand[1] + FLAG_WAIT_GAP * math.sin(angle)
+        nav = self.mover.nav
+        if nav is not None:
+            floor = nav.floor_below(x, y, stand[2] + 1.0)
+            if floor is None or abs(floor - stand[2]) > 1.0:
+                return stand  # there is no room beside it
+        return (x, y, stand[2])
 
     @staticmethod
     def _flag_job(

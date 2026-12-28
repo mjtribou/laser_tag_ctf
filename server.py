@@ -539,6 +539,14 @@ class LaserTagServer:
         # Neutral / single-flag
         return getattr(self.mapdata, "neutral_flag_stand", (0.0, 0.0, 0.0))
 
+    def run_from_base(self) -> float:
+        """Return how many seconds it takes to run from a base to the flag's stand, on average."""
+        stand, ways = getattr(self.mapdata, "neutral_flag_stand", (0.0, 0.0, 0.0)), []
+        for base in (self.mapdata.red_base, self.mapdata.blue_base):
+            stops = [base, *(step.pos for step in self.nav.route(base, stand)), stand]
+            ways.append(sum(math.dist(a, b) for a, b in zip(stops, stops[1:])))
+        return 0.5 * sum(ways) / float(self.cfg["gameplay"].get("run_speed", 7.0))
+
     def _drop_flag(self, team_flag: int, x: float, y: float, z: float):
         fl = self.gs.flags[team_flag]
         fl.carried_by = None
@@ -583,7 +591,7 @@ class LaserTagServer:
                     p.defences += 1
                 continue
 
-            if fl.carried_by is not None:
+            if fl.carried_by is not None or fl.away_until > now():
                 continue
             if self.game_mode.handle_flag_touch(p, team_flag, fl):
                 continue
@@ -624,6 +632,9 @@ class LaserTagServer:
         ttl = float(self.cfg["server"]["flag_return_seconds"])
         t = now()
         for fl in self.gs.flags.values():
+            if fl.away_until and t >= fl.away_until:
+                fl.away_until = 0.0
+                self.messagefeed.append({"t": t, "event": "flag_back"})
             if (not fl.at_base) and (fl.carried_by is None) and fl.dropped_at_time > 0.0:
                 if (t - fl.dropped_at_time) >= ttl:
                     fl.at_base = True

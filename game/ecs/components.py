@@ -124,6 +124,7 @@ class FlagState:
     carried_by: Optional[int] = None
     home_position: Tuple[float, float, float] = field(default_factory=lambda: (0.0, 0.0, 0.0))
     dropped_at_time: float = 0.0
+    away_until: float = 0.0  # after a capture, when it is back on its stand; 0 if it is not away
 
 
 @dataclass

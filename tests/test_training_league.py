@@ -48,6 +48,22 @@ def test_ratings_find_who_is_stronger_and_know_when_they_are_unsure():
     assert rate([("a", "b", 1.0)] * 5)["a"].rating < 400  # a few wins do not make anyone unbeatable
 
 
+def _lost_on_two(n):
+    import os
+
+    if n == 2:
+        os._exit(1)  # as if the machine had run out of memory
+    return n
+
+
+def test_a_lost_worker_does_not_stop_the_rest():
+    from training.rollout import Crew
+
+    with Crew(2, patience=4.0) as crew:
+        assert set(crew.play(range(6), _lost_on_two)) == {0, 1, 3, 4, 5}
+        assert set(crew.play([7, 8], _lost_on_two)) == {7, 8}
+
+
 def test_the_table_adds_up():
     t = table([("a", "b", 1.0), ("b", "a", 1.0), ("a", "b", 0.5), ("a", "c", 0.0)])
     assert t["a"]["b"] == (0.5, 3) and t["b"]["a"] == (0.5, 3) and t["c"]["a"] == (1.0, 1)

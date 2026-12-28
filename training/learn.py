@@ -2,22 +2,26 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, Iterator
+from typing import Dict, Iterator, Optional
 
 import numpy as np
 import torch
 
 from .net import Batch, Net, judge
+from .rewards import Style
+from .taste import WELL_STAFFED, staffing, taste
 
 
 @dataclass
 class Recipe:
     rate: float = 3e-4
-    rounds: int = 4  # times over the same matches
+    rounds: int = 8  # times over the same matches
     size: int = 512  # decisions at a time
     clip: float = 0.2
     openness: float = 0.004  # reward for keeping an open mind, for each bot
     value: float = 0.5
+    taste: float = 0.15  # how much a style matters; 0.02 is lost in the noise, 0.4 takes over
+    staffing: float = 0.25  # how much it matters that the right bots do the right jobs
     enough: float = 0.03  # stop early once the network has changed this much
 
 
@@ -32,7 +36,7 @@ def _batches(data: Dict[str, np.ndarray], size: int) -> Iterator[Dict[str, torch
 def _look(net: Net, b: Dict[str, torch.Tensor]):
     outputs, values = net(Batch(b["mates"], b["is_mate"], b["enemies"], b["is_enemy"], b["whole"]))
     likely, choice = judge(outputs, b["actions"], b["may_keep"])
-    return likely, choice, values
+    return likely, choice, values, outputs
 
 
 def imitate(net: Net, optimiser: torch.optim.Optimizer, data: Dict[str, np.ndarray], size: int = 512, train: bool = True) -> Dict[str, float]:
@@ -40,7 +44,7 @@ def imitate(net: Net, optimiser: torch.optim.Optimizer, data: Dict[str, np.ndarr
     totals = []
     for b in _batches(data, size):
         with torch.set_grad_enabled(train):
-            likely, _, values = _look(net, b)
+            likely, _, values, _ = _look(net, b)
             bots = b["is_bot"].float()
             surprise = -(likely * bots).sum() / bots.sum()
             miss = (values - b["returns"]).pow(2).mean()
@@ -54,15 +58,21 @@ def imitate(net: Net, optimiser: torch.optim.Optimizer, data: Dict[str, np.ndarr
     return {"surprise": round(float(surprise), 4), "value_miss": round(float(miss), 4)}
 
 
-def improve(net: Net, optimiser: torch.optim.Optimizer, data: Dict[str, np.ndarray], recipe: Recipe) -> Dict[str, float]:
-    """Do more of what went better than expected, and less of what went worse."""
+def improve(net: Net, optimiser: torch.optim.Optimizer, data: Dict[str, np.ndarray], recipe: Recipe,
+            style: Optional[Style] = None, indulge: float = 1.0) -> Dict[str, float]:
+    """Do more of what went better than expected, and less of what went worse.
+
+    ``indulge``, from 0 to 1, is how much it may lean towards its ``style``. That
+    and staffing push only until there is plenty of it. Without that limit they
+    took over: only the best bots ever got the flag, and commanders got weaker.
+    """
     gain = data["gain"]
     data = {**data, "gain": (gain - gain.mean()) / (gain.std() + 1e-6)}
-    log: Dict[str, list] = {k: [] for k in ("policy", "value_miss", "openness", "change", "clipped")}
+    log: Dict[str, list] = {k: [] for k in ("policy", "value_miss", "openness", "change", "clipped", "taste", "staffing")}
     done = 0
     for _ in range(recipe.rounds):
         for b in _batches(data, recipe.size):
-            likely, choice, values = _look(net, b)
+            likely, choice, values, outputs = _look(net, b)
             bots = b["is_bot"].float()
             n = bots.sum()
             shift = likely - b["likely"]
@@ -71,14 +81,17 @@ def improve(net: Net, optimiser: torch.optim.Optimizer, data: Dict[str, np.ndarr
             policy = -(torch.min(ratio * gain_, ratio.clamp(1 - recipe.clip, 1 + recipe.clip) * gain_) * bots).sum() / n
             miss = (values - b["returns"]).pow(2).mean()
             openness = (choice * bots).sum() / n
+            liking = taste(outputs, b["is_bot"], style.likes) if style else torch.zeros(())
+            staffed = staffing(outputs, b["is_bot"], b["mates"])
             optimiser.zero_grad()
-            (policy + recipe.value * miss - recipe.openness * openness).backward()
+            (policy + recipe.value * miss - recipe.openness * openness - recipe.taste * indulge * liking.clamp(max=style.plenty if style else 0.0)
+             - recipe.staffing * staffed.clamp(max=WELL_STAFFED)).backward()
             torch.nn.utils.clip_grad_norm_(net.parameters(), 0.5)
             optimiser.step()
             with torch.no_grad():
                 log["change"].append(float((((ratio - 1) - shift) * bots).sum() / n))
                 log["clipped"].append(float((((ratio - 1).abs() > recipe.clip) * bots).sum() / n))
-            for k, v in (("policy", policy), ("value_miss", miss), ("openness", openness)):
+            for k, v in (("policy", policy), ("value_miss", miss), ("openness", openness), ("taste", liking), ("staffing", staffed)):
                 log[k].append(float(v.detach()))
         done += 1
         if np.mean(log["change"][-8:]) > recipe.enough:

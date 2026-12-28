@@ -79,7 +79,7 @@ class CommanderDesk:
 
     def _notice_flag(self) -> None:
         flag = next(iter(self._server.gs.flags.values()), None)
-        state = (flag.carried_by, flag.at_base) if flag is not None else None
+        state = (flag.carried_by, flag.at_base, flag.away_until > 0.0) if flag is not None else None
         if state != self._flag_was:
             self._flag_was = state
             for team in SIDES:

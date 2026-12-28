@@ -98,8 +98,10 @@ function heat(rows, cols, cell, paint) {
 const split = v => v == null ? '' : `color-mix(in srgb, rgb(var(${v < .5 ? '--low' : '--high'})) ${Math.round(Math.min(1, Math.abs(v - .5) * 2) * 70)}%, var(--mid))`;
 const ranked = D.ratings.map(r => r.name), latest = ranked.filter(n => D.lines[n]);
 const lately = new Set(D.ratings.filter(r => r.kind === 'past').slice(0, 8).map(r => r.name)), shown = D.ratings.filter(r => r.kind !== 'past' || lately.has(r.name)).map(r => r.name);
-card('Who beats whom', 'Score of each row against each column, in %. Blue is winning, red is losing. Of the frozen copies, only the best eight are shown.',
-  heat(shown, shown, (a, b) => { const s = a !== b && D.scores[a]?.[b]; return s && {text:Math.round(100 * s[0]), value:s[0], tip:`${pct(s[0])}\n${a} against ${b}\n${s[1]} matches`}; }, split));
+// While training, every match has someone in it who is learning
+const learning = D.ratings.filter(r => r.kind === 'learner').map(r => r.name), against = learning.length > 1 ? learning : shown;
+card('Who beats whom', 'Score of each row against each column, in %. Blue is winning, red is losing. Of the frozen copies, only the best eight are shown. Empty where they met less than four times.',
+  heat(shown, against, (a, b) => { const s = a !== b && D.scores[a]?.[b]; return s && s[1] > 3 && {text:Math.round(100 * s[0]), value:s[0], tip:`${pct(s[0])}\n${a} against ${b}\n${s[1]} matches`}; }, split));
 const arenas = [...new Set(Object.values(D.arenas).flatMap(Object.keys))].sort();
 if (latest.length) card('Arena by arena', 'Score of those still learning against the scripted commanders, in %.',
   heat(latest, arenas, (a, b) => { const s = D.arenas[a]?.[b]; return s && {text:Math.round(100 * s[0]), value:s[0], tip:`${pct(s[0])}\n${a} on ${b}\n${s[1]} matches`}; }, split));

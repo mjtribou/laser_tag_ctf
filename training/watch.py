@@ -39,8 +39,8 @@ def main() -> None:
     for e in random.sample(entries, min(args.count, len(entries))):
         names = f"{e['red']['name']}_v_{e['blue']['name']}"
         title = f"{e['arena']}: {e['red']['name']} v {e['blue']['name']}"
-        replay = bot_replay.record(setup=as_setup(journal.game_of(e)), title=title)
-        bot_replay.save(replay, args.folder, f"{args.run}_{e.get('round', 0)}_{names}_{e['arena']}")
+        replay = {**bot_replay.record(setup=as_setup(journal.game_of(e)), title=title), "kind": "league"}
+        bot_replay.save(replay, args.folder, f"{args.run}_{e.get('round', 0)}_{names}_{e['arena']}", code=bot_replay._code_version())
         print(f"{title}, {e['captures'][0]} to {e['captures'][1]}")
     bot_replay.refresh(args.folder)
 

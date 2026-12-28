@@ -312,6 +312,14 @@ class FlagView:
         self._state.dropped_at_time = value
 
     @property
+    def away_until(self) -> float:
+        return self._state.away_until
+
+    @away_until.setter
+    def away_until(self, value: float) -> None:
+        self._state.away_until = value
+
+    @property
     def x(self) -> float:
         return self._position.x
 

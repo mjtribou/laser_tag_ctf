@@ -21,6 +21,19 @@ class NeutralFlagGameMode(GameMode):
         super().__init__(server, cfg)
         server_cfg = server.cfg.get("server", {})
         self.to_win = int(server_cfg.get("captures_to_win", 3))
+        self._rest = server_cfg.get("flag_rest_seconds", "auto")
+
+    @property
+    def flag_rest(self) -> float:
+        """Seconds that the flag is away after a capture.
+
+        If it were back at once, only the other team would be near it: the one
+        that scored is at its own base. By default it is as long as it takes to
+        run from there to the flag.
+        """
+        if self._rest == "auto":
+            self._rest = self.server.run_from_base()
+        return float(self._rest)
 
     # ------------------------------------------------------------------
     def check_objectives(self) -> None:
@@ -70,6 +83,7 @@ class NeutralFlagGameMode(GameMode):
         fx, fy, fz = self.server._flag_home_pos(flag)
         flag.x, flag.y, flag.z = fx, fy, fz
         flag.dropped_at_time = 0.0
+        flag.away_until = time.time() + self.flag_rest
         player.captures += 1
         player.carrying_flag = None
         self.server.gs.teams[player.team].captures += 1
@@ -84,6 +98,7 @@ class NeutralFlagGameMode(GameMode):
         fx, fy, fz = self.server._flag_home_pos(flag)
         flag.x, flag.y, flag.z = fx, fy, fz
         flag.dropped_at_time = 0.0
+        flag.away_until = time.time() + self.flag_rest
         player.captures += 1
         player.carrying_flag = None
         self.server.gs.teams[player.team].captures += 1

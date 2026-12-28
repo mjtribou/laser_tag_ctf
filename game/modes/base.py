@@ -328,7 +328,7 @@ class GameMode:
             flag.carried_by = None
             flag.at_base = True
             flag.x, flag.y, flag.z = self.server._flag_home_pos(flag)
-            flag.dropped_at_time = 0.0
+            flag.dropped_at_time = flag.away_until = 0.0
         for pid, player in list(self.server.gs.players.items()):
             player.tags = player.outs = player.captures = player.defences = 0
             self.respawn_player(pid)

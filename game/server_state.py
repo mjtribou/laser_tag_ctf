@@ -45,6 +45,7 @@ class Flag:
     y: float = 0.0
     z: float = 0.9          # Panda Z (up)
     dropped_at_time: float = 0.0
+    away_until: float = 0.0
 
 @dataclass
 class TeamState:

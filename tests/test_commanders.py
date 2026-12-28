@@ -234,3 +234,14 @@ def test_a_new_match_brings_new_commanders(play):
     assert len(seen) > 2
     with pytest.raises(ValueError, match="Hammer"):
         make_commander("Napoleon")
+
+
+def test_commanders_know_when_a_captured_flag_is_due(make_server, clock, run_ticks):
+    from game.commander.situation import FlagState
+
+    server = make_server(bots=2)
+    run_ticks(server, 0.1)
+    next(iter(server.gs.flags.values())).away_until = clock.t + 6.0
+    for team in (0, 1):
+        s = server.commander_desk.situation(team, clock.t)
+        assert s.flag is FlagState.HOME and s.flag_returns_in == pytest.approx(6.0)

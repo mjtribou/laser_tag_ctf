@@ -80,6 +80,8 @@ Start the server with `python server.py --map skyline` to choose one. Players' g
 
 Green rings are launch pads, and columns of light are portals: step in, and you come out of the one in the same colour. Falling off the arena counts as being tagged, and a flag that falls goes back to its stand.
 
+After a capture, the flag is away for as long as it takes to run from a base to the middle, so that the team that scored can be there when it returns. `server.flag_rest_seconds` in `configs/defaults.json` sets a fixed time instead.
+
 The arenas are built by `tools/make_arenas.py`. Each is a short function there; edit it, or add your own, and run `python tools/make_arenas.py`.
 
 ### Block textures
@@ -122,11 +124,13 @@ python -m training.league --run first --hours 6 --start training/runs/start.npz
 python -m training.report first                               # a page with ratings, progress and playing styles
 python -m training.watch first --who Viper --won              # turn a match into a replay
 python -m training.tournament scripted training/runs/first --arenas held-back
+python -m training.skill_use training/runs/first            # do they allow for good and poor bots?
 ```
 
 - A run can be stopped at any time. The same command goes on with it.
 - Matches vary in arena, team size and bot skills. Some arenas are held back, to see how well a commander plays where it never trained (`training/plan.py`).
 - Commanders are trained to win, and a little for playing in their own style (`training/rewards.py`).
+- Styles, and giving the right jobs to the right bots, are too faint next to winning and losing to be learned from the score. They are pushed directly, up to a set level (`training/taste.py`).
 - A trained network placed in `configs/commanders/NAME.npz` can be chosen by name, or by `learned` or `random`.
 
 ### Watching bots

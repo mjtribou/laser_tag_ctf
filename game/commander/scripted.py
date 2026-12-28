@@ -147,6 +147,8 @@ class ScriptedCommander:
             there += (m.spot[0] - x) ** 2 + (m.spot[1] - y) ** 2 <= close * close
         deepest = max(DEPTH_SHARES[depth_of(waiting[m.pid].place)] for m in living)
         travel = deepest * ground.length * 1.2 / RUN
+        if s.flag is FlagState.HOME and s.flag_returns_in > abs(0.5 - deepest) * ground.length / RUN:
+            return False  # there is no flag to get yet
         return there >= min(self._mood.group, len(s.bots)) or s.now - wave.began > travel + self._mood.patience
 
     def _on_our_side(self, s: Situation, wave: _Wave) -> Dict[int, Order]:
