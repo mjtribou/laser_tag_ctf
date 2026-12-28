@@ -15,7 +15,7 @@ SECONDS = 150.0
 def skills(dice: random.Random, uneven: float = 0.08) -> Dict[str, Any]:
     """Return how good the bots of each team are: much the same on average, but never the same bots."""
     level = dice.uniform(0.35, 0.85)
-    return {side: {"level": round(min(0.95, max(0.15, level + dice.gauss(0.0, uneven))), 3), "spread": round(dice.uniform(0.08, 0.3), 3)}
+    return {side: {"level": round(min(0.95, max(0.15, level + dice.gauss(0.0, uneven))), 3), "spread": round(dice.uniform(0.1, 0.35), 3)}
             for side in ("red", "blue")}
 
 

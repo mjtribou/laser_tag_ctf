@@ -11,7 +11,7 @@ from typing import Dict, Mapping
 import numpy as np
 import torch
 
-from game.commander.features import SLICES
+from game.commander.features import SKILL, SLICES
 from game.commander.orders import PLACES, Job, Lane, Stance, depth_of
 
 _BACK = [p for p in range(PLACES) if depth_of(p) <= 1]
@@ -47,6 +47,32 @@ def taste(outputs: torch.Tensor, is_bot: torch.Tensor, likes: Mapping[str, float
     leaning = inclinations(outputs, is_bot)
     total = sum(abs(v) for v in likes.values()) or 1.0
     return sum(like * leaning[habit].mean() for habit, like in likes.items()) / total
+
+
+# Who should do what. The same commander played itself, one side giving each job to its best
+# bots and the other to its worst: best on it won 62% for rushing, 57% for taking the flag and
+# 41% for holding places ahead, +-4. Hunting made no difference.
+STAFFING = {"rush": 1.0, "flag": 0.6, "forward": -0.7}
+
+
+def staffing(outputs: torch.Tensor, is_bot: torch.Tensor, mates: torch.Tensor) -> torch.Tensor:
+    """Return how well new orders go to the bots suited to them; 0 if skill makes no difference.
+
+    Everyone shares the reward, so who did the right thing takes very long to
+    find out by trial and error.
+    """
+    bots = is_bot.float()
+    n = bots.sum(1, keepdim=True).clamp(min=1)
+    skill = mates[..., SKILL].mean(-1)
+    better = ((skill - (skill * bots).sum(1, keepdim=True) / n) / 0.2).clamp(-2, 2) * bots
+    chance = {name: outputs[..., SLICES[name]].softmax(-1) for name in ("job", "place", "stance")}
+    ahead = [p for p in range(PLACES) if depth_of(p) >= 2]
+    doing = {
+        "rush": chance["stance"][..., int(Stance.RUSH)],
+        "flag": chance["job"][..., int(Job.TAKE)],
+        "forward": chance["job"][..., int(Job.GO)] * chance["place"][..., ahead].sum(-1),
+    }
+    return sum(by * ((doing[what] * better).sum(1, keepdim=True) / n).mean() for what, by in STAFFING.items())
 
 
 def head_start(weights: Mapping[str, np.ndarray], likes: Mapping[str, float], push: float = 1.5) -> Dict[str, np.ndarray]:

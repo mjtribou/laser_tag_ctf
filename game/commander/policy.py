@@ -112,8 +112,11 @@ class PolicyCommander:
         # It learned from both, and it makes two matches in a row less alike.
         self.mirror = bool(self._dice.integers(2)) if self._always is None else self._always
 
+    def look(self, situation: Situation) -> View:
+        return see(situation, self.mirror)
+
     def decide(self, situation: Situation) -> Dict[int, Order]:
-        view = see(situation, self.mirror)
+        view = self.look(situation)
         if not view.pids:
             return {}
         current = {m.pid: m.order for m in situation.bots}

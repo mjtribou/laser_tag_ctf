@@ -19,6 +19,7 @@ VERSION = 1  # change it with the layout, so that old networks are refused rathe
 HEADS = {"keep": 2, "job": len(Job), "place": PLACES, "lane": len(Lane), "stance": len(Stance)}
 OUTPUTS = sum(HEADS.values())
 MATE, ENEMY, WHOLE = 29, 9, 27  # numbers for each mate, each enemy and the whole situation
+SKILL = slice(10, 13)  # where a mate's wits, aim and eyes are
 MEMORY = 12.0  # seconds that an enemy seen is remembered
 
 

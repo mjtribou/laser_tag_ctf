@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 
 from game.commander.desk import make_commander
-from game.commander.features import HEADS, View, see, to_action
+from game.commander.features import HEADS, SKILL, View, see, to_action
 from game.commander.policy import PolicyCommander, load
 from game.constants import TEAM_BLUE, TEAM_RED
 
@@ -17,6 +17,15 @@ from .match import Match, Result, Setup
 from .rewards import HABITS, STYLES, habits, standing
 
 SIDES = {TEAM_RED: "red", TEAM_BLUE: "blue"}
+
+
+class Blind(PolicyCommander):
+    """Knows how good its team is, but not who is good, to see what knowing that is worth."""
+
+    def look(self, situation) -> View:
+        view = super().look(situation)
+        view.mates[:, SKILL] = view.mates[:, SKILL].mean(axis=0)
+        return view
 
 
 @dataclass
@@ -41,11 +50,12 @@ class Player:
     file: str = ""
     style: str = ""  # in training.rewards
     warmth: float = 1.0
+    blind: bool = False  # takes every bot for an average one
 
     def commander(self, seed: int):
         if not self.file:
             return make_commander(self.name, seed)
-        return PolicyCommander(self.name, _weights(self.file), seed, self.warmth)
+        return (Blind if self.blind else PolicyCommander)(self.name, _weights(self.file), seed, self.warmth)
 
 
 @dataclass(frozen=True)

@@ -37,7 +37,9 @@ def read(file: Path) -> Iterator[Dict[str, Any]]:
 
 
 def _player(player: Player) -> Dict[str, Any]:
-    return {k: v for k, v in asdict(player).items() if v not in ("", 1.0)}
+    """Return what sets a player apart from the usual."""
+    usual = asdict(Player(""))
+    return {k: v for k, v in asdict(player).items() if v != usual[k]}
 
 
 def match_entry(played: Played, **more: Any) -> Dict[str, Any]:

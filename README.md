@@ -122,6 +122,7 @@ python -m training.league --run first --hours 6 --start training/runs/start.npz
 python -m training.report first                               # a page with ratings, progress and playing styles
 python -m training.watch first --who Viper --won              # turn a match into a replay
 python -m training.tournament scripted training/runs/first --arenas held-back
+python -m training.skill_use training/runs/first            # do they allow for good and poor bots?
 ```
 
 - A run can be stopped at any time. The same command goes on with it.

@@ -8,7 +8,7 @@ import numpy as np
 import torch
 
 from .net import Batch, Net, judge
-from .taste import taste
+from .taste import staffing, taste
 
 
 @dataclass
@@ -20,6 +20,7 @@ class Recipe:
     openness: float = 0.004  # reward for keeping an open mind, for each bot
     value: float = 0.5
     taste: float = 0.15  # how much a style matters; 0.02 is lost in the noise, 0.4 takes over
+    staffing: float = 0.25  # how much it matters that the right bots do the right jobs
     enough: float = 0.03  # stop early once the network has changed this much
 
 
@@ -64,7 +65,7 @@ def improve(net: Net, optimiser: torch.optim.Optimizer, data: Dict[str, np.ndarr
     """
     gain = data["gain"]
     data = {**data, "gain": (gain - gain.mean()) / (gain.std() + 1e-6)}
-    log: Dict[str, list] = {k: [] for k in ("policy", "value_miss", "openness", "change", "clipped", "taste")}
+    log: Dict[str, list] = {k: [] for k in ("policy", "value_miss", "openness", "change", "clipped", "taste", "staffing")}
     done = 0
     for _ in range(recipe.rounds):
         for b in _batches(data, recipe.size):
@@ -78,14 +79,16 @@ def improve(net: Net, optimiser: torch.optim.Optimizer, data: Dict[str, np.ndarr
             miss = (values - b["returns"]).pow(2).mean()
             openness = (choice * bots).sum() / n
             liking = taste(outputs, b["is_bot"], likes) if likes else torch.zeros(())
+            staffed = staffing(outputs, b["is_bot"], b["mates"])
             optimiser.zero_grad()
-            (policy + recipe.value * miss - recipe.openness * openness - recipe.taste * indulge * liking).backward()
+            (policy + recipe.value * miss - recipe.openness * openness - recipe.taste * indulge * liking
+             - recipe.staffing * staffed).backward()
             torch.nn.utils.clip_grad_norm_(net.parameters(), 0.5)
             optimiser.step()
             with torch.no_grad():
                 log["change"].append(float((((ratio - 1) - shift) * bots).sum() / n))
                 log["clipped"].append(float((((ratio - 1).abs() > recipe.clip) * bots).sum() / n))
-            for k, v in (("policy", policy), ("value_miss", miss), ("openness", openness), ("taste", liking)):
+            for k, v in (("policy", policy), ("value_miss", miss), ("openness", openness), ("taste", liking), ("staffing", staffed)):
                 log[k].append(float(v.detach()))
         done += 1
         if np.mean(log["change"][-8:]) > recipe.enough:

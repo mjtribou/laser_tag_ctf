@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from game.commander.desk import make_commander
-from game.commander.features import ENEMY, HEADS, MATE, OUTPUTS, WHOLE, see, to_action, to_order
+from game.commander.features import ENEMY, HEADS, MATE, OUTPUTS, SKILL, WHOLE, see, to_action, to_order
 from game.commander.orders import PLACES, Job, Lane, Order, Stance, place
 from game.commander.policy import LAYERS, PolicyCommander, choose, load, run, save
 from game.constants import TEAM_BLUE, TEAM_RED
@@ -249,3 +249,62 @@ def test_every_style_pulls_a_commander_towards_what_it_likes(played, name):
 
     assert enjoys(1.0) > enjoys(0.0) + 0.05  # Mirage has the least room, as three lanes are never quite apart
     assert enjoys(1.0, push=1.5) > enjoys(1.0, push=1e-9) + 0.05
+
+
+# ---------- Knowing the bots ----------
+def test_the_skill_columns_are_where_the_tools_look(played):
+    s = CommanderEnv(TEAM_RED).reset(replace(SCRIPTED.setup, skill={"level": 0.5, "spread": 0.3}))
+    view, skills = see(s), {m.pid: m.skill for m in s.bots}
+    for row, pid in zip(view.mates, view.pids):
+        assert row[SKILL] == pytest.approx([skills[pid].wits, skills[pid].aim, skills[pid].eyes])
+    blind = rollout.Blind("Test", _weights(), mirror=False).look(s)
+    assert np.ptp(blind.mates[:, SKILL], axis=0).max() < 1e-6 and np.allclose(blind.mates[:, :10], view.mates[:, :10])
+    assert np.allclose(blind.mates[:, SKILL].mean(axis=0), view.mates[:, SKILL].mean(axis=0))
+
+
+def test_skill_use_shows_what_depends_on_skill(played):
+    from training.skill_use import WHAT, compare
+
+    weights = {k: np.zeros_like(v) for k, v in _weights().items()}
+    # One path through the network, from aim to hunting
+    for name, into, to in (("mate1", SKILL.start + 1, 0), ("mate2", 0, 0), ("bot1", 0, 0), ("orders", 0, HEADS["keep"] + Job.HUNT)):
+        weights[f"{name}.weight"][to, into] = 1.5
+    views = played.traces[TEAM_RED].views
+    aim, eyes = compare(weights, views, WHAT["aim"]), compare(weights, views, WHAT["eyes"])
+    assert aim["hunt"][1] > aim["hunt"][0] + 0.2 and aim["flag"][1] < aim["flag"][0]
+    assert eyes["hunt"][0] == pytest.approx(eyes["hunt"][1])
+
+
+def test_the_log_remembers_everything_unusual_about_a_player(played):
+    from training import journal
+
+    game = Game(SCRIPTED.setup, Player("A", "a.npz", "Viper", 0.5, blind=True), Player("Blitz"))
+    entry = journal.match_entry(replace(played, game=game))
+    assert entry["blue"] == {"name": "Blitz"}
+    assert (journal.game_of(entry).red, journal.game_of(entry).blue) == (game.red, game.blue)
+
+
+def test_better_bots_learn_to_rush_and_take_the_flag():
+    import torch
+
+    from training.learn import Recipe, improve
+    from training.net import Net
+    from training.skill_use import compare
+    from game.commander.features import View
+
+    torch.manual_seed(3)
+    dice, trace = np.random.default_rng(3), rollout.Trace()
+    for _ in range(256):
+        trace.views.append(View((1, 2, 3), dice.random((3, MATE), np.float32), dice.random((3, ENEMY), np.float32), np.ones(WHOLE, np.float32)))
+        trace.actions.append(np.zeros((3, len(HEADS)), np.int64))
+        trace.may_keep.append(np.ones(3, bool))
+        trace.likely.append(np.full(3, np.log(0.5), np.float32))
+        trace.values.append(0.0)
+    trace.rewards = trace.style = np.zeros(256, np.float32)
+    net = Net()
+    optimiser = torch.optim.Adam(net.parameters(), 1e-3)
+    for _ in range(12):
+        improve(net, optimiser, rollout.pack([trace]), Recipe(size=128, enough=1e9))
+    now = compare(net.weights(), trace.views)
+    assert now["rush"][1] > now["rush"][0] + 0.1 and now["flag"][1] > now["flag"][0] + 0.05
+    assert now["go ahead"][1] < now["go ahead"][0]
