@@ -15,7 +15,7 @@ os.chdir(ROOT)
 from panda3d.core import KeyboardButton, MouseButton, PNMImage, getModelPath, loadPrcFileData
 
 loadPrcFileData("", "win-size 640 360\naudio-library-name null\nsync-video false")
-getModelPath().appendDirectory(str(ROOT))
+getModelPath().prependDirectory(str(ROOT))
 import client
 
 port, config = int(sys.argv[1]), sys.argv[2]

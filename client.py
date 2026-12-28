@@ -13,7 +13,7 @@ from direct.gui.DirectGui import (
     DirectScrolledFrame,
 )
 from direct.gui import DirectGuiGlobals as DGG
-from panda3d.core import Vec3, Point3, DirectionalLight, AmbientLight, LVector3f, KeyboardButton, ModifierButtons, WindowProperties, ClockObject
+from panda3d.core import Vec3, Point3, LVector3f, KeyboardButton, ModifierButtons, WindowProperties, ClockObject
 from panda3d.core import LColor, MouseButton, LineSegs, TextNode
 from panda3d.core import TextNode, TransparencyAttrib, NodePath, LVecBase4f, CullFaceAttrib
 from panda3d.core import TextProperties, TextPropertiesManager
@@ -76,7 +76,9 @@ from panda3d.core import loadPrcFileData
 
 from common.net import send_json, read_json, lan_discovery_broadcast, lan_discovery_query
 from server_browser_utils import (KNOWN_SERVERS_FILE, format_uptime, load_known_servers, save_known_servers)
-from game.constants import TEAM_RED, TEAM_BLUE, TEAM_NEUTRAL, PLAYER_HEIGHT
+from game.constants import (
+    TEAM_RED, TEAM_BLUE, TEAM_NEUTRAL, PLAYER_HEIGHT, BASE_CAPTURE_RADIUS, FLAG_PICKUP_RADIUS,
+)
 from scoreboard import Scoreboard
 from game.map_gen import load_from_file as load_map_from_file
 from engine.config import get as engine_config_get
@@ -84,6 +86,7 @@ from tools import perf_dump
 from world.map_adapter import load_map_to_voxels, TacticalGraph
 from world.chunks import ChunkIndex, ChunkKey
 from world.chunk_manager import WorldChunkManager
+from render.arena_theme import apply_lighting, load_theme, make_glow, make_sky, make_trim
 from render.block_textures import load_block_textures
 from render.chunk_mesher import ChunkMesher
 
@@ -260,6 +263,7 @@ class CosmeticsManager:
         return self.palette[random.choice(keys)]
 
     def _apply_overlay_render_state(self, np, alpha=1.0, on_top=True):
+        make_glow(np)
         np.setTransparency(TransparencyAttrib.M_alpha)
         if on_top:
             np.setDepthTest(False)
@@ -1152,18 +1156,6 @@ class GameApp(ShowBase):
         print(f"[init] Interp delay = {int(self.interp_delay * 1000)} ms, predict = {int(self.interp_predict*1000)} ms")
         self.render_time: float = 0.0
 
-        # lighting
-        dlight = DirectionalLight("dlight")
-        dlight.setColor(LColor(0.9, 0.9, 0.9, 1))
-        dlnp = self.render.attachNewNode(dlight)
-        dlnp.setHpr(45, -60, 0)
-        self.render.setLight(dlnp)
-
-        alight = AmbientLight("alight")
-        alight.setColor(LColor(0.2, 0.2, 0.25, 1))
-        alnp = self.render.attachNewNode(alight)
-        self.render.setLight(alnp)
-
         # world (visual & simple bullet for occlusion later)
         # (Bullet not yet used here; scaffold kept for future)
         # self.world = BulletWorld(); self.world.setGravity(Vec3(0,0,-9.81))
@@ -1192,7 +1184,7 @@ class GameApp(ShowBase):
         self._pbr = None
         try:
             import simplepbr
-            self._pbr = simplepbr.init(use_normal_maps=True, max_lights=8)
+            self._pbr = simplepbr.init(use_normal_maps=True, max_lights=8, enable_fog=True)
             try:
                 self._pbr.exposure = float((self.settings or {}).get("video", {}).get("pbr_exposure", -0.5))
             except Exception:
@@ -1211,24 +1203,27 @@ class GameApp(ShowBase):
         self._nav_graph_data: Optional[TacticalGraph] = None
         self._nav_debug_root: Optional[NodePath] = None
         self._nav_debug_enabled = False
+        self.theme = load_theme(str(cfg.get("theme", "night")))
+        shadows = bool(self.settings.get("video", {}).get("shadows", True))
+        apply_lighting(self.render, self.theme, self.mapdata.bounds, shadows=shadows)
+        self.sky = make_sky(self.camera, self.render, self.theme, radius=0.5 * far)
         self._build_chunked_world(map_file)
 
 
-        # bases / beacons
-        self.red_beacon = self.loader.loadModel("models/box")
-        self.red_beacon.setScale(2, 2, 6)
-        self.red_beacon.setPos(self.mapdata.red_base[0], self.mapdata.red_base[1], 3)
-        self.red_beacon.setColor(1.0, 0.5, 0.1, 1)
-        self.red_beacon.reparentTo(self.render)
-
-        self.blue_beacon = self.loader.loadModel("models/box")
-        self.blue_beacon.setScale(2, 2, 6)
-        self.blue_beacon.setPos(self.mapdata.blue_base[0], self.mapdata.blue_base[1], 3)
-        self.blue_beacon.setColor(0.1, 0.5, 1.0, 1)
-        self.blue_beacon.reparentTo(self.render)
+        # Light columns that show each base from across the map
+        for base_pos, side in ((self.mapdata.red_base, "red"), (self.mapdata.blue_base, "blue")):
+            beacon = self.loader.loadModel("models/box")
+            beacon.setScale(2, 2, 6)
+            beacon.setPos(base_pos[0], base_pos[1], 3)
+            beacon.setColor(*self.theme["trim"][side], 0.25)
+            beacon.setTextureOff(1)
+            beacon.setTransparency(TransparencyAttrib.M_alpha)
+            beacon.setDepthWrite(False)
+            beacon.reparentTo(self.render)
+            make_glow(beacon)
 
         # beams root (cleared and rebuilt each frame)
-        self.beam_group = self.render.attachNewNode("beams")
+        self.beam_group = make_glow(self.render.attachNewNode("beams"))
 
         # --- Player/Bot visuals ---
         # Try to load the robot GLB once (requires panda3d-gltf)
@@ -1591,7 +1586,8 @@ class GameApp(ShowBase):
                 geom = geom_node.getGeom(gi)
                 vdata = geom.getVertexData()
                 if vdata is not None:
-                    node_vertices += vdata.getNumRows()
+                    # Geoms in a chunk share one vertex table.
+                    node_vertices = max(node_vertices, vdata.getNumRows())
                 for pi in range(geom.getNumPrimitives()):
                     prim = geom.getPrimitive(pi)
                     node_triangles += prim.getNumPrimitives()
@@ -1603,6 +1599,17 @@ class GameApp(ShowBase):
             chunk_root.removeNode()
             raise RuntimeError("[perf] chunk build produced zero mesh chunks")
 
+        make_trim(
+            self.render,
+            solid_voxels,
+            cube_size,
+            self.theme,
+            rings=(
+                (self.mapdata.red_base, BASE_CAPTURE_RADIUS, "red"),
+                (self.mapdata.blue_base, BASE_CAPTURE_RADIUS, "blue"),
+                (self.mapdata.neutral_flag_stand, FLAG_PICKUP_RADIUS, "neutral"),
+            ),
+        )
         self.world_chunks_np = chunk_root
         self.chunk_manager = manager
 

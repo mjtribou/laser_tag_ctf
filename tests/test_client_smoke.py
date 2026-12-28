@@ -79,8 +79,9 @@ def test_client_connects_plays_and_draws_the_world(tmp_path):
 
     assert seen["chunks"] == 30
     red, blue = _mean(seen["red_floor"]), _mean(seen["blue_floor"])
-    assert red[0] > red[2] * 1.1, "red side is not tinted"
-    assert blue[2] > blue[0] * 1.1, "blue side is not tinted"
+    # Compare the sides with each other, since the theme's light colours both.
+    assert red[0] / red[2] > 1.15 * blue[0] / blue[2], f"sides are not tinted: {red} {blue}"
+    assert any(r > 0.5 and r > 3 * b for r, _, b in seen["block_wall"]), "no red trim on the red side"
     # Untextured or unlit surfaces draw as one flat colour.
     assert _spread(seen["red_floor"]) > 0.004, "floor has no texture"
     assert _spread(seen["block_wall"]) > 0.01, "blocks have no texture"
