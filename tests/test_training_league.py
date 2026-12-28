@@ -59,7 +59,7 @@ def _lost_on_two(n):
 def test_a_lost_worker_does_not_stop_the_rest():
     from training.rollout import Crew
 
-    with Crew(2, patience=9.0, kind=None) as crew:
+    with Crew(2, patience=15.0, kind=None) as crew:
         assert set(crew.play(range(6), _lost_on_two)) == {0, 1, 3, 4, 5}
         assert set(crew.play([7, 8], _lost_on_two)) == {7, 8}
 

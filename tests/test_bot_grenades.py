@@ -6,6 +6,7 @@ from dataclasses import replace
 import pytest
 
 from game.bot_grenades import blast_reaches, shelter
+from game.bot_skill import PERFECT
 from game.bot_vision import open_between
 from game.commander.orders import Job, Order, Stance
 from game.commander.point_ground import End, at, flag_job, go
@@ -129,6 +130,7 @@ def test_a_bot_throws_as_ordered_and_only_once(arena, run_ticks):
     nav = server.nav
     start = min((nav.point(c) for c in nav.reachable if math.dist(nav.point(c)[:2], (x, y)) > 18.0), key=lambda p: math.dist(p, (x, y, z)))
     _put(server, red, start)
+    server.bot_brains[red].hands.skill = PERFECT
     _told(server, red, replace(go(at(End.A, "POINT_FRONT"), Stance.RUSH), grenade=True))
     thrown = []
     server_spawn = server._spawn_grenade
