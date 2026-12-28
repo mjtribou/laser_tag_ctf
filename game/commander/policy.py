@@ -7,19 +7,24 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 import numpy as np
 
-from .features import ENEMY, HEADS, MATE, OUTPUTS, SLICES, VERSION, WHOLE, View, describe, see, to_order
+from .features import CLASSIC, Layout, View
 from .orders import Job, Order
+from .point_features import POINTS
 from .situation import Situation
 
 FOLDER = Path(__file__).resolve().parents[2] / "configs" / "commanders"
 EACH, TRUNK = 64, 128  # sizes of the network
-# Layer by layer: what goes in and what comes out
-LAYERS = {
-    "mate1": (MATE, EACH), "mate2": (EACH, EACH), "enemy1": (ENEMY, EACH), "enemy2": (EACH, EACH),
-    "trunk1": (4 * EACH + WHOLE, TRUNK), "trunk2": (TRUNK, TRUNK), "bot1": (EACH + TRUNK, TRUNK), "orders": (TRUNK, OUTPUTS),
-    "value1": (TRUNK, EACH), "value": (EACH, 1),
-}
+LAYOUTS = {layout.version: layout for layout in (CLASSIC, POINTS)}
 Weights = Dict[str, np.ndarray]
+
+
+def layers(layout: Layout) -> Dict[str, Tuple[int, int]]:
+    """Return what goes into each layer and what comes out."""
+    return {
+        "mate1": (layout.mate, EACH), "mate2": (EACH, EACH), "enemy1": (layout.enemy, EACH), "enemy2": (EACH, EACH),
+        "trunk1": (4 * EACH + layout.whole, TRUNK), "trunk2": (TRUNK, TRUNK), "bot1": (EACH + TRUNK, TRUNK), "orders": (TRUNK, layout.outputs),
+        "value1": (TRUNK, EACH), "value": (EACH, 1),
+    }
 
 
 def _layer(w: Mapping[str, np.ndarray], name: str, x: np.ndarray) -> np.ndarray:
@@ -37,7 +42,7 @@ def _pool(rows: np.ndarray) -> List[np.ndarray]:
 
 
 def run(w: Weights, view: View) -> Tuple[np.ndarray, float]:
-    """Return 27 outputs for every bot to order, and how well the team seems to be doing."""
+    """Return the outputs for every bot to order, and how well the team seems to be doing."""
     mates = _relu(_layer(w, "mate2", _relu(_layer(w, "mate1", view.mates))))
     enemies = _relu(_layer(w, "enemy2", _relu(_layer(w, "enemy1", view.enemies))))
     trunk = _relu(_layer(w, "trunk1", np.concatenate(_pool(mates) + _pool(enemies) + [view.whole])))
@@ -53,29 +58,30 @@ def _log_shares(outputs: np.ndarray) -> np.ndarray:
     return outputs - np.log(np.exp(outputs).sum(axis=-1, keepdims=True))
 
 
-def choose(outputs: np.ndarray, may_keep: np.ndarray, dice: np.random.Generator, warmth: float = 1.0) -> Tuple[np.ndarray, np.ndarray]:
+def choose(outputs: np.ndarray, may_keep: np.ndarray, dice: np.random.Generator, warmth: float = 1.0, layout: Layout = CLASSIC) -> Tuple[np.ndarray, np.ndarray]:
     """Pick an action for every bot, and return how likely each was (as a logarithm).
 
-    Outputs that make no difference do not count: a place unless the job is to go
-    to one, and everything else when the bot keeps the order it has.
+    Outputs that make no difference do not count: those that do not matter for the
+    job, and everything else when the bot keeps the order it has.
     """
-    actions = np.zeros((len(outputs), len(HEADS)), np.int64)
+    actions = np.zeros((len(outputs), len(layout.heads)), np.int64)
     likely: Dict[str, np.ndarray] = {}
-    for i, (name, part) in enumerate(SLICES.items()):
+    for i, (name, part) in enumerate(layout.slices.items()):
         logs = _log_shares(outputs[:, part] / max(warmth, 1e-3))
         if name == "keep":
             logs = np.where(may_keep[:, None], logs, np.array([0.0, -np.inf]))
         noise = -np.log(-np.log(dice.random(logs.shape) * (1 - 2e-12) + 1e-12))
         actions[:, i] = np.argmax(logs + noise, axis=1)
         likely[name] = np.take_along_axis(logs, actions[:, i:i + 1], axis=1)[:, 0]
-    rest = likely["job"] + likely["lane"] + likely["stance"] + np.where(actions[:, 1] == Job.GO, likely["place"], 0.0)
+    rest = sum(np.where(np.isin(actions[:, 1], layout.matters[name]), part, 0.0) if name in layout.matters else part
+               for name, part in likely.items() if name != "keep")
     return actions, likely["keep"] + np.where(actions[:, 0] == 1, 0.0, rest)
 
 
-def save(path: Path, weights: Mapping[str, np.ndarray], about: Mapping[str, Any]) -> None:
+def save(path: Path, weights: Mapping[str, np.ndarray], about: Mapping[str, Any], layout: Layout = CLASSIC) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    rest = {**about, "version": VERSION}
+    rest = {**about, "version": layout.version}
     partial = path.with_suffix(".partial.npz")
     np.savez_compressed(partial, about=np.array(json.dumps(rest)), **{k: np.asarray(v, np.float32) for k, v in weights.items()})
     partial.replace(path)
@@ -85,25 +91,26 @@ def load(path: Path) -> Tuple[Weights, Dict[str, Any]]:
     with np.load(path, allow_pickle=False) as data:
         about = json.loads(str(data["about"]))
         weights = {k: data[k] for k in data.files if k != "about"}
-    if about.get("version") != VERSION:
-        raise ValueError(f"{path} was trained for version {about.get('version')} of the commanders, and this is version {VERSION}")
-    for name, (into, out) in LAYERS.items():
+    layout = LAYOUTS.get(about.get("version"))
+    if layout is None:
+        raise ValueError(f"{path} was trained for version {about.get('version')} of the commanders, and this game knows {', '.join(map(str, LAYOUTS))}")
+    for name, (into, out) in layers(layout).items():
         if weights[f"{name}.weight"].shape != (out, into) or weights[f"{name}.bias"].shape != (out,):
             raise ValueError(f"{path}: {name} has the wrong shape")
     return weights, about
 
 
-def learned() -> Dict[str, Path]:
-    """Return the learned commanders that come with the game, by name."""
-    return {p.stem: p for p in sorted(FOLDER.glob("*.npz"))}
+def learned(rounds: bool = False) -> Dict[str, Path]:
+    """Return the learned commanders that come with the game, by name. Those for rounds are others."""
+    return {p.stem: p for p in sorted((FOLDER / "rounds" if rounds else FOLDER).glob("*.npz"))}
 
 
 class PolicyCommander:
     """``warmth`` below 1 makes it choose what it likes best more often."""
 
-    def __init__(self, name: str, weights: Weights, seed: Optional[int] = None, warmth: float = 1.0, mirror: Optional[bool] = None, about: str = "") -> None:
+    def __init__(self, name: str, weights: Weights, seed: Optional[int] = None, warmth: float = 1.0, mirror: Optional[bool] = None, about: str = "", layout: Layout = CLASSIC) -> None:
         self.name, self.plan, self.about = name, "", about
-        self.weights, self.warmth = weights, warmth
+        self.weights, self.warmth, self.layout = weights, warmth, layout
         self._dice = np.random.default_rng(seed)
         self._always, self.mirror = mirror, bool(mirror)
 
@@ -113,7 +120,7 @@ class PolicyCommander:
         self.mirror = bool(self._dice.integers(2)) if self._always is None else self._always
 
     def look(self, situation: Situation) -> View:
-        return see(situation, self.mirror)
+        return self.layout.see(situation, self.mirror)
 
     def decide(self, situation: Situation) -> Dict[int, Order]:
         view = self.look(situation)
@@ -122,10 +129,10 @@ class PolicyCommander:
         current = {m.pid: m.order for m in situation.bots}
         outputs, value = run(self.weights, view)
         may_keep = np.array([current[pid] is not None for pid in view.pids])
-        actions, likely = choose(outputs, may_keep, self._dice, self.warmth)
+        actions, likely = choose(outputs, may_keep, self._dice, self.warmth, self.layout)
         self.note(view, actions, likely, value)
-        orders = {pid: to_order(a, current[pid], self.mirror) for pid, a in zip(view.pids, actions)}
-        self.plan = describe(orders)
+        orders = {pid: self.layout.to_order(a, current[pid], self.mirror) for pid, a in zip(view.pids, actions)}
+        self.plan = self.layout.describe(orders)
         return orders
 
     def note(self, view: View, actions: np.ndarray, likely: np.ndarray, value: float) -> None:

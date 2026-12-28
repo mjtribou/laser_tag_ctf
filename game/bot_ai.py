@@ -10,6 +10,7 @@ from typing import Any, Dict, Tuple, List, Optional, NamedTuple, Iterable, Seque
 
 from .constants import TEAM_RED, TEAM_BLUE, TEAM_NEUTRAL, PLAYER_HEIGHT, PLAYER_RADIUS
 from .bot_coordination import SquadRole
+from .bot_grenades import SAME_TIME, STANDING, WARM, Hands, forget_grenades
 from .bot_movement import RouteFollower
 from .bot_skill import PERFECT, BotSkill
 from .commander.orders import Ground, Job, Order, Stance
@@ -88,6 +89,7 @@ class SimpleBotBrain:
 # --- Shared nav-cache across all brains (one grid per map/settings) ---
 _ENEMY_MEMORY: Dict[int, Dict[int, Tuple[Tuple[float, float, float], float]]] = defaultdict(dict)
 _ENEMY_MEMORY_TTL = 12.0
+_PACE: Dict[Tuple[int, int], float] = {}  # by team and enemy: how fast they were going when last seen
 # For each team: which enemy has the flag, where they were last seen, and when.
 _CARRIER_SEEN: Dict[int, Tuple[int, Tuple[float, float, float], float]] = {}
 
@@ -96,6 +98,8 @@ def forget_all_enemies() -> None:
     """Clear what both teams remember. Sightings must not carry over into a new game."""
     _ENEMY_MEMORY.clear()
     _CARRIER_SEEN.clear()
+    _PACE.clear()
+    forget_grenades()
 
 
 def report_carrier(team: int, carrier: Any, now: float) -> None:
@@ -266,6 +270,8 @@ SPOTTED = math.radians(8.0)  # an ambush is over once an enemy in sight faces it
 FAR_AWAY = 60.0  # metres; it takes twice as long to notice someone there
 FORGET_SECONDS = 1.0  # out of view, before someone has to be noticed again
 STRAY_SECONDS = 0.35  # before an unsteady aim drifts elsewhere
+KEEP_WITHIN = 5.0  # metres of way that those who go together may be ahead of the last of them
+PATIENCE = 6.0  # seconds that they wait, for each place they go to
 ESCORT_PLACES = ((-3.0, 0.0), (5.0, 1.5), (0.0, -4.0), (0.0, 4.0))  # ahead and to the left of the carrier, on the way home
 ALARM_SECONDS = 3.0  # how long defenders react to an enemy nobody sees any more
 
@@ -439,6 +445,7 @@ class AStarBotBrain:
         target_acquire_range_m: float = 45.0,
         fov_deg: Sequence[float] = (90.0, 60.0),
         skill: BotSkill = PERFECT,
+        gameplay: Optional[Dict[str, Any]] = None,
     ) -> None:
         self.team = team
         self.base_pos = base_pos
@@ -488,6 +495,9 @@ class AStarBotBrain:
         self.order: Optional[Order] = None  # from the team's commander; without one, bots choose for themselves
         self._order_turn = 0  # among bots with the same order
         self._ground: Optional[Ground] = None
+        self.hands = Hands(skill, gameplay) if gameplay is not None else None  # for grenades, if it may use them
+        self._waited = (None, 0.0)  # for which goal, and how long, for others to catch up
+        self._last_wait = 0.0
 
         # Cached geometry for cheap line-of-sight checks
         self._los_cache_key: Optional[Tuple[int, int, float]] = None
@@ -654,6 +664,7 @@ class AStarBotBrain:
             now = time.time()
         bucket = self._enemy_memory_bucket()
         bucket[pid] = ((float(enemy.x), float(enemy.y), float(enemy.z)), float(now))
+        _PACE[self.team, pid] = math.hypot(getattr(enemy, "vx", 0.0), getattr(enemy, "vy", 0.0))
 
     def _forget_stale_enemies(self, now: float) -> None:
         bucket = self._enemy_memory_bucket()
@@ -1312,7 +1323,8 @@ class AStarBotBrain:
         )
         self._update_micro_state(ctx)
 
-        decision = self._evaluate_behaviors(ctx)
+        decision = self._dodge(ctx) or self._keep_together(ctx, self._evaluate_behaviors(ctx))
+        self._consider_a_throw(ctx, decision)
         self.last_decision = decision
 
         inputs = {
@@ -1369,12 +1381,109 @@ class AStarBotBrain:
         self._last_inputs = inputs
         return self.steer(me)
 
+    # ---------- Grenades, and going together ----------
+    def _dodge(self, ctx: BotContext) -> Optional[BotDecision]:
+        """Get away from a grenade, unless the round is won before it goes off."""
+        nav, me = self.mover.nav, ctx.me
+        if self.hands is None or nav is None:
+            return None
+        found = self.hands.danger(me, self.team, getattr(ctx.gs, "grenades", ()), nav, ctx.now)
+        if found is None:
+            return None
+        capture = ctx.gs.capture
+        if capture is not None and capture[0] == self.team and me.carrying_flag is not None and capture[2] < found[0].goes_off_at - ctx.now:
+            return None
+        place = self.hands.refuge(me, found, nav, ctx.now, self.mover.path)
+        return BotDecision("dodge", 120.0, place, metadata={"tactic": "dodge"}) if place is not None else None
+
+    def _consider_a_throw(self, ctx: BotContext, decision: BotDecision) -> None:
+        hands, me, nav = self.hands, ctx.me, self.mover.nav
+        if hands is None or nav is None:
+            return
+        if ctx.visible_enemies or decision.name == "dodge" or me.grenades <= 0:
+            hands.drop_it()  # shooting is quicker
+            return
+        if hands.throw is not None or not getattr(me, "on_ground", True) or not hands.ready_to_think(ctx.now):
+            return
+        if me.carrying_flag is not None and decision.name != "hold_point":
+            return
+        for target in self._worth_a_grenade(ctx):
+            if hands.prepare(me, self.team, target, nav, ctx.now):
+                return
+
+    def _worth_a_grenade(self, ctx: BotContext) -> Iterable[Tuple[float, float, float]]:
+        """Yield where to throw one, the best first, as places on the floor."""
+        fuse, low = self.hands.arm.fuse, 0.5 * PLAYER_HEIGHT
+        capture = ctx.gs.capture
+        if capture is not None and capture[0] != self.team and capture[2] > fuse + 0.3:
+            yield self._ground_at_point(ctx, capture[1], capture[0])
+        if self.order is not None and self.order.grenade:
+            ahead = self._ahead(ctx, self.order, fuse)
+            if ahead is not None:
+                yield ahead
+        if random.random() > 0.3 + 0.7 * self.skill.wits:
+            return  # did not think of it
+        for pid, (spot, seen_at) in sorted(self._enemy_memory_bucket().items(), key=lambda e: -e[1][1]):
+            if WARM[0] <= ctx.now - seen_at <= WARM[1] and _PACE.get((self.team, pid), 9.9) < STANDING:
+                yield (spot[0], spot[1], spot[2] - low)
+
+    def _ground_at_point(self, ctx: BotContext, end: int, team: int) -> Tuple[float, float, float]:
+        """Return where someone from a team would stand to capture, or the middle of the point if there is no telling."""
+        return self._ground.holding(team, end) if self._ground is not None else ctx.mapdata.capture_points[end]
+
+    def _ahead(self, ctx: BotContext, order: Order, fuse: float) -> Optional[Tuple[float, float, float]]:
+        """Return what a grenade that was ordered is for: whoever may be waiting where this bot is going."""
+        end = self._ground.end_of(order.place)
+        if order.job is Job.GO:
+            points = getattr(ctx.mapdata, "capture_points", None)
+            if points and self._ground.at_point(order.place):
+                return self._ground_at_point(ctx, end, self._enemy_team())
+            return self._ground.spot(self.team, order.place, 0)
+        flag = ctx.objective_flag(end)
+        if order.job is Job.TAKE and flag is not None and flag.carried_by is None:
+            # If it is away, the grenade should go off as it comes back, when everyone is waiting for it.
+            back_in = flag.away_until - ctx.now if flag.away_until else None
+            return (flag.x, flag.y, flag.z) if back_in is None or abs(back_in - fuse - 0.6) < 0.5 else None
+        known = self._last_known_enemy(ctx.now) if order.job is Job.HUNT else None
+        return (*known[0][:2], known[0][2] - 0.5 * PLAYER_HEIGHT) if known is not None and known[1] < SAME_TIME else None
+
+    def _keep_together(self, ctx: BotContext, decision: BotDecision) -> BotDecision:
+        """Wait a moment if others who are to come along are far behind."""
+        order, me = self.order, ctx.me
+        if order is None or not order.together or order.job not in (Job.GO, Job.TAKE) or ctx.visible_enemies or decision.name in ("dodge", "hold_place", "hold_point"):
+            return decision
+        going = (order.job, order.place)
+        if self._waited[0] != going:
+            self._waited = (going, 0.0)
+        if self._waited[1] >= PATIENCE or ctx.gs.capture is not None:
+            return decision
+        mine = self.mover.left(me)
+        for mate in ctx.teammates():
+            other = ctx.gs.order_of(mate.pid) if mate.alive else None
+            if other is None or not other.together or (other.job, other.place) != going:
+                continue
+            theirs = ctx.gs.way_left(mate.pid)
+            if theirs and mine and theirs - mine > KEEP_WITHIN:
+                self._waited = (going, self._waited[1] + min(0.2, max(0.0, ctx.now - self._last_wait)) if self._last_wait else 0.0)
+                self._last_wait = ctx.now
+                decision.metadata = {**(decision.metadata or {}), "waits": True}
+                return decision
+        self._last_wait = 0.0
+        return decision
+
     def steer(self, me) -> Dict[str, Any]:
         """Carry out the last decision: move, turn and shoot. Cheap enough to run every tick."""
         inputs, now = self._last_inputs, time.time()
         dx, dy, inputs["jump"] = self.mover.steer(me, now)
+        throw = self.hands.throw if self.hands is not None else None
+        waits = self.last_decision is not None and (self.last_decision.metadata or {}).get("waits")
+        if getattr(me, "on_ground", True) and (throw is not None or (waits and not self.mover.busy(me))):
+            dx = dy = 0.0  # stand still for it
+            inputs["jump"] = False
+            self.mover.rest(now)
         self._turn(me, (dx, dy), now)
-        if getattr(me, "on_ground", True):
+        inputs["grenade"] = self.hands.let_go(me, now) if throw is not None else 0.0
+        if getattr(me, "on_ground", True) and throw is None:
             if self._micro_state == "peek":
                 dx = dy = 0.0
             elif self._micro_state == "retreat" and self._micro_retreat_vec is not None:
@@ -1394,6 +1503,11 @@ class AStarBotBrain:
         # A bot that has not turned for a while, such as after respawning, does not catch up in one go.
         dt = min(max(0.0, now - self._turned_at), MAX_TURN_STEP)
         self._turned_at = now
+        if self.hands is not None and self.hands.throw is not None:
+            step = self._turn_rate_engaged * dt
+            me.yaw_rad = _turn_toward(me.yaw_rad, self.hands.throw.yaw, step)
+            me.pitch_rad = _turn_toward(me.pitch_rad, self.hands.throw.pitch, step)
+            return
         aim, moving, level = self._aim_point, bool(heading[0] or heading[1]), eye_of(me)[2]
         if aim is None:
             aim = (me.x + heading[0], me.y + heading[1], level) if moving else (*self.enemy_base[:2], level)

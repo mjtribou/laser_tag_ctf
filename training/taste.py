@@ -11,16 +11,20 @@ from typing import Dict, Mapping
 import numpy as np
 import torch
 
-from game.commander.features import SKILL, SLICES
+from game.commander.features import CLASSIC, SKILL, Layout
 from game.commander.orders import PLACES, Job, Lane, Stance, depth_of
+from game.commander.point_ground import End, Place, end_of
 
-_BACK = [p for p in range(PLACES) if depth_of(p) <= 1]
-_FRONT = [p for p in range(PLACES) if depth_of(p) >= 3]
+_AHEAD = [Place["THEIR_STREET"], Place["THEIR_BASE"], *(p for p in Place if p.name.startswith(("FLAG_THEIRS", "POINT_THEIRS", "THEIR_WAY")))]
+# Places at the back and in front, by layout
+_BACK = {"classic": [p for p in range(PLACES) if depth_of(p) <= 1], "rounds": [int(p) for p in Place if p.name.startswith("POINT")]}
+_FRONT = {"classic": [p for p in range(PLACES) if depth_of(p) >= 3], "rounds": [int(p) for p in _AHEAD]}
+_AT = [[int(p) for p in Place if end_of(p) is end] for end in End]
 
 
-def inclinations(outputs: torch.Tensor, is_bot: torch.Tensor) -> Dict[str, torch.Tensor]:
+def inclinations(outputs: torch.Tensor, is_bot: torch.Tensor, layout: Layout = CLASSIC) -> Dict[str, torch.Tensor]:
     """Return how much each decision's new orders lean towards the habits in training.rewards, from 0 to 1."""
-    chance = {name: outputs[..., part].softmax(-1) for name, part in SLICES.items()}
+    chance = {name: outputs[..., part].softmax(-1) for name, part in layout.slices.items()}
     bots = is_bot.float()
     n = bots.sum(1).clamp(min=1)
 
@@ -29,22 +33,27 @@ def inclinations(outputs: torch.Tensor, is_bot: torch.Tensor) -> Dict[str, torch
 
     go = chance["job"][..., int(Job.GO)]
     lanes = (chance["lane"] * bots.unsqueeze(-1)).sum(1) / n.unsqueeze(-1)
+    apart = torch.zeros_like(lanes[..., 0])
+    if "end" in chance:  # how evenly they are divided between the two ends
+        to = [go * chance["place"][..., _AT[end]].sum(-1) + (1 - go) * chance["end"][..., end] for end in (0, 1)]
+        apart = 2.0 * torch.minimum(share(to[0]), share(to[1]))
     return {
         "rush": share(chance["stance"][..., int(Stance.RUSH)]),
         "ambush": share(chance["stance"][..., int(Stance.AMBUSH)]),
-        "together": lanes.pow(2).sum(-1),  # all by the same way
+        "together": lanes.pow(2).sum(-1) * (1.0 - 0.5 * apart),  # all by the same way, to the same end
+        "apart": apart,
         "sides": share(1.0 - chance["lane"][..., int(Lane.CENTRE)]),
-        "forward": share(go * chance["place"][..., _FRONT].sum(-1)),
-        "guard": share(go * chance["place"][..., _BACK].sum(-1)),
+        "forward": share(go * chance["place"][..., _FRONT[layout.name]].sum(-1)),
+        "guard": share(go * chance["place"][..., _BACK[layout.name]].sum(-1)),
         "escort": share(chance["job"][..., int(Job.ESCORT)]),
         "hunt": share(chance["job"][..., int(Job.HUNT)]),
         "steadfast": share(chance["keep"][..., 1]),
     }
 
 
-def taste(outputs: torch.Tensor, is_bot: torch.Tensor, likes: Mapping[str, float]) -> torch.Tensor:
+def taste(outputs: torch.Tensor, is_bot: torch.Tensor, likes: Mapping[str, float], layout: Layout = CLASSIC) -> torch.Tensor:
     """Return how much a commander with these likes would enjoy its own orders, at most 1."""
-    leaning = inclinations(outputs, is_bot)
+    leaning = inclinations(outputs, is_bot, layout)
     total = sum(abs(v) for v in likes.values()) or 1.0
     return sum(like * leaning[habit].mean() for habit, like in likes.items()) / total
 
@@ -52,11 +61,11 @@ def taste(outputs: torch.Tensor, is_bot: torch.Tensor, likes: Mapping[str, float
 # Who should do what. The same commander played itself, one side giving each job to its best
 # bots and the other to its worst: best on it won 62% for rushing, 57% for taking the flag and
 # 41% for holding places ahead, +-4. Hunting made no difference.
-STAFFING = {"rush": 1.0, "flag": 0.6, "forward": -0.7}
+STAFFING = {"classic": {"rush": 1.0, "flag": 0.6, "forward": -0.7}, "rounds": {"rush": 1.0, "flag": 0.6}}
 WELL_STAFFED = 0.2  # of about 0.8 at most
 
 
-def staffing(outputs: torch.Tensor, is_bot: torch.Tensor, mates: torch.Tensor) -> torch.Tensor:
+def staffing(outputs: torch.Tensor, is_bot: torch.Tensor, mates: torch.Tensor, layout: Layout = CLASSIC) -> torch.Tensor:
     """Return how well new orders go to the bots suited to them; 0 if skill makes no difference.
 
     Everyone shares the reward, so who did the right thing takes very long to
@@ -66,17 +75,17 @@ def staffing(outputs: torch.Tensor, is_bot: torch.Tensor, mates: torch.Tensor) -
     n = bots.sum(1, keepdim=True).clamp(min=1)
     skill = mates[..., SKILL].mean(-1)
     better = ((skill - (skill * bots).sum(1, keepdim=True) / n) / 0.2).clamp(-2, 2) * bots
-    chance = {name: outputs[..., SLICES[name]].softmax(-1) for name in ("job", "place", "stance")}
-    ahead = [p for p in range(PLACES) if depth_of(p) >= 2]
+    chance = {name: outputs[..., layout.slices[name]].softmax(-1) for name in ("job", "place", "stance")}
+    ahead = [p for p in range(PLACES) if depth_of(p) >= 2]  # only counts in the classic game
     doing = {
         "rush": chance["stance"][..., int(Stance.RUSH)],
         "flag": chance["job"][..., int(Job.TAKE)],
         "forward": chance["job"][..., int(Job.GO)] * chance["place"][..., ahead].sum(-1),
     }
-    return sum(by * ((doing[what] * better).sum(1, keepdim=True) / n).mean() for what, by in STAFFING.items())
+    return sum(by * ((doing[what] * better).sum(1, keepdim=True) / n).mean() for what, by in STAFFING[layout.name].items())
 
 
-def head_start(weights: Mapping[str, np.ndarray], likes: Mapping[str, float], push: float = 1.5) -> Dict[str, np.ndarray]:
+def head_start(weights: Mapping[str, np.ndarray], likes: Mapping[str, float], push: float = 1.5, layout: Layout = CLASSIC) -> Dict[str, np.ndarray]:
     """Return a copy of a network that is a little more inclined to what it likes.
 
     What a commander never tries it cannot learn to do well, so a style starts
@@ -86,7 +95,7 @@ def head_start(weights: Mapping[str, np.ndarray], likes: Mapping[str, float], pu
     bias = out["orders.bias"]
 
     def more(head: str, which, by: float) -> None:
-        bias[SLICES[head].start + np.asarray(which)] += push * by
+        bias[layout.slices[head].start + np.asarray(which)] += push * by
 
     for habit, like in likes.items():
         if habit in ("rush", "ambush"):
@@ -94,7 +103,7 @@ def head_start(weights: Mapping[str, np.ndarray], likes: Mapping[str, float], pu
         elif habit in ("escort", "hunt"):
             more("job", int(Job[habit.upper()]), like)
         elif habit in ("forward", "guard"):
-            more("place", _FRONT if habit == "forward" else _BACK, like)
+            more("place", (_FRONT if habit == "forward" else _BACK)[layout.name], like)
             more("job", int(Job.GO), like / 2)
         elif habit in ("sides", "together"):  # the centre is where everyone meets
             more("lane", int(Lane.CENTRE), -like if habit == "sides" else like)

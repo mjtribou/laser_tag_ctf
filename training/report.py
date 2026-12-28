@@ -15,11 +15,12 @@ from typing import Any, Dict, List
 
 import numpy as np
 
+from game.commander.point_scripted import POINT_PERSONALITIES
 from game.commander.scripted import PERSONALITIES
 
 from . import journal
 from .ratings import rate, table
-from .rewards import HABITS, STYLES
+from .rewards import HABITS, ROUND_STYLES, STYLES
 
 RECENT = 3000  # matches that count for ratings and for who beats whom
 
@@ -28,7 +29,10 @@ def collect(folder: Path, recent: int = RECENT) -> Dict[str, Any]:
     matches = list(journal.read(folder / "matches.jsonl"))
     updates = list(journal.read(folder / "updates.jsonl"))
     late = matches[-recent:]
-    ratings = rate(journal.results(late), PERSONALITIES)
+    names = {e[side]["name"] for e in late for side in ("red", "blue")}
+    rounds = len(names & set(POINT_PERSONALITIES)) > len(names & set(PERSONALITIES))
+    scripted, likes = (POINT_PERSONALITIES, ROUND_STYLES) if rounds else (PERSONALITIES, STYLES)
+    ratings = rate(journal.results(late), scripted)
     scores = table(journal.results(late))
     habits: Dict[str, List[Dict[str, float]]] = defaultdict(list)
     for e in late:
@@ -40,7 +44,7 @@ def collect(folder: Path, recent: int = RECENT) -> Dict[str, Any]:
         for side, other, mine in (("red", "blue", score), ("blue", "red", 1 - score)):
             if e[side].get("file") and not e[other].get("file"):
                 arenas[e[side]["name"]][e["arena"]].append(mine)
-    kinds = {n: "scripted" if n in PERSONALITIES else "learner" if n in STYLES else "past" for n in ratings}
+    kinds = {n: "scripted" if n in scripted else "learner" if n in likes else "past" for n in ratings}
     ranked = sorted(ratings, key=lambda n: -ratings[n].rating)
     lines: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     for u in updates:
@@ -51,9 +55,9 @@ def collect(folder: Path, recent: int = RECENT) -> Dict[str, Any]:
         "decisions": sum(sum(e["decisions"]) for e in matches),
         "ratings": [{"name": n, "kind": kinds[n], "rating": ratings[n].rating, "unsure": ratings[n].unsure, "matches": ratings[n].matches} for n in ranked],
         "scores": {a: {b: [round(s, 3), n] for b, (s, n) in row.items()} for a, row in scores.items()},
-        "habits": {n: {h: round(float(np.mean([x[h] for x in rows])), 3) for h in HABITS} for n, rows in habits.items()},
+        "habits": {n: {h: round(float(np.mean([x.get(h, 0.0) for x in rows])), 3) for h in HABITS} for n, rows in habits.items()},
         "arenas": {n: {a: [round(float(np.mean(v)), 3), len(v)] for a, v in row.items()} for n, row in arenas.items()},
-        "lines": lines, "styles": {s.name: s.about for s in STYLES.values()},
+        "lines": lines, "styles": {s.name: s.about for s in likes.values()},
         "captures": round(float(np.mean([sum(e["captures"]) for e in late])), 2) if late else 0,
     }
 

@@ -186,6 +186,22 @@ let scale = 1, ox = 0, oy = 0;
 const X = x => ox + (x - M.x) * scale, Y = y => oy + (M.y + rows * M.cube - y) * scale;
 const ring = (x, y, r) => { g.beginPath(); g.arc(X(x), Y(y), r, 0, 7); };
 
+function drawGrenades(now) {
+  for (const [, team, from, path, off, end] of R.grenades ?? []) {
+    const f = at - from; if (f < 0) break;
+    const seen = Math.min(Math.floor(f), path.length - 1);
+    if ((off === null || now < off) && f < path.length + 1 && seen >= 0) {
+      g.strokeStyle = COLORS[team]; g.globalAlpha = 0.6; g.lineWidth = 1.5; g.setLineDash([2, 4]); g.beginPath();
+      path.slice(0, seen + 1).forEach(([x, y], i) => i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y))); g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
+      const [x, y] = path[seen]; g.fillStyle = '#fff'; ring(x, y, 5); g.fill(); g.fillStyle = COLORS[team]; ring(x, y, 3.5); g.fill();
+    }
+    const age = off === null ? -1 : now - off;
+    if (age >= 0 && age < 0.7) {  // as far as it reaches where nothing is in the way
+      g.globalAlpha = 0.5 * (1 - age / 0.7); g.fillStyle = COLORS[team]; ring(...end, R.blast * scale * Math.min(1, age / 0.1)); g.fill();
+      g.globalAlpha *= 2; g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke(); g.globalAlpha = 1;
+    }
+  }
+}
 function drawShots(now) {
   g.lineCap = 'round';
   for (const [t, team, sx, sy, ex, ey, hit] of R.shots) {
@@ -259,7 +275,7 @@ function draw() {
       g.setLineDash([]);
     }
   }
-  drawShots(now);
+  drawShots(now); drawGrenades(now);
   const flags = (R.flags ?? [R.flag]).map(f => f[whole]), taken = flags.some(f => f[2] !== null), labels = [], brief = w < 760 || h < 420;  // on small maps only the picked player's job fits
   // Lowest first, so that players on a bridge are drawn over those under it.
   for (const [id, s] of ids.map(id => [id, state(id, at)]).filter(e => e[1]).sort((a, b) => a[1][2] - b[1][2])) {
@@ -313,7 +329,7 @@ function fillPanels() {
     if (kind === 'tag' && who === null) kind = 'fall';  // how old replays put it
     const actor = kind === 'fall' ? other : who, [color, does] = EVENT[kind] ?? ['#7a819c', words(kind)];
     (totals[kind] ??= [0, 0])[R.players[actor]?.team ?? 0]++;
-    const b = make('button'), text = make('span', kind === 'tag' ? `${nameOf(who)} tagged ${nameOf(other)}` : `${nameOf(actor)} ${does}`);
+    const b = make('button'), text = make('span', kind === 'tag' ? `${nameOf(who)} tagged ${nameOf(other)}${why === 'grenade' ? ' with a grenade' : ''}` : `${nameOf(actor)} ${does}`);
     b.append(make('time', clockText(t)), text); b.onclick = () => { at = Math.max(0, Math.min(last, (t - 1.5) * R.fps)); refresh(); }; $('events').append(b);
     if (kind !== 'tag' && kind !== 'fall') { text.style.color = color; const m = make('b'); m.style.left = `${100 * t * R.fps / last}%`; m.style.background = color; $('marks').append(m); }
     return { t, b };

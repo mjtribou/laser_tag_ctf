@@ -1,7 +1,7 @@
 """Thin proxy views over ECS components for legacy code paths."""
 from __future__ import annotations
 
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple
 
 from .components import (
     FlagCarrier,
@@ -193,6 +193,19 @@ class PlayerView:
         self._weapon.shots_per_mag = value
 
     @property
+    def grenades(self) -> int:
+        return self._weapon.grenades
+
+    @grenades.setter
+    def grenades(self, value: int) -> None:
+        self._weapon.grenades = value
+        self._weapon.next_grenade_at = 0.0
+
+    @property
+    def next_grenade_at(self) -> float:
+        return self._weapon.next_grenade_at
+
+    @property
     def reload_end(self) -> float:
         return self._weapon.reload_end
 
@@ -378,6 +391,21 @@ class GameStateView:
         """Return what a bot has been told to do by its commander, if anything."""
         brain = self._server.bot_brains.get(pid)
         return brain.order if brain is not None else None
+
+    def way_left(self, pid: int) -> Optional[float]:
+        """Return how far a bot still has to go, in metres, as far as it knows."""
+        brain = self._server.bot_brains.get(pid)
+        return brain.mover.left(self.players[pid]) if brain is not None and hasattr(brain, "mover") else None
+
+    @property
+    def grenades(self):
+        """Every grenade that has not gone off yet."""
+        return self._server.thrown()
+
+    @property
+    def capture(self) -> Optional[Tuple[int, int, float]]:
+        """Which team is on a capture point with a flag, which point, and for how many seconds more."""
+        return self._server.game_mode.capture_under_way()
 
     @property
     def teams(self) -> Dict[int, TeamView]:

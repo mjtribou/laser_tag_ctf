@@ -106,6 +106,8 @@ class SnapshotBuilder:
                 "alive": health.alive,
                 "shots": weapon.shots_remaining,
                 "reload": max(0.0, weapon.reload_end - now_t),
+                "grenades": weapon.grenades,
+                "grenade_in": max(0.0, weapon.next_grenade_at - now_t),
                 "tags": stats.tags,
                 "outs": stats.outs,
                 "captures": stats.captures,

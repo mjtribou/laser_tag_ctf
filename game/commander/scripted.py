@@ -87,7 +87,13 @@ class ScriptedCommander:
         if s.flag is FlagState.THEIRS:
             self._wave = None
             return self._stop_them(s)
-        return self._get_the_flag(s)
+        orders = self._get_the_flag(s)
+        if s.flag_returns_in > 0.0:
+            # Everyone will be waiting for it. One of those who go for it has something for them.
+            taker = next((pid for pid, o in sorted(orders.items()) if o.job is Job.TAKE), None)
+            if taker is not None:
+                orders[taker] = replace(orders[taker], grenade=True)
+        return orders
 
     def _stance(self) -> Stance:
         return Stance.RUSH if self._dice.random() < self._mood.boldness else Stance.STEADY

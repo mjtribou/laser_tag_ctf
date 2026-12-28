@@ -7,9 +7,9 @@ import numpy as np
 import torch
 from torch import nn
 
-from game.commander.features import SLICES
+from game.commander.features import CLASSIC, Layout
 from game.commander.orders import Job
-from game.commander.policy import LAYERS
+from game.commander.policy import layers
 
 
 class Batch(NamedTuple):
@@ -21,9 +21,10 @@ class Batch(NamedTuple):
 
 
 class Net(nn.Module):
-    def __init__(self) -> None:
+    def __init__(self, layout: Layout = CLASSIC) -> None:
         super().__init__()
-        for name, (into, out) in LAYERS.items():
+        self.layout = layout
+        for name, (into, out) in layers(layout).items():
             layer = nn.Linear(into, out)
             nn.init.orthogonal_(layer.weight, 0.01 if name == "orders" else 1.0 if name == "value" else 2 ** 0.5)
             nn.init.zeros_(layer.bias)
@@ -52,16 +53,22 @@ class Net(nn.Module):
         self.load_state_dict({k: torch.from_numpy(np.array(v)) for k, v in weights.items()})
 
 
-def judge(outputs: torch.Tensor, actions: torch.Tensor, may_keep: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+def judge(outputs: torch.Tensor, actions: torch.Tensor, may_keep: torch.Tensor, layout: Layout = CLASSIC) -> Tuple[torch.Tensor, torch.Tensor]:
     """Return how likely each bot's action was, and how open its choice, both as in policy.choose."""
-    logs = {name: outputs[..., part].log_softmax(-1) for name, part in SLICES.items()}
-    likely = {name: logs[name].gather(-1, actions[..., i:i + 1]).squeeze(-1) for i, name in enumerate(SLICES)}
+    slices = layout.slices
+    logs = {name: outputs[..., part].log_softmax(-1) for name, part in slices.items()}
+    likely = {name: logs[name].gather(-1, actions[..., i:i + 1]).squeeze(-1) for i, name in enumerate(slices)}
     open_ = {name: -(lg.exp() * lg).sum(-1) for name, lg in logs.items()}
+    p_job = logs["job"].exp()
+    rest, choice = torch.zeros_like(likely["job"]), torch.zeros_like(likely["job"])
+    for name in likely:
+        if name == "keep":
+            continue
+        jobs = [int(j) for j in layout.matters.get(name, Job)]
+        counts = sum((actions[..., 1] == j).float() for j in jobs)
+        rest = rest + counts * likely[name]
+        choice = choice + (p_job[..., jobs].sum(-1) if name in layout.matters else 1.0) * open_[name]
     keep = torch.where(may_keep, likely["keep"], torch.zeros_like(likely["keep"]))
-    going = (actions[..., 1] == int(Job.GO)).float()
-    rest = likely["job"] + likely["lane"] + likely["stance"] + going * likely["place"]
     total = keep + (1 - actions[..., 0].float()) * rest
     p_new = torch.where(may_keep, logs["keep"][..., 0].exp(), torch.ones_like(keep))
-    p_go = logs["job"][..., int(Job.GO)].exp()
-    choice = open_["job"] + open_["lane"] + open_["stance"] + p_go * open_["place"]
     return total, may_keep.float() * open_["keep"] + p_new * choice

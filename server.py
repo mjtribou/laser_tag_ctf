@@ -22,6 +22,7 @@ from game.surface_nav import SurfaceNav
 from game.transform import wrap_pi, deg_to_rad, rad_to_deg, forward_vector, heading_forward_xy
 from game.bot_ai import SimpleBotBrain, forget_all_enemies
 from game.bot_coordination import SquadCoordinator
+from game.bot_grenades import Grenade
 from game.bot_vision import lookout_spots, open_between
 from game.commander.desk import CommanderDesk
 from game.ecs import (
@@ -214,7 +215,7 @@ class LaserTagServer:
         # Grenade state
         self._grenades: Dict[int, Dict[str, Any]] = {}  # gid -> {owner, np, node, explode_at}
         self._next_gid: int = 1
-        self._recent_explosions: List[Tuple[float,float,float]] = []
+        self._recent_explosions: List[Tuple[float, int, float, float, float]] = []  # when, which grenade, and where
         self._recent_effects: List[Dict[str, Any]] = []
 
         self._build_static_world()
@@ -709,6 +710,33 @@ class LaserTagServer:
             for offset in (0.3, 0.0, -0.4)
         )
 
+    def explosions(self) -> List[Tuple[float, int, float, float, float]]:
+        """Return the grenades that went off lately: when, which, and where. Long enough for every client to hear of them."""
+        self._recent_explosions = [e for e in self._recent_explosions if now() - e[0] < 0.5]
+        return self._recent_explosions
+
+    def clear_grenades(self) -> None:
+        """Take away those that have not gone off, before a new round."""
+        for g in self._grenades.values():
+            self.world.removeRigidBody(g["node"])
+            g["np"].removeNode()
+            self.ecs.remove_entity(g["entity"])
+        self._grenades.clear()
+
+    def thrown(self) -> List[Grenade]:
+        """Return the grenades in the air or on the floor, for bots."""
+        out = []
+        for gid, g in self._grenades.items():
+            owner = self.gs.players.get(g["owner"])
+            if owner is not None:
+                seen = g.get("seen")
+                if seen is None:
+                    seen = g["seen"] = Grenade(gid, owner.team, owner.pid, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), g["explode_at"])
+                seen.spot = tuple(float(v) for v in g["np"].getPos())
+                seen.speed = tuple(float(v) for v in g["node"].getLinearVelocity())
+                out.append(seen)
+        return out
+
     def _update_grenades(self):
         radius = float(self.cfg["gameplay"].get("grenade_radius", 5.0))
         tnow = now()
@@ -729,7 +757,7 @@ class LaserTagServer:
                         k = float(self.cfg["gameplay"].get("grenade_knockback", 3.0))
                         self._handle_player_death(pid, attacker=g["owner"], hit_point=(pl.x, pl.y, pl.z), shot_dir=(dx, dy, dz), cause="grenade", impulse_mult=k)
                         print(f'[grenade] kill gid={gid} victim={pid} by={g["owner"]}')
-                self._recent_explosions.append((float(pos.x), float(pos.y), float(pos.z)))
+                self._recent_explosions.append((tnow, gid, float(pos.x), float(pos.y), float(pos.z)))
                 self.world.removeRigidBody(g["node"])
                 g["np"].removeNode()
                 remove.append(gid)
@@ -794,6 +822,8 @@ class LaserTagServer:
             comp.crouch = bool(data.get("crouch", False))
             comp.walk = bool(data.get("walk", False))
             comp.grenade_charge = float(data.get("grenade", 0.0))
+            if comp.grenade_charge:
+                data["grenade"] = 0.0  # one throw, whether or not there is a grenade for it
             if frozen:
                 comp.mx = comp.mz = comp.grenade_charge = 0.0
                 comp.fire = comp.jump = False
@@ -859,8 +889,6 @@ class LaserTagServer:
             if not owner.alive:
                 continue
             self._spawn_grenade(owner, req.power)
-            if req.owner_pid in self.inputs:
-                self.inputs[req.owner_pid]["grenade"] = 0.0
 
         for event in self.combat_system.hit_events:
             victim_pid = self.entity_to_pid.get(event.victim_entity)
@@ -1020,7 +1048,10 @@ class LaserTagServer:
 
     def _sync_corpses(self) -> None:
         """Copy ragdoll body positions into ECS so snapshots follow them."""
-        for pid, np in self._corpse_np.items():
+        for pid, np in list(self._corpse_np.items()):
+            if np.getZ() < self._kill_z:  # over the wall and gone
+                self._remove_corpse(pid)
+                continue
             pos = self.ecs.get_component(self.pid_to_entity.get(pid), Position)
             if pos is not None:
                 pos.x, pos.y, pos.z = (float(v) for v in np.getPos())
@@ -1076,9 +1107,8 @@ class LaserTagServer:
             )
 
         explosions = [
-            {"x": x, "y": y, "z": z} for (x, y, z) in self._recent_explosions
+            {"id": gid, "x": x, "y": y, "z": z} for (_, gid, x, y, z) in self.explosions()
         ]
-        self._recent_explosions.clear()
 
         corpse_angles: Dict[int, Tuple[float, float, float]] = {}
         for pid, np in self._corpse_np.items():

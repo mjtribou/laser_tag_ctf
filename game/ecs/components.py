@@ -54,6 +54,8 @@ class Weapon:
     cooldown: float = 0.0
     spread_deg: float = 0.0
     recoil_accum: float = 0.0
+    grenades: int = 1
+    next_grenade_at: float = 0.0  # when the supply grows by one; 0 when it is full
 
 
 @dataclass

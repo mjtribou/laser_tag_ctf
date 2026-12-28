@@ -116,6 +116,8 @@ class CombatSystem(System):
         self._now = now_fn
         self.sent_updates = sent_updates
         self.respawn_seconds = float(server_cfg.get("respawn_seconds", 5.0))
+        self.grenade_supply = int(gameplay_cfg.get("grenade_supply", 1))
+        self.grenade_wait = float(gameplay_cfg.get("grenade_wait_seconds", 15.0))
         self.beam_events: List[Dict[str, float]] = []
         self.hit_events: List[HitEvent] = []
         self.grenade_requests: List[GrenadeRequest] = []
@@ -150,8 +152,14 @@ class CombatSystem(System):
                     inputs.grenade_charge = 0.0
                 continue
 
+            if weapon.next_grenade_at and now_t >= weapon.next_grenade_at:
+                weapon.grenades += 1
+                weapon.next_grenade_at = now_t + self.grenade_wait if weapon.grenades < self.grenade_supply else 0.0
             if inputs.grenade_charge and inputs.grenade_charge > 0.0:
-                self.grenade_requests.append(GrenadeRequest(entity, info.pid, float(inputs.grenade_charge)))
+                if weapon.grenades > 0:
+                    self.grenade_requests.append(GrenadeRequest(entity, info.pid, float(inputs.grenade_charge)))
+                    weapon.grenades -= 1
+                    weapon.next_grenade_at = weapon.next_grenade_at or now_t + self.grenade_wait
                 inputs.grenade_charge = 0.0
 
             spread_deg = spread_degrees(
