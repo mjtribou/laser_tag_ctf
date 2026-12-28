@@ -123,9 +123,9 @@ class CosmeticsManager:
         # The hat chosen in the profile belongs to this player only
         self.headgear = dict(self.cfg.get("headgear", {}))
         profile = (client.settings or {}).get("profile", {})
-        if isinstance(profile.get("headgear"), dict) and client.name:
+        if isinstance(profile.get("headgear"), dict) and client.client.name:
             assignments = dict(self.headgear.get("assignments", {}))
-            assignments[client.name] = profile["headgear"]
+            assignments[client.client.name] = profile["headgear"]
             self.headgear["assignments"] = assignments
 
         self.hats = None
