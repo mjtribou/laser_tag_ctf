@@ -8,6 +8,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from panda3d.core import (
     AmbientLight,
+    AntialiasAttrib,
     CompassEffect,
     DirectionalLight,
     Fog,
@@ -143,6 +144,8 @@ def make_sky(camera: NodePath, render: NodePath, theme: Dict[str, Any], radius: 
     sky = mesh.attach_to(camera)
     sky.setEffect(CompassEffect.make(render, CompassEffect.PRot))
     sky.setBin("background", 0)
+    # Smoothing the stars turns on blending, which can stay on and fade whatever is drawn next.
+    sky.setAntialias(AntialiasAttrib.M_none)
     sky.setDepthWrite(False)
     sky.setDepthTest(False)
     sky.setRenderModeThickness(2)
