@@ -21,7 +21,7 @@ import client
 port, config = int(sys.argv[1]), sys.argv[2]
 app = client.GameApp(
     client.load_config(config), host="127.0.0.1", port=port, name="Smoke",
-    interp_delay=0.0, settings={}, manual_host=True,
+    interp_delay=0.0, settings=client.load_settings("configs/client_settings.json"), manual_host=True,
 )
 out = {}
 
