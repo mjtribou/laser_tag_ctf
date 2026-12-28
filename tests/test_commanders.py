@@ -11,7 +11,7 @@ from game.commander.situation import FlagState
 from game.constants import TEAM_BLUE, TEAM_NEUTRAL, TEAM_RED
 
 FRONTIER = "configs/maps/frontier.json"
-MAPS = ["reactor", "skyline", "ziggurat", "pinball", "trench", "warp_works", "frontier"]
+MAPS = ["reactor", "skyline", "ziggurat", "pinball", "trench", "warp_works", "frontier", "switchback", "canyon", "dockyard"]
 
 
 class Fixed:

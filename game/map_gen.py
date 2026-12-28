@@ -4,6 +4,8 @@ from typing import List, Tuple, Dict, Optional, Any, Union
 import math
 import json
 
+from game.arena_path import ArenaPath
+
 @dataclass
 class Block:
     pos: Tuple[float, float, float]
@@ -29,6 +31,7 @@ class MapData:
     about: str = ""
     pads: List["LaunchPad"] = field(default_factory=list)
     portals: List["Portal"] = field(default_factory=list)
+    path: Optional[ArenaPath] = None  # from the red base to the blue one, if it is not straight
 
 
 @dataclass
@@ -118,6 +121,8 @@ def mapdata_to_dict(mapdata: MapData) -> Dict[str, Any]:
         payload["pads"] = [
             {"pos": [_encode_number(v) for v in pad.pos], "speed": _encode_number(pad.speed)} for pad in mapdata.pads
         ]
+    if mapdata.path is not None:
+        payload["path"] = {"points": [list(p) for p in mapdata.path.points], "half_width": mapdata.path.half_width}
     if mapdata.portals:
         payload["portals"] = [
             {end: [_encode_number(v) for v in getattr(portal, end)] for end in ("a", "b")} for portal in mapdata.portals
@@ -303,6 +308,7 @@ def mapdata_from_dict(data: Dict[str, Any]) -> MapData:
             LaunchPad(_to_tuple(p.get("pos"), 3, f"pads[{i}].pos"), float(p.get("speed", 10.0)))
             for i, p in enumerate(data.get("pads", ()))
         ],
+        path=ArenaPath(data["path"]["points"], data["path"]["half_width"]) if data.get("path") else None,
         portals=[
             Portal(_to_tuple(p.get("a"), 3, f"portals[{i}].a"), _to_tuple(p.get("b"), 3, f"portals[{i}].b"))
             for i, p in enumerate(data.get("portals", ()))

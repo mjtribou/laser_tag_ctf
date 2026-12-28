@@ -74,6 +74,9 @@ Start the server with `python server.py --map skyline` to choose one. Players' g
 | `trench` | The flag sits at the bottom of a canyon. Dropping in is easy, getting out is not |
 | `warp_works` | Sealed halls joined by portals |
 | `frontier` | The long one: 200 m between the bases, so being tagged costs you a 15-second run. Take the road, the canal or the ridge to a fort in the middle |
+| `switchback` | A dog leg. Down one street, round the corner and back the other way, or cut through the back alley |
+| `canyon` | The flag stands on a rock in a canyon. The bridge to it is short and very public |
+| `dockyard` | Rows of containers, with more ways through than anyone can watch |
 
 Green rings are launch pads, and columns of light are portals: step in, and you come out of the one in the same colour. Falling off the arena counts as being tagged, and a flag that falls goes back to its stand.
 
@@ -106,6 +109,9 @@ Each team of bots has a commander, who gives every bot an order every 2 seconds 
 | `Maverick` | Does something different every time |
 
 Choose them with `server.bot.commanders` in `configs/defaults.json`: a name, `random` for a new one each match, or `none` to let every bot choose for itself. They are written in `game/commander/scripted.py`, and what they can ask for is in `game/commander/orders.py`.
+
+### Bot skills
+Every bot has its own wits (how soon it reacts), aim and eyes (how wide it sees). `server.bot.skill` in `configs/defaults.json` sets the average `level` and the `spread`, from 0 to 1. Give the teams different ones with `"skill": {"red": {...}, "blue": {...}}`. Commanders know how good their own bots are, but not the enemy's.
 
 ### Watching bots
 `python tools/bot_replay.py` plays a bot match without the game client and adds a top-down replay to `replays/`. Open `replays/index.html` in a browser, on a computer or a phone, and pick a replay from the list. Play, pause and scrub, and pick a bot to see its job, path, field of view, who it can see and the options it weighed up. Useful options:

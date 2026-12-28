@@ -371,6 +371,7 @@ class LaserTagServer:
             self.mapdata.portals,
             gravity=float(gameplay["gravity"]),
             run_speed=float(gameplay.get("run_speed", 7.0)),
+            path=self.mapdata.path,
         )
         self.nav.limit_to((self.mapdata.red_base, self.mapdata.blue_base))
         self.mapdata.surface_nav = self.nav

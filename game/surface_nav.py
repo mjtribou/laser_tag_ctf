@@ -11,6 +11,8 @@ import math
 from collections import OrderedDict
 from typing import Dict, Generator, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
 
+from game.arena_path import ArenaPath
+
 Cell = Tuple[int, int, int]  # x, y, and the height of the floor stood on
 Point = Tuple[float, float, float]
 
@@ -46,12 +48,14 @@ class SurfaceNav:
         portals: Iterable = (),
         gravity: float = 9.81,
         run_speed: float = RUN_SPEED,
+        path: Optional[ArenaPath] = None,
     ) -> None:
         self.solid, self.cube = solid, cube
         self._gravity, self._run_speed = gravity, run_speed
         self.cells: Set[Cell] = {
             (x, y, z + 1) for x, y, z in solid if (x, y, z + 1) not in solid and (x, y, z + 2) not in solid
         }
+        self.path = path  # lanes follow it; without one, they run along x
         self._half_width = max((abs(y + 0.5) for _, y, _ in self.cells), default=1.0)
         self._columns: Dict[Tuple[int, int], List[int]] = {}
         for x, y, z in self.cells:
@@ -313,8 +317,15 @@ class SurfaceNav:
     def _lane_cost(self, cell: Cell, lane: int) -> float:
         """Return how many times dearer a cell is for being outside the lane."""
         if not lane:
-            return 1.0
-        across = (cell[1] + 0.5) / self._half_width
+            if self.path is None:
+                return 1.0
+            # Back alleys beside the main way are for the side lanes.
+            x, y, _ = self.point(cell)
+            return 1.0 + 2.0 * max(0.0, abs(self.path.locate(x, y)[1]) / self.path.half_width - 1.0)
+        if self.path is not None:
+            across = self.path.share_across(*self.point(cell)[:2])
+        else:
+            across = (cell[1] + 0.5) / self._half_width
         return 1.0 + LANE_PULL * max(0.0, abs(across - LANE_CENTRE * lane) - LANE_HALF_WIDTH)
 
     def _prepare(self) -> None:

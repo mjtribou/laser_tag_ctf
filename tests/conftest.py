@@ -40,7 +40,7 @@ def make_server(clock, monkeypatch):
     def _make(server=None, gameplay=None, bots=0, map_file="tests/maps/ai_test.json"):
         cfg = copy.deepcopy(base)
         cfg["map"]["file"] = map_file
-        cfg["server"]["bot"].update(fill=bots > 0, per_team_target=bots)
+        cfg["server"]["bot"].update(fill=bots > 0, per_team_target=bots, skill={})  # all perfect, unless asked otherwise
         cfg["server"].update(server or {})
         cfg["gameplay"].update(gameplay or {})
         return LaserTagServer(cfg)

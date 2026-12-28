@@ -6,9 +6,12 @@ from dataclasses import dataclass, field
 from enum import IntEnum
 from typing import Any, Dict, List, Mapping, Optional, Protocol, Tuple
 
+from game.bot_skill import PERFECT, BotSkill
+
 from .orders import Ground, Lane, Order
 
 Point = Tuple[float, float, float]
+GUESS = BotSkill(0.6, 0.6, 0.6)
 
 
 class FlagState(IntEnum):
@@ -29,6 +32,7 @@ class Mate:
     sees: int  # enemies in view
     ammo: float  # share of a full magazine; 0 while reloading
     order: Optional[Order]
+    skill: BotSkill = PERFECT  # for people, only a guess
 
 
 @dataclass(frozen=True)
@@ -102,10 +106,9 @@ def look(
     sightings: Mapping[int, Tuple[Point, float]], carrier_at: Point, time_left: float = 1.0,
 ) -> Situation:
     """Gather what ``team`` knows. ``sightings`` are its own: pid -> (where, when)."""
-    s = ground.side(team)
 
     def ours(x: float, y: float, z: float) -> Point:
-        return s * x, s * y, z
+        return ground.seen_by(team, x, y, z)
 
     mates, enemies = [], []
     for pid, p in server.gs.players.items():
@@ -116,6 +119,7 @@ def look(
                 pid, brain is not None, bool(p.alive), 0.0 if p.alive else max(0.0, p.respawn_at - now),
                 ours(p.x, p.y, p.z), p.carrying_flag is not None, len(brain.last_visible) if brain is not None and p.alive else 0,
                 0.0 if p.reload_end > now else min(1.0, p.shots_remaining / size), orders.get(pid),
+                brain.skill if brain is not None else GUESS,
             ))
         else:
             where, when = sightings.get(pid, (None, -math.inf))

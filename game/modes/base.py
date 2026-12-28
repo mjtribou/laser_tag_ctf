@@ -213,6 +213,7 @@ class GameMode:
             return None
 
         from game.bot_ai import AStarBotBrain
+        from game.bot_skill import roll
 
         team = player.team
         base_pos = self.server.mapdata.red_base if team == TEAM_RED else self.server.mapdata.blue_base
@@ -239,7 +240,14 @@ class GameMode:
             engagement_range_m=engagement_range,
             target_acquire_range_m=target_acquire_range,
             fov_deg=bot_cfg.get("fov_deg", (90.0, 60.0)),
+            skill=roll(self._skill_settings(bot_cfg, team)),
         )
+
+    @staticmethod
+    def _skill_settings(bot_cfg: Dict[str, Any], team: int) -> Optional[Dict[str, Any]]:
+        """Return the settings for a team's bots, which may be the same for both or given by colour."""
+        skill = bot_cfg.get("skill") or {}
+        return skill.get("red" if team == TEAM_RED else "blue", skill)
 
     def spawn_weapon_state(self, team: int, is_bot: bool) -> Dict[str, float]:
         """Return weapon parameters that should be applied on spawn."""
