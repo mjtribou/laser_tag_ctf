@@ -12,12 +12,11 @@
     "flag_rest_seconds": "auto",
     "friendly_fire": false,
     "rounds": {
-      "enabled": false,
-      "to_win": 3,
-      "hold_seconds": 35.0,
-      "pickup_seconds": 5.0,
-      "setup_seconds": 5.0,
-      "round_seconds": 120.0
+      "to_win": 5,
+      "hold_seconds": 5.0,
+      "round_seconds": 100.0,
+      "ready_seconds": 3.0,
+      "after_seconds": 4.0
     },
     "bot": {
       "fill": true,

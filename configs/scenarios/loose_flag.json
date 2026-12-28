@@ -3,10 +3,10 @@
   "map": "pinball",
   "seconds": 15,
   "players": [
-    { "name": "R1", "team": "red", "x": -11, "y": 1 },
+    { "name": "R1", "team": "red", "x": -15, "y": -8 },
     { "name": "R2", "team": "red", "x": -22, "y": -3 },
     { "name": "R3", "team": "red", "x": -34, "y": 3 },
-    { "name": "B1", "team": "blue", "x": 11, "y": -1 },
+    { "name": "B1", "team": "blue", "x": 15, "y": 8 },
     { "name": "B2", "team": "blue", "x": 22, "y": 3 },
     { "name": "B3", "team": "blue", "x": 34, "y": -3 }
   ]

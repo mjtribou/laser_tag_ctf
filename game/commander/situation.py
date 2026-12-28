@@ -56,7 +56,9 @@ class Situation:
     flag_returns_in: float = 0.0  # seconds until it is on its stand, if dropped or just captured
     score: Tuple[int, int] = (0, 0)  # ours, theirs
     to_win: int = 3
-    time_left: float = 1.0  # share of the match; always 1 if there is no limit
+    time_left: float = 1.0  # share of the match, or of the round; always 1 if there is no limit
+    round: int = 0  # in modes that have them
+    capture_in: Optional[float] = None  # seconds until whoever has the flag wins the round, if they are on the point
     mates: Tuple[Mate, ...] = ()
     enemies: Tuple[Enemy, ...] = ()
 
@@ -135,12 +137,17 @@ def look(
     at = carrier_at if state is FlagState.THEIRS else (flag.x, flag.y, flag.z)
     returns_in = 0.0
     if state is FlagState.LOOSE and flag.dropped_at_time > 0.0:
-        returns_in = max(0.0, flag.dropped_at_time + float(server.cfg["server"].get("flag_return_seconds", 10.0)) - now)
+        stays = server.game_mode.flag_return_seconds()
+        returns_in = 0.0 if stays is None else max(0.0, flag.dropped_at_time + stays - now)
     elif state is FlagState.HOME:
         returns_in = max(0.0, flag.away_until - now)
-    other = 1 - team
+    other, rounds = 1 - team, server.game_mode.snapshot(now) or {}
+    if rounds:
+        time_left = rounds["seconds"] / server.game_mode.round_seconds if rounds["phase"] == "live" else 1.0
+    capture = rounds.get("capture")
     return Situation(
         now, team, ground, state, ours(*at), returns_in,
         (server.gs.teams[team].captures, server.gs.teams[other].captures),
-        int(server.cfg["server"].get("captures_to_win", 3)), time_left, tuple(mates), tuple(enemies),
+        int(server.cfg["server"].get("captures_to_win", 3)), time_left,
+        rounds.get("round", 0), capture["seconds"] if capture else None, tuple(mates), tuple(enemies),
     )

@@ -5,7 +5,8 @@
     python tools/make_arenas.py reactor     # just one
 
 Each arena is a function that places blocks on a 1 m grid. Everything is added
-twice, the second time turned half way around, so both teams get the same arena.
+twice, so both teams get the same arena: the second time turned half way around,
+or as a mirror image if it has a capture point, which both teams share.
 Red is on the left (negative x). Heights are floor levels: a block from z=0 to
 z=1 is stood on at 1. What players can do, for spacing things out:
   - hop up 1 block, and jump gaps of up to 3 empty blocks
@@ -19,7 +20,7 @@ import random
 import sys
 import tempfile
 from pathlib import Path
-from typing import Callable, Dict, List, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -37,18 +38,27 @@ NAV_NODES = 110  # tactical points for the bots
 
 class Arena:
     def __init__(self, name: str, about: str, base: Tuple[float, float, float], flag: Tuple[float, float, float], reach: int = 50, nav_nodes: int = NAV_NODES,
-                 path: Sequence[Tuple[float, float]] = (), path_width: float = 0.0) -> None:
+                 path: Sequence[Tuple[float, float]] = (), path_width: float = 0.0,
+                 point: Optional[Tuple[float, float, float]] = None) -> None:
         self.name, self.about, self.base, self.flag = name, about, base, flag
-        self.reach = reach  # how far from the middle ``where`` looks
+        self.reach, self.across = reach, 70 if point else 50  # how far from the middle ``where`` looks
         self.nav_nodes = nav_nodes
         self.path, self.path_width = list(path), path_width  # for an arena that bends; the width is half of it
+        self.point = point  # where to bring the flag, in an arena for rounds
+        if point:
+            self.path = [flag[:2], point[:2]]  # so that the side ways are round our side and round theirs
+        self.flip = 1 if point else -1  # what happens to y on the other side
         self.cells: Dict[Tuple[int, int, int], int] = {}
         self.pads: List[dict] = []
         self.portals: List[dict] = []
 
+    def _other(self, x: int, y: int) -> Tuple[int, int]:
+        """Return the matching column on the other team's side."""
+        return -1 - x, y if self.point else -1 - y
+
     # ---------- Blocks ----------
     def _put(self, x: int, y: int, z: int, look) -> None:
-        for cell in ((x, y, z), (-1 - x, -1 - y, z)):
+        for cell in ((x, y, z), (*self._other(x, y), z)):
             if look is None:
                 self.cells.pop(cell, None)
             else:
@@ -64,7 +74,7 @@ class Arena:
     def where(self, inside: Callable[[float, float], bool], z0, z1, look=PANEL) -> None:
         """Fill every column whose middle satisfies ``inside``."""
         for x in range(-self.reach, self.reach):
-            for y in range(-50, 50):
+            for y in range(-self.across, self.across):
                 if inside(x + 0.5, y + 0.5):
                     for z in range(z0, z1):
                         self._put(x, y, z, look)
@@ -92,7 +102,7 @@ class Arena:
     def rooms(self, areas: Sequence[Tuple[int, int, int, int]], height: int, look=PANEL) -> None:
         """Lay a floor over rectangles (x0, x1, y0, y1) that run into each other, with a wall around them all."""
         inside = {(x, y) for x0, x1, y0, y1 in areas for x in range(x0, x1) for y in range(y0, y1)}
-        inside |= {(-1 - x, -1 - y) for x, y in inside}
+        inside |= {self._other(x, y) for x, y in inside}
         for x, y in inside:
             for z in (-2, -1):
                 self._put(x, y, z, FLOOR)
@@ -102,12 +112,12 @@ class Arena:
 
     # ---------- Features ----------
     def pad(self, x: int, y: int, z: int, speed: float) -> None:
-        for px, py in ((x + 0.5, y + 0.5), (-x - 0.5, -y - 0.5)):
+        for px, py in {(x + 0.5, y + 0.5): None, (-x - 0.5, self.flip * (y + 0.5)): None}:
             self.pads.append({"pos": [px, py, z], "speed": speed})
 
     def portal(self, a: Tuple[int, int, int], b: Tuple[int, int, int]) -> None:
         ends = [(x + 0.5, y + 0.5, z) for x, y, z in (a, b)]
-        turned = [(-x, -y, z) for x, y, z in ends]
+        turned = [(-x, self.flip * y, z) for x, y, z in ends]
         self.portals.append({"a": list(ends[0]), "b": list(ends[1])})
         if set(turned) != set(ends):
             self.portals.append({"a": list(turned[0]), "b": list(turned[1])})
@@ -123,8 +133,9 @@ class Arena:
         bx, by, bz = self.base
         return {
             "version": 1, "name": self.name, "about": self.about, "bounds": reach, "cube_size": 1, "agent_radius": 0.5,
-            "red_base": [bx, by, bz], "blue_base": [-bx, -by, bz], "neutral_flag_stand": list(self.flag),
+            "red_base": [bx, by, bz], "blue_base": [-bx, self.flip * by, bz], "neutral_flag_stand": list(self.flag),
             "pads": self.pads, "portals": self.portals, "blocks": blocks,
+            **({"capture_point": list(self.point)} if self.point else {}),
             **({"path": {"points": [list(p) for p in self.path], "half_width": self.path_width}} if self.path else {}),
         }
 
@@ -546,8 +557,73 @@ def dockyard() -> Arena:
     return a
 
 
+# ---------- Arenas for rounds: one flag, one capture point ----------
+def crossroads() -> Arena:
+    """The teams start at the ends of one street, with the flag and the capture point at the ends of the other."""
+    a = Arena(
+        "Crossroads",
+        "Four streets and a tower where they meet. The flag is at the end of one, and the only place to take it is at the end of the other.",
+        base=(-48, 0, 0), flag=(0, 47, 1), point=(0, -48, 1), reach=60, nav_nodes=220, path_width=46,
+    )
+    a.rooms([
+        (-56, -8, -11, 12), (-14, 14, -14, 15),  # a team's street, and the crossing
+        (-10, 10, 10, 38), (-14, 14, 34, 57),  # to the flag
+        (-10, 10, -38, -10), (-17, 17, -59, -34),  # to the capture point
+        (-37, -29, 8, 46), (-37, -10, 39, 46),  # the alley from a base to the flag
+        (-37, -29, -47, -8), (-37, -13, -47, -40),  # and to the capture point
+        (-26, -22, -30, -8), (-26, -8, -30, -25),  # a short cut into the side of the last street
+    ], 6)
+    # The street from the base: a gate, and things to hide behind
+    a.box(-44, -43, -10, 11, 0, 4, TECH)
+    for y0, y1 in ((-8, -4), (-1, 3), (6, 10)):
+        a.box(-44, -43, y0, y1, 0, 3, None)
+    a.box(-27, -26, -4, 5, 0, 4, PANEL)
+    a.box(-20, -19, 3, 11, 0, 3, TECH)
+    a.box(-16, -15, -10, -3, 0, 3, PANEL)
+    a.box(-22, -20, -7, -5, 0, 2, CRATE)
+    a.box(-35, -33, 3, 5, 0, 2, CRATE)
+    a.box(-38, -36, -6, -4, 0, 1, CRATE)
+    # The crossing: a tower to look down from, reached by pads that everyone can see
+    a.box(-3, 3, -3, 4, 0, 5, TECH)
+    a.box(-3, -2, -3, 4, 5, 6, CRATE)
+    a.box(-3, -2, -1, 2, 5, 6, None)
+    a.pad(-6, 0, 0, 13)
+    a.box(-12, -10, 9, 11, 0, 2, CRATE)
+    a.box(-12, -10, -10, -8, 0, 2, CRATE)
+    # To the flag: staggered walls, so nobody sees all the way
+    a.box(-9, -2, 21, 22, 0, 4, PANEL)
+    a.box(-3, 3, 28, 29, 0, 3, TECH)
+    a.box(-9, -7, 31, 33, 0, 2, CRATE)
+    a.disc(0, 47, 0, 2.5, 0, 1, TECH)
+    a.box(-7, -5, 42, 45, 0, 2, CRATE)
+    a.box(-6, -2, 52, 53, 0, 3, PANEL)
+    a.box(-22, -20, 41, 43, 0, 2, CRATE)
+    a.box(-36, -32, 29, 30, 0, 3, PANEL)  # the alley bends round these
+    a.box(-34, -30, 21, 22, 0, 3, PANEL)
+    # To the capture point
+    a.box(-9, -4, -20, -19, 0, 3, PANEL)
+    a.box(-5, 5, -27, -26, 0, 4, TECH)
+    a.box(-16, -5, -37, -36, 0, 4, PANEL)  # the front way in is between these
+    # Its hall: open in front, a door on each side, and a gallery at the back
+    a.disc(0, -48, 0, 3.6, 0, 1, TECH)
+    a.box(-9, -7, -46, -43, 0, 2, CRATE)
+    a.box(-6, -4, -42, -40, 0, 2, CRATE)
+    a.box(-12, -8, -53, -52, 0, 3, PANEL)
+    a.box(-16, 0, -58, -55, 2, 3, FLOOR)
+    a.box(-11, -10, -56, -55, 0, 2, TECH)
+    a.box(-5, -4, -56, -55, 0, 2, TECH)
+    a.box(-8, -6, -56, -55, 3, 4, CRATE)
+    a.box(-3, 0, -56, -55, 3, 4, CRATE)
+    a.stairs(-16, -51, 0, -1, 3, 0, 2)
+    a.box(-28, -26, -45, -43, 0, 2, CRATE)
+    a.box(-36, -32, -30, -29, 0, 3, PANEL)
+    a.box(-34, -30, -21, -20, 0, 3, PANEL)
+    return a
+
+
 ARENAS = {f.__name__: f for f in (
     reactor, skyline, ziggurat, pinball, trench, warp_works, frontier, switchback, canyon, dockyard,
+    crossroads,
 )}
 
 
@@ -555,17 +631,18 @@ OPPOSITE = {"N": "S", "S": "N", "E": "W", "W": "E", "north": "south", "south": "
             "red_area": "blue_area", "blue_area": "red_area"}
 
 
-def turned(node: dict) -> dict:
-    """Return the matching tactical point half way round the arena."""
-    tags = []
+def matching(node: dict, mirrored: bool) -> dict:
+    """Return the tactical point in the same place on the other team's side."""
+    tags, flip = [], 1 if mirrored else -1
+    swaps = {k: v for k, v in OPPOSITE.items() if not mirrored or k[0] not in "NSns"}
     for tag in node["tags"]:
         kind, _, value = tag.partition(":")
         if kind == "corner":
-            value = "".join(OPPOSITE[c] for c in value)
-        tags.append(f"{kind}:{OPPOSITE.get(value, value)}" if value else kind)
+            value = "".join(swaps.get(c, c) for c in value)
+        tags.append(f"{kind}:{swaps.get(value, value)}" if value else kind)
     x, y, z = node["pos"]
     fx, fy, fz = node["facing"]
-    return {**node, "id": node["id"] + "_turned", "pos": [-x, -y, z], "facing": [-fx, -fy, fz], "tags": tags}
+    return {**node, "id": node["id"] + "_turned", "pos": [-x, flip * y, z], "facing": [-fx, flip * fy, fz], "tags": tags}
 
 
 def _spread_out(nodes: List[dict], count: int) -> List[dict]:
@@ -588,16 +665,16 @@ def add_tactical_points(path: Path, count: int = NAV_NODES) -> None:
     mapdata = load_from_file(str(path))
     solid = {tuple(round(p - 0.5) for p in block.pos) for block in mapdata.blocks}
     nav = SurfaceNav(solid, 1.0, mapdata.pads, mapdata.portals, path=mapdata.path)
-    nav.limit_to((mapdata.red_base, mapdata.blue_base))
+    nav.limit_to(mapdata.places())
     nodes = [
         n for n in build_nav_graph(path)["nodes"]
         if (nav.cell_at((n["pos"][0], n["pos"][1], math.floor(n["pos"][2])))) in nav.reachable
     ]
-    # Choose them on the red side and turn a copy for blue, so neither side has better ones.
+    # Choose them on the red side and copy them for blue, so neither side has better ones.
     nodes = [n for n in nodes if n["pos"][0] < 0]
     random.Random(1).shuffle(nodes)
     nodes = sorted(_spread_out([n for n in nodes if "cover" in n["tags"]] or nodes, count // 2), key=lambda n: n["id"])
-    data["nav"] = {"nodes": nodes + [turned(n) for n in nodes]}
+    data["nav"] = {"nodes": nodes + [matching(n, mapdata.capture_point is not None) for n in nodes]}
     path.write_text(json.dumps(data, separators=(",", ":")).replace("},{", "},\n{") + "\n")
 
 

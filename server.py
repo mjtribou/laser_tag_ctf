@@ -45,7 +45,7 @@ from game.ecs import (
 )
 from game.ecs.replication import SnapshotBuilder
 from game.ecs.views import GameStateView, PlayerView, FlagView, TeamView
-from game.modes import GameMode, NeutralFlagGameMode, RoundNeutralFlagGameMode
+from game.modes import CapturePointMode, GameMode, NeutralFlagGameMode
 
 # --- Panda3D / Bullet (headless) ---
 from panda3d.core import Vec3, Point3, NodePath, BitMask32, LPoint3
@@ -232,6 +232,7 @@ class LaserTagServer:
         self._post_physics_systems = [sys for sys in systems.post_physics if sys is not None]
 
         self._init_flag_entities()
+        self.commander_desk: Optional[CommanderDesk] = None  # the mode is first
         self.game_mode.setup()
         bot_cfg = server_cfg.get("bot", {})
         self.commander_desk = CommanderDesk(self, bot_cfg.get("commanders") if self.game_mode.uses_commanders else None)
@@ -241,8 +242,8 @@ class LaserTagServer:
         mode_cls: Type[GameMode]
         if isinstance(mode_spec, str) and mode_spec.strip():
             mode_cls = self._resolve_game_mode_class(mode_spec.strip())
-        elif bool(server_cfg.get("rounds", {}).get("enabled", False)):
-            mode_cls = RoundNeutralFlagGameMode
+        elif self.mapdata.capture_point is not None:  # the arena decides
+            mode_cls = CapturePointMode
         else:
             mode_cls = NeutralFlagGameMode
         return mode_cls(self, server_cfg)
@@ -382,7 +383,7 @@ class LaserTagServer:
             run_speed=float(gameplay.get("run_speed", 7.0)),
             path=self.mapdata.path,
         )
-        self.nav.limit_to((self.mapdata.red_base, self.mapdata.blue_base))
+        self.nav.limit_to(self.mapdata.places())
         self.mapdata.surface_nav = self.nav
         self._kill_z = min(z for _, _, z in solid_voxels) * cube_size - 8.0
 
@@ -448,12 +449,13 @@ class LaserTagServer:
 
     def _find_safe_spawn_near(self, base: Tuple[float, float, float], tries: int = 30) -> Tuple[float, float, float]:
         bx, by, bz = base
+        inward = bx - math.copysign(0.01, bx)  # or a base on the edge of a cell is a metre further out for blue
         spots = []
         for x in range(-SPAWN_RADIUS, SPAWN_RADIUS + 1):
             for y in range(-SPAWN_RADIUS, SPAWN_RADIUS + 1):
                 if x * x + y * y > SPAWN_RADIUS**2:
                     continue
-                cell = self.nav.cell_at((bx + x, by + y, bz))
+                cell = self.nav.cell_at((inward + x, by + y, bz))
                 spots.extend((cell[0], cell[1], z) for z in (cell[2], cell[2] + 1) if self.nav.is_open_floor(cell[:2], z))
         if spots:
             x, y, z = self.nav.point(random.choice(spots))
@@ -525,6 +527,14 @@ class LaserTagServer:
             self.spectator_clients.remove(writer)
         except ValueError:
             pass
+
+    def sit_out(self, pid: int) -> None:
+        """Take a player who has just joined out of the round that is going on."""
+        p, health = self.gs.players[pid], self.ecs.get_component(self.pid_to_entity[pid], Health)
+        p.alive = health.alive = False
+        p.respawn_at = health.respawn_at = math.inf
+        health.hp = 0
+        self._remove_character(pid)
 
     def respawn_player(self, pid: int):
         self.game_mode.respawn_player(pid)
@@ -629,13 +639,13 @@ class LaserTagServer:
                     carrier.carrying_flag = team_flag
 
     def _dropped_flags_auto_return(self):
-        ttl = float(self.cfg["server"]["flag_return_seconds"])
+        ttl = self.game_mode.flag_return_seconds()
         t = now()
         for fl in self.gs.flags.values():
             if fl.away_until and t >= fl.away_until:
                 fl.away_until = 0.0
                 self.messagefeed.append({"t": t, "event": "flag_back"})
-            if (not fl.at_base) and (fl.carried_by is None) and fl.dropped_at_time > 0.0:
+            if ttl is not None and (not fl.at_base) and (fl.carried_by is None) and fl.dropped_at_time > 0.0:
                 if (t - fl.dropped_at_time) >= ttl:
                     fl.at_base = True
                     fl.dropped_at_time = 0.0
@@ -767,14 +777,14 @@ class LaserTagServer:
         )
 
     def _sync_inputs_to_ecs(self):
-        now_t = now()
+        now_t, frozen = now(), self.game_mode.frozen()
         for pid, entity in list(self.pid_to_entity.items()):
             comp = self.ecs.get_component(entity, ECSPlayerInput)
             if comp is None:
                 comp = ECSPlayerInput()
                 self.ecs.add_component(entity, comp)
 
-            if comp.moves is not None and not self.gs.players[pid].alive:
+            if comp.moves is not None and (frozen or not self.gs.players[pid].alive):
                 comp.moves.skip_all(now_t)  # or they would be carried out on coming back
             data = self.inputs.get(pid, {})
             comp.mx = float(data.get("mx", 0.0))
@@ -786,6 +796,10 @@ class LaserTagServer:
             comp.crouch = bool(data.get("crouch", False))
             comp.walk = bool(data.get("walk", False))
             comp.grenade_charge = float(data.get("grenade", 0.0))
+            if frozen:
+                comp.mx = comp.mz = comp.grenade_charge = 0.0
+                comp.fire = comp.jump = False
+                comp.shots.clear()
 
     def _sync_ecs_to_gamestate(self):
         for pid, entity in self.pid_to_entity.items():
@@ -1098,7 +1112,6 @@ class LaserTagServer:
             rounds=self.game_mode.snapshot(now_t),
             bot_debug=self.bot_debug,
             teams_state=self.game_mode.team_snapshot(),
-            hud=self.game_mode.hud_snapshot(now_t),
         )
         self.sent_updates.add(now_t, snapshot["players"])
         if self._match_restart_at is not None:
@@ -1108,10 +1121,10 @@ class LaserTagServer:
         return snapshot
 
     def own_state(self, pid: int) -> Optional[Dict[str, Any]]:
-        """Return what a client needs to predict its own player, or None while they are out."""
+        """Return what a client needs to predict its own player, or None while they cannot move."""
         entity = self.pid_to_entity.get(pid)
         comp = self.ecs.get_component(entity, ECSPlayerInput) if entity is not None else None
-        if comp is None or comp.moves is None or not self.gs.players[pid].alive:
+        if comp is None or comp.moves is None or not self.gs.players[pid].alive or self.game_mode.frozen():
             return None
         weapon = self.ecs.get_component(entity, Weapon)
         return {
@@ -1228,7 +1241,7 @@ class LaserTagServer:
     # ---------- Main game loop ----------
     def _ensure_bot_fill(self):
         bot_cfg = self.cfg.get("server", {}).get("bot", {})
-        if not bool(bot_cfg.get("fill", True)):
+        if not bool(bot_cfg.get("fill", True)) or not self.game_mode.bots_may_change():
             return
         per_team = int(bot_cfg.get("per_team_target", 5))
         for team, prefix in ((TEAM_RED, "BotR"), (TEAM_BLUE, "BotB")):
@@ -1240,12 +1253,17 @@ class LaserTagServer:
                 bots.sort(key=lambda p: (p.alive, p.carrying_flag is not None, -p.pid))
                 for bot in bots[:excess]:
                     self.remove_player(bot.pid)
-            elif len(members) < per_team and self.game_mode.allows_bot_join():
+            elif len(members) < per_team:
                 used = {p.name for p in bots}
                 names = (f"{prefix}{i}" for i in range(1, per_team + len(bots) + 1))
                 free = [name for name in names if name not in used]
                 for name in free[:per_team - len(members)]:
                     self.add_player(name=name, is_bot=True, team=team)
+
+    def _bot_rank(self, pid: int, blue_first: bool) -> Tuple[int, int]:
+        """Return a bot's number within its team, and then which team goes first."""
+        team = self.gs.players[pid].team
+        return sum(other < pid and self.gs.players[other].team == team for other in self.bot_brains), team if not blue_first else -team
 
     def _update_bots(self):
         THINK_HZ = 10.0
@@ -1296,11 +1314,13 @@ class LaserTagServer:
                 if hasattr(brain, "set_squad_role"):
                     brain.set_squad_role(role, nav_idx)
 
-        for pid, brain in list(self.bot_brains.items()):
-            # Initialize per-brain cadence with deterministic jitter by pid
+        # Whoever comes first gets to look for a way first, so it is up to chance which team that is.
+        blue_first = random.random() < 0.5
+        for pid, brain in sorted(self.bot_brains.items(), key=lambda b: self._bot_rank(b[0], blue_first)):
+            # Spread their thinking out, but alike for both teams
             nxt = getattr(brain, "_next_think_t", None)
             if nxt is None:
-                jitter = ((pid % 10) / 10.0) * THINK_DT  # spread inside a slice
+                jitter = (self._bot_rank(pid, False)[0] % 5) / 5.0 * THINK_DT
                 brain._next_think_t = tnow + jitter
                 # seed a benign last input so bots stay idle until first think
                 brain._last_inputs = {

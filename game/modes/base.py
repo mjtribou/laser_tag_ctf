@@ -91,11 +91,6 @@ class GameMode:
         captures = self.server.team_captures
         return {int(team): {"captures": captures.get(team, 0)} for team in self.teams()}
 
-    def hud_snapshot(self, now_t: float) -> Optional[Dict[str, Any]]:
-        """Optional mode-specific HUD payload for clients."""
-
-        return None
-
     # --- Player lifecycle ------------------------------------------
     def select_team(self) -> int:
         """Choose the team for a newly joining player.
@@ -142,8 +137,8 @@ class GameMode:
     def create_flag_carrier(self) -> FlagCarrier:
         return FlagCarrier(flag_team=None)
 
-    def allows_bot_join(self) -> bool:
-        """Return True if bots may be added right now."""
+    def bots_may_change(self) -> bool:
+        """Return True if bots may be added or removed right now, to make up the teams."""
 
         return True
 
@@ -351,11 +346,21 @@ class GameMode:
 
         return False
 
+    def frozen(self) -> bool:
+        """Return True while everyone has to wait where they are."""
+
+        return False
+
+    def flag_return_seconds(self) -> Optional[float]:
+        """Return how long a dropped flag lies about before it goes home, or None if it stays."""
+
+        return float(self.server.cfg["server"]["flag_return_seconds"])
+
     def check_objectives(self) -> None:
         """Evaluate win conditions and objective progress for the mode."""
 
     def snapshot(self, now_t: float) -> Optional[Dict[str, Any]]:
-        """Return additional snapshot payload for clients."""
+        """Return the state of the round for clients, in modes that have them."""
 
         return None
 

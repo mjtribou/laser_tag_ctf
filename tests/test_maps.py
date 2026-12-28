@@ -13,6 +13,13 @@ if str(ROOT) not in sys.path:
 from tools import make_arenas
 
 MAPS = sorted((ROOT / "configs" / "maps").glob("*.json"))
+
+
+def other(m, x, y):
+    """Return the matching position on the other team's side: turned half way round, or mirrored if they share a capture point."""
+    return (-x, y) if m.capture_point else (-x, -y)
+
+
 every_map = pytest.mark.parametrize("path", MAPS, ids=lambda p: p.stem)
 
 
@@ -38,7 +45,7 @@ def test_both_teams_can_fetch_the_flag_every_way(make_server, path):
             back = server.nav.route(m.neutral_flag_stand, base, lane)
             assert there and back, f"{team} cannot fetch the flag"
             lengths[team, lane] = server.nav.route_length(base, there) + server.nav.route_length(m.neutral_flag_stand, back)
-    # Turning the arena half way round swaps the teams and the side lanes.
+    # The other half swaps the teams and the side lanes.
     for lane in (-1, 0, 1):
         assert lengths["red", lane] == pytest.approx(lengths["blue", -lane], rel=0.12)
 
@@ -47,13 +54,13 @@ def test_both_teams_can_fetch_the_flag_every_way(make_server, path):
 def test_arena_is_the_same_for_both_teams(make_server, path):
     m = make_server(map_file=str(path)).mapdata
     blocks = {tuple(round(v, 2) for v in b.pos): b.box_type for b in m.blocks}
-    assert all(blocks.get((-x, -y, z)) == look for (x, y, z), look in blocks.items())
+    assert all(blocks.get((*other(m, x, y), z)) == look for (x, y, z), look in blocks.items())
     points = {tuple(round(v, 2) for v in n.pos) for n in m.nav_nodes}
-    assert points == {(-x, -y, z) for x, y, z in points}
+    assert points == {(*other(m, x, y), z) for x, y, z in points}
     pads = {(*pad.pos, pad.speed) for pad in m.pads}
-    assert pads == {(-x, -y, z, speed) for x, y, z, speed in pads}
+    assert pads == {(*other(m, x, y), z, speed) for x, y, z, speed in pads}
     portals = {frozenset((tuple(p.a), tuple(p.b))) for p in m.portals}
-    assert portals == {frozenset((-x, -y, z) for x, y, z in ends) for ends in portals}
+    assert portals == {frozenset((*other(m, x, y), z) for x, y, z in ends) for ends in portals}
 
 
 @every_map
@@ -82,7 +89,7 @@ def test_both_teams_have_matching_lookouts_that_can_be_reached(make_server, run_
     run_ticks(server, 0.1)
     nodes, m = {n.node_id: n.pos for n in server.mapdata.nav_nodes}, server.mapdata
     red, blue = ([nodes[n] for n in server.squad_coordinators[t].lookouts] for t in (0, 1))
-    assert len(red) >= 2 and red == [(-x, -y, z) for x, y, z in blue]
+    assert len(red) >= 2 and red == [(*other(m, x, y), z) for x, y, z in blue]
     for spot in red:
         assert server.nav.route(m.red_base, spot)
         assert math.dist(spot, m.red_base) < math.dist(spot, m.blue_base)

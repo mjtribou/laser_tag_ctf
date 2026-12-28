@@ -31,7 +31,15 @@ class MapData:
     about: str = ""
     pads: List["LaunchPad"] = field(default_factory=list)
     portals: List["Portal"] = field(default_factory=list)
-    path: Optional[ArenaPath] = None  # from the red base to the blue one, if it is not straight
+    path: Optional[ArenaPath] = None  # from the red base to the blue one, if it is not straight; or from the flag to the capture point
+    # Where to bring the flag, in arenas played in rounds. Their halves are mirror
+    # images, so that both teams have the flag on one side and this on the other.
+    # In all others the halves are the same turned half way round.
+    capture_point: Optional[Tuple[float, float, float]] = None
+
+    def places(self) -> List[Tuple[float, float, float]]:
+        """Return the places that everyone keeps going to."""
+        return [self.red_base, self.blue_base] + ([self.neutral_flag_stand, self.capture_point] if self.capture_point else [])
 
 
 @dataclass
@@ -117,6 +125,8 @@ def mapdata_to_dict(mapdata: MapData) -> Dict[str, Any]:
     }
     if mapdata.name:
         payload = {"name": mapdata.name, "about": mapdata.about, **payload}
+    if mapdata.capture_point is not None:
+        payload["capture_point"] = [_encode_number(v) for v in mapdata.capture_point]
     if mapdata.pads:
         payload["pads"] = [
             {"pos": [_encode_number(v) for v in pad.pos], "speed": _encode_number(pad.speed)} for pad in mapdata.pads
@@ -304,6 +314,7 @@ def mapdata_from_dict(data: Dict[str, Any]) -> MapData:
         nav_links=nav_links,
         name=str(data.get("name", "")),
         about=str(data.get("about", "")),
+        capture_point=_to_tuple(data["capture_point"], 3, "capture_point") if data.get("capture_point") else None,
         pads=[
             LaunchPad(_to_tuple(p.get("pos"), 3, f"pads[{i}].pos"), float(p.get("speed", 10.0)))
             for i, p in enumerate(data.get("pads", ()))

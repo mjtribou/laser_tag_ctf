@@ -143,6 +143,15 @@ class Ground:
         along, left = self.path.locate(s * x, s * y)
         return along - 0.5 * self.length, left, z
 
+    def watch(self, team: int, number: int, turn: int = 0, coming: Optional[Sequence[float]] = None) -> Optional[Point]:
+        """Return what to look at from a spot, if it is not simply the flag."""
+        return None
+
+    @staticmethod
+    def tell(order: Order) -> str:
+        """Put an order in words."""
+        return str(order)
+
     def nearest_place(self, x: float, y: float) -> int:
         """Return the place around a position, as commanders see it."""
         return min(range(PLACES), key=lambda n: math.dist((x, y), self._centres[n][:2]))

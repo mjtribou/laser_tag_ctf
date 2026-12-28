@@ -1,11 +1,11 @@
 """Game mode implementations."""
 from .base import GameMode, ModeSystems
+from .capture_point import CapturePointMode
 from .neutral_flag import NeutralFlagGameMode
-from .rounds import RoundNeutralFlagGameMode
 
 __all__ = [
+    "CapturePointMode",
     "GameMode",
     "ModeSystems",
     "NeutralFlagGameMode",
-    "RoundNeutralFlagGameMode",
 ]
