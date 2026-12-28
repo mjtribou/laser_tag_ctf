@@ -80,6 +80,8 @@ Start the server with `python server.py --map skyline` to choose one. Players' g
 
 Green rings are launch pads, and columns of light are portals: step in, and you come out of the one in the same colour. Falling off the arena counts as being tagged, and a flag that falls goes back to its stand.
 
+After a capture, the flag is away for as long as it takes to run from a base to the middle, so that the team that scored can be there when it returns. `server.flag_rest_seconds` in `configs/defaults.json` sets a fixed time instead.
+
 The arenas are built by `tools/make_arenas.py`. Each is a short function there; edit it, or add your own, and run `python tools/make_arenas.py`.
 
 ### Block textures

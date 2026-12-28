@@ -43,7 +43,7 @@ class SnapshotBuilder:
         hud: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         players = self._collect_players(now_t, corpse_angles)
-        flags = self._collect_flags()
+        flags = self._collect_flags(now_t)
         teams = teams_state if teams_state is not None else {
             team_id: {"captures": captures} for team_id, captures in team_captures.items()
         }
@@ -136,7 +136,7 @@ class SnapshotBuilder:
 
         return players
 
-    def _collect_flags(self) -> List[Dict[str, Any]]:
+    def _collect_flags(self, now_t: float) -> List[Dict[str, Any]]:
         flags: List[Dict[str, Any]] = []
         for _, (state, pos) in self.world.query(FlagState, Position):
             flags.append(
@@ -147,6 +147,7 @@ class SnapshotBuilder:
                     "x": pos.x,
                     "y": pos.y,
                     "z": pos.z,
+                    "back_in": max(0.0, state.away_until - now_t),
                 }
             )
         return flags

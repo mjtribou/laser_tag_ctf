@@ -18,7 +18,7 @@ def _jobs(players, *, x=0.0, y=0.0, carrier=None, at_base=False, team=TEAM_NEUTR
     if carrier is not None:
         holder = next(p for p in players if p.pid == carrier)
         holder.carrying_flag, x, y = team, holder.x, holder.y
-    flag = SimpleNamespace(team=team, x=x, y=y, z=1.0, carried_by=carrier, at_base=at_base)
+    flag = SimpleNamespace(team=team, x=x, y=y, z=1.0, carried_by=carrier, away_until=0.0, at_base=at_base)
     gs = SimpleNamespace(players={p.pid: p for p in players}, flags={team: flag})
     jobs = {}
     for p in players:

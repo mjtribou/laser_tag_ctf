@@ -155,7 +155,8 @@ class Recorder:
             if brain is not None and p.alive and getattr(brain, "last_decision", None) is not None:
                 self._plan(track["plans"], brain)
         flag = next(iter(self.server.gs.flags.values()))
-        self.flags.append([round(flag.x, 2), round(flag.y, 2), flag.carried_by])
+        away = max(0.0, flag.away_until - time.time())
+        self.flags.append([round(flag.x, 2), round(flag.y, 2), flag.carried_by, *([round(away, 1)] if away else [])])
         for team, commander in self.server.commander_desk.commanders.items():
             if commander is not None:
                 told = self.commanders.setdefault(team, {"name": commander.name, "about": _about(commander), "plans": []})

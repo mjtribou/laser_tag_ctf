@@ -15,7 +15,7 @@ GUESS = BotSkill(0.6, 0.6, 0.6)
 
 
 class FlagState(IntEnum):
-    HOME = 0  # on its stand
+    HOME = 0  # on its stand, or soon will be
     LOOSE = 1  # dropped
     OURS = 2  # carried by one of us
     THEIRS = 3
@@ -53,7 +53,7 @@ class Situation:
     ground: Ground = field(repr=False)
     flag: FlagState = FlagState.HOME
     flag_spot: Point = (0.0, 0.0, 0.0)  # where it is believed to be
-    flag_returns_in: float = 0.0  # seconds, if dropped
+    flag_returns_in: float = 0.0  # seconds until it is on its stand, if dropped or just captured
     score: Tuple[int, int] = (0, 0)  # ours, theirs
     to_win: int = 3
     time_left: float = 1.0  # share of the match; always 1 if there is no limit
@@ -136,6 +136,8 @@ def look(
     returns_in = 0.0
     if state is FlagState.LOOSE and flag.dropped_at_time > 0.0:
         returns_in = max(0.0, flag.dropped_at_time + float(server.cfg["server"].get("flag_return_seconds", 10.0)) - now)
+    elif state is FlagState.HOME:
+        returns_in = max(0.0, flag.away_until - now)
     other = 1 - team
     return Situation(
         now, team, ground, state, ours(*at), returns_in,

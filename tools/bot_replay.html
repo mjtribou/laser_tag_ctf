@@ -254,7 +254,7 @@ function draw() {
     }
   }
   drawShots(now);
-  const [fx, fy, holder] = R.flag[whole], labels = [], brief = w < 760 || h < 420;  // on small maps only the picked player's job fits
+  const [fx, fy, holder, backIn] = R.flag[whole], labels = [], brief = w < 760 || h < 420;  // on small maps only the picked player's job fits
   // Lowest first, so that players on a bridge are drawn over those under it.
   for (const [id, s] of ids.map(id => [id, state(id, at)]).filter(e => e[1]).sort((a, b) => a[1][2] - b[1][2])) {
     const color = COLORS[R.players[id].team], x = X(s[0]), y = Y(s[1]);
@@ -267,9 +267,10 @@ function draw() {
     labels.push([x, y, brief ? R.players[id].name.replace(/^Bot/, '') : R.players[id].name, d && (!brief || picked === id) ? words(d.job) : '']);
   }
   const held = holder === null ? null : state(holder, at), lx = X(held ? held[0] : fx), ly = Y(held ? held[1] : fy);
-  g.strokeStyle = g.fillStyle = '#ffd34d'; g.lineWidth = 2.5;
+  g.strokeStyle = g.fillStyle = '#ffd34d'; g.lineWidth = 2.5; if (backIn) g.globalAlpha = 0.35;
   if (held) { g.beginPath(); g.arc(lx, ly, size + 3, 0, 7); g.stroke(); }
-  g.beginPath(); g.moveTo(lx, ly); g.lineTo(lx, ly - size * 3.2); g.stroke(); g.beginPath(); g.moveTo(lx, ly - size * 3.2); g.lineTo(lx + size * 1.7, ly - size * 2.5); g.lineTo(lx, ly - size * 1.8); g.fill();
+  g.beginPath(); g.moveTo(lx, ly); g.lineTo(lx, ly - size * 3.2); g.stroke(); g.beginPath(); g.moveTo(lx, ly - size * 3.2); g.lineTo(lx + size * 1.7, ly - size * 2.5); g.lineTo(lx, ly - size * 1.8); g.fill(); g.globalAlpha = 1;
+  if (backIn) { g.font = 'bold 13px system-ui,sans-serif'; g.textAlign = 'center'; g.fillText(Math.ceil(backIn), lx, ly + 16); }  // captured, and due back in so many seconds
   // Labels, nudged down where they would overlap.
   g.font = `${brief ? 11 : 12}px system-ui,sans-serif`; g.textAlign = 'center'; const used = [];
   for (const [x, y, name, job] of labels.sort((a, b) => a[1] - b[1])) {

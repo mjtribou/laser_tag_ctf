@@ -2338,9 +2338,11 @@ class GameApp(ShowBase):
         hud = snapshot.get('hud') if snapshot else None
         rounds = hud.get('rounds') if isinstance(hud, dict) else None
         if not isinstance(rounds, dict) or not rounds.get('enabled'):
-            self.round_timer_text.setText("")
-            self.round_phase_text.setText("")
-            self.round_timer_text.setColor(*self._round_timer_base_color)
+            back_in = max((float(f.get('back_in', 0.0)) for f in (snapshot or {}).get('flags', [])), default=0.0)
+            waiting = back_in > 0.0 and not snapshot.get('match_over')
+            self.round_timer_text.setText(str(math.ceil(back_in)) if waiting else "")
+            self.round_phase_text.setText("Flag returns in" if waiting else "")
+            self.round_timer_text.setColor(*(self._round_timer_warn_color if back_in <= 3.0 else self._round_timer_base_color))
             return
 
         phase = str(rounds.get('phase') or '')
@@ -2632,6 +2634,10 @@ class GameApp(ShowBase):
                 self.flag_nodes[team] = root
 
             root.setPos(x, y, z)
+            # After a capture it is away for a while; its place shows as a ghost
+            away = float((a1 or a0).get("back_in", 0.0)) > 0.0
+            root.setTransparency(TransparencyAttrib.MAlpha if away else TransparencyAttrib.MNone)
+            root.setAlphaScale(0.18 if away else 1.0)
 
     def _update_spectator_controls(self, dt: float) -> None:
         if self.spec_pos is None:
@@ -3024,6 +3030,8 @@ class GameApp(ShowBase):
                     parts = [(name, team), " dropped the flag"]
                 elif evt == 'capture':
                     parts = [(name, team), " captured the flag!"]
+                elif evt == 'flag_back':
+                    parts = ["The flag is back"]
                 elif evt == 'flag_secured':
                     team_id = self._coerce_team_value(ev.get('team'))
                     if team_id in (TEAM_RED, TEAM_BLUE):

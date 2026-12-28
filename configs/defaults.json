@@ -9,6 +9,7 @@
     "match_restart_seconds": 10,
     "respawn_seconds": 1,
     "flag_return_seconds": 10,
+    "flag_rest_seconds": "auto",
     "friendly_fire": false,
     "rounds": {
       "enabled": false,
