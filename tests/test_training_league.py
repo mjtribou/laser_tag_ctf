@@ -176,8 +176,28 @@ def test_the_report_is_one_page_with_everything_in_it(league):
     league.round(HereAndNow(4.0))
     page = report.write(league.folder, league.folder / "report.html").read_text()
     data = report.collect(league.folder)
-    assert "/*DATA*/null" not in page and "http" not in page.replace("http://www.w3.org/2000/svg", "")
-    assert data["matches"] == 8 and set(data["lines"]) == {"Rookie", *STYLES} and data["rounds"] == 2
+    assert "/*DATA*/null" not in page and "://" not in page.replace("http://www.w3.org/2000/svg", "")
+    assert data["matches"] == 8 and set(data["lines"]) == {"Rookie", *STYLES} and data["rounds"] == 2 and data["school"] is not None
+
+    # With a file of numbers beside it, for pages that are open to keep up with
+    out = report.write(league.folder, league.folder / "live.html", live={"every": 60.0, "ends": None})
+    assert json.loads((league.folder / "live.json").read_text())["live"] == {"every": 60.0, "ends": None, "file": "live.json"}
+    assert '"file":"live.json"' in out.read_text()
+
+
+def test_the_report_shows_rounds_won_through_time():
+    from training import report
+
+    def match(n, me, you, won, lost):
+        return {"round": n, "red": {"name": me, "file": "x.npz"}, "blue": {"name": you}, "captures": [won, lost]}
+
+    hours = {n: n / 10 for n in range(1, 41)}
+    matches = [match(n, "Viper", "Comet", *((0, 10) if n <= 20 else (10, 0))) for n in range(1, 41)] + [match(5, "Viper", "Warden", 3, 2)]
+    won = report._won(matches, hours)
+    line = won["Viper"]["Comet"]
+    assert set(won["Viper"]) == {"Comet"}  # five rounds say nothing about the other
+    assert line[0][1] == 0.0 and line[-1] == [4.0, 1.0, 100] and [v for _, v, _ in line] == sorted(v for _, v, _ in line)
+    assert report._speed(matches, hours)[4][1] == pytest.approx(2 / 6, abs=0.05)
 
 
 def test_a_league_for_rounds(tmp_path):

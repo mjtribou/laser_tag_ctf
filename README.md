@@ -136,6 +136,7 @@ Commanders can also be learned. Training needs PyTorch; the game itself does not
 python -m training.imitate --out training/runs/start.npz      # first, play like the scripted ones
 python -m training.league --run first --hours 6 --start training/runs/start.npz
 python -m training.report first                               # a page with ratings, progress and playing styles
+python -m training.report first --every 60 --out replays/training.html  # the same, kept up to date
 python -m training.watch first --who Viper --won              # turn a match into a replay
 python -m training.tournament scripted training/runs/first --arenas held-back
 python -m training.skill_use training/runs/first            # do they allow for good and poor bots?
