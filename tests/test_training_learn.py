@@ -227,7 +227,7 @@ def test_every_style_pulls_a_commander_towards_what_it_likes(played, name):
 
     from training.learn import Recipe, improve
     from training.net import Batch, Net
-    from training.taste import taste
+    from training.taste import head_start, taste
 
     torch.manual_seed(1)
     data = rollout.pack(list(played.traces.values()))
@@ -236,12 +236,16 @@ def test_every_style_pulls_a_commander_towards_what_it_likes(played, name):
     b = {k: torch.from_numpy(v) for k, v in data.items()}
     views = Batch(b["mates"], b["is_mate"], b["enemies"], b["is_enemy"], b["whole"])
 
-    def enjoys(indulge):
+    def enjoys(indulge, push=0.0):
         torch.manual_seed(2)
         net = Net()
+        net.set_weights(head_start(net.weights(), STYLES[name].likes, push))
+        if push:
+            return taste(net(views)[0], b["is_bot"], STYLES[name].likes).item()
         optimiser = torch.optim.Adam(net.parameters(), 3e-3)
         for _ in range(12):
             improve(net, optimiser, data, Recipe(rounds=2, size=64, enough=1e9), STYLES[name].likes, indulge)
         return taste(net(views)[0], b["is_bot"], STYLES[name].likes).item()
 
     assert enjoys(1.0) > enjoys(0.0) + 0.05  # Mirage has the least room, as three lanes are never quite apart
+    assert enjoys(1.0, push=1.5) > enjoys(1.0, push=1e-9) + 0.05

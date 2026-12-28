@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Dict, Mapping
 
+import numpy as np
 import torch
 
 from game.commander.features import SLICES
@@ -46,3 +47,30 @@ def taste(outputs: torch.Tensor, is_bot: torch.Tensor, likes: Mapping[str, float
     leaning = inclinations(outputs, is_bot)
     total = sum(abs(v) for v in likes.values()) or 1.0
     return sum(like * leaning[habit].mean() for habit, like in likes.items()) / total
+
+
+def head_start(weights: Mapping[str, np.ndarray], likes: Mapping[str, float], push: float = 1.5) -> Dict[str, np.ndarray]:
+    """Return a copy of a network that is a little more inclined to what it likes.
+
+    What a commander never tries it cannot learn to do well, so a style starts
+    with a push, and learning sorts out when it pays.
+    """
+    out = {k: np.array(v) for k, v in weights.items()}
+    bias = out["orders.bias"]
+
+    def more(head: str, which, by: float) -> None:
+        bias[SLICES[head].start + np.asarray(which)] += push * by
+
+    for habit, like in likes.items():
+        if habit in ("rush", "ambush"):
+            more("stance", int(Stance[habit.upper()]), like)
+        elif habit in ("escort", "hunt"):
+            more("job", int(Job[habit.upper()]), like)
+        elif habit in ("forward", "guard"):
+            more("place", _FRONT if habit == "forward" else _BACK, like)
+            more("job", int(Job.GO), like / 2)
+        elif habit in ("sides", "together"):  # the centre is where everyone meets
+            more("lane", int(Lane.CENTRE), -like if habit == "sides" else like)
+        elif habit == "steadfast":
+            more("keep", 1, like)
+    return out

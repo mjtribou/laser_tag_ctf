@@ -39,6 +39,7 @@ from .plan import setup
 from .ratings import print_ratings, rate
 from .rewards import STYLES
 from .rollout import Crew, Game, Player, pack
+from .taste import head_start
 
 SCHOOL = "Rookie"
 LENGTHY = ("canyon", "frontier", "switchback")  # play these first, so that nobody waits for them
@@ -125,7 +126,7 @@ class League:
         self.save()
 
     def graduate(self) -> None:
-        """Everyone with a style of their own starts from what the first one has learned."""
+        """Everyone with a style of their own starts from what the first one has learned, with a push in their direction."""
         rookie = self.state.learners[0]
         self._freeze(rookie)
         weights = self.nets[rookie.name].weights()
@@ -133,7 +134,7 @@ class League:
         self.nets.clear()
         self.optimisers.clear()
         for style in STYLES.values():
-            self._enter(style.name, style.name, weights)
+            self._enter(style.name, style.name, head_start(weights, style.likes))
         print(f"School is over after {rookie.updates} updates. In the league: {', '.join(STYLES)}", flush=True)
 
     def _freeze(self, learner: Learner) -> None:

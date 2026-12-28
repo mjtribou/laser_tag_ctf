@@ -19,7 +19,7 @@ class Recipe:
     clip: float = 0.2
     openness: float = 0.004  # reward for keeping an open mind, for each bot
     value: float = 0.5
-    taste: float = 0.02  # how much a style matters
+    taste: float = 0.15  # how much a style matters; 0.02 is lost in the noise, 0.4 takes over
     enough: float = 0.03  # stop early once the network has changed this much
 
 
