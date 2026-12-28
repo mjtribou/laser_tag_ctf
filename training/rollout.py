@@ -1,8 +1,6 @@
 """Plays matches and keeps a record of every decision, in worker processes."""
 from __future__ import annotations
 
-import os
-from multiprocessing import TimeoutError as TimeoutError_
 from dataclasses import dataclass, field, replace
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -153,62 +151,6 @@ def _record(commander, trace: Trace) -> None:
         trace.values.append(value)
 
     commander.note = note
-
-
-def one_thread() -> None:
-    """Workers are many, so each keeps to one thread, and gives way to anything else."""
-    os.nice(10)
-
-
-class Crew:
-    """Worker processes that play matches.
-
-    They start out sharing the arenas in memory, and slowly end up with a copy
-    each, so they are replaced after a few matches. If one is lost, because the
-    machine ran out of memory for example, its match is given up and the rest go on.
-    """
-
-    def __init__(self, workers: int, matches_each: int = 10, patience: float = 240.0, kind: Optional[str] = "classic") -> None:
-        import multiprocessing
-
-        for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
-            os.environ[name] = "1"  # read by the workers when they start
-        # The arenas of this kind of game are loaded beforehand
-        os.environ["LASER_TAG_WARM"] = ",".join((*KINDS[kind].arenas, *KINDS[kind].held_back)) if kind else ""
-        self._context = multiprocessing.get_context("forkserver")
-        self._context.set_forkserver_preload(["training.warm"])
-        self._workers, self._each, self._patience = workers, matches_each, patience
-        self._start()
-
-    def _start(self) -> None:
-        self._pool = self._context.Pool(self._workers, one_thread, maxtasksperchild=self._each)
-
-    def play(self, games, task=play):
-        """Yield matches as they finish."""
-        coming = self._pool.imap_unordered(task, games)
-        done = 0
-        while True:
-            try:
-                played = coming.next(timeout=self._patience)
-            except StopIteration:
-                return
-            except TimeoutError_:
-                print(f"No match has finished for {self._patience:.0f} s, after {done}. Going on with new workers.", flush=True)
-                self._stop()
-                self._start()
-                return
-            done += 1
-            yield played
-
-    def _stop(self) -> None:
-        self._pool.terminate()
-        self._pool.join()
-
-    def __enter__(self) -> "Crew":
-        return self
-
-    def __exit__(self, *_: Any) -> None:
-        self._stop()
 
 
 def pack(traces: List[Trace], gamma: float = 0.99, smooth: float = 0.95) -> Dict[str, np.ndarray]:

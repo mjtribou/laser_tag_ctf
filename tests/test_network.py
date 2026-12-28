@@ -136,8 +136,8 @@ def test_clients_churning_does_not_disturb_a_player():
         async with running_server() as (game, port):
             stayer = await Client.join(port, "Stayer")
             await asyncio.gather(*(visitor(port, i) for i in range(8)))
-            await stayer.state_where(lambda s: [p["name"] for p in s["players"]] == ["Stayer"])
-            assert list(game.gs.players) == [stayer.pid]
+            # The first updates to be read are from before anyone came, so look at the game as well
+            await stayer.state_where(lambda s: list(game.gs.players) == [stayer.pid] and [p["name"] for p in s["players"]] == ["Stayer"])
             await stayer.leave()
 
     asyncio.run(scenario())

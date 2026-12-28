@@ -37,7 +37,8 @@ from .net import Net
 from .plan import KINDS, Kind, setup
 from .ratings import print_ratings, rate
 from .rewards import Style, styles
-from .rollout import Crew, Game, Player, pack
+from .crew import Crew
+from .rollout import Game, Player, pack
 from .taste import head_start
 
 SCHOOL = "Rookie"
@@ -284,6 +285,7 @@ def main() -> None:
     parser.add_argument("--rounds", type=int, help="stop after this many")
     parser.add_argument("--start", type=Path, help="a network to start a new run from")
     parser.add_argument("--workers", type=int, default=14)
+    parser.add_argument("--helpers", action="store_true", help="let other computers help, see training.crew. Then --workers may be 0")
     parser.add_argument("--threads", type=int, default=8, help="for learning, while the workers rest")
     parser.add_argument("--matches", type=int, default=Plan.matches, help="in a round")
     parser.add_argument("--rate", type=float, default=Recipe.rate, help="how fast to learn")
@@ -294,7 +296,7 @@ def main() -> None:
     torch.set_num_threads(args.threads)
     torch.manual_seed(args.seed)
     league = League(journal.RUNS / args.run, Plan(matches=args.matches), Recipe(rate=args.rate, taste=args.taste), args.seed, args.kind)
-    with Crew(args.workers, kind=league.state.kind) as crew:
+    with Crew(args.workers, kind=league.state.kind, door=league.folder / "helpers.sock" if args.helpers else None) as crew:
         if not league.state.learners:
             league.begin(args.start)
         league.run(crew, args.hours, args.rounds)
