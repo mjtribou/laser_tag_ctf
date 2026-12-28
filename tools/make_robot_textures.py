@@ -84,10 +84,11 @@ class Paint:
 
     # brushes
     def fill(self, mask, rgb, rough=None, metal=0.0):
-        """Paint over an area with a fixed colour, removing any team colour."""
+        """Paint over an area with a fixed colour, removing any team colour and light."""
         self.color = self.color * (1 - mask[..., None]) + np.asarray(rgb) * mask[..., None]
         self.team = self.team * (1 - mask)
         self.metal = self.metal * (1 - mask) + metal * mask
+        self.glow = self.glow * (1 - mask)
         if rough is not None:
             self.rough = self.rough * (1 - mask) + rough * mask
 
@@ -399,7 +400,7 @@ VISOR = "Cube.001"
 VISOR_CENTRE_Y = -0.08
 
 
-def paint_atlas() -> Dict[str, Image.Image]:
+def paint_atlas(charts: Dict[str, Chart]) -> Dict[str, Image.Image]:
     sheets = {
         "base": np.zeros((SIZE, SIZE, 3)),
         "team": np.zeros((SIZE, SIZE)),
@@ -407,7 +408,7 @@ def paint_atlas() -> Dict[str, Image.Image]:
         "rough": np.zeros((SIZE, SIZE, 3)) + (1.0, 0.6, 0.0),
         "glow": np.zeros((SIZE, SIZE)),
     }
-    for index, chart in enumerate(CHARTS.values()):
+    for index, chart in enumerate(charts.values()):
         px, py, w, h = chart.rect
         col = (np.arange(w) + 0.5) / w
         row = 1 - (np.arange(h) + 0.5) / h
@@ -436,9 +437,8 @@ def paint_atlas() -> Dict[str, Image.Image]:
 
 
 # ---------- Geometry ----------
-def _place(chart_name: str, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+def place(chart: Chart, x: np.ndarray, y: np.ndarray) -> np.ndarray:
     """Map chart coordinates (turns or metres across, metres up) to atlas coordinates."""
-    chart = CHARTS[chart_name]
     px, py, w, h = chart.rect
     low, high = chart.span
     across = x / WRAP if chart.side else (x / chart.radius + 1) / 2
@@ -447,6 +447,10 @@ def _place(chart_name: str, x: np.ndarray, y: np.ndarray) -> np.ndarray:
     return np.stack(
         [(px + np.clip(across * w, edge, w - edge)) / SIZE, (py + np.clip((1 - up) * h, edge, h - edge)) / SIZE], axis=1
     )
+
+
+def _place(chart_name: str, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    return place(CHARTS[chart_name], x, y)
 
 
 def unwrap_triangle(mesh: str, points: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
@@ -491,10 +495,35 @@ def _read(doc, blob, index):
     return np.frombuffer(blob, dtype, accessor["count"] * width, start).reshape(-1, width)
 
 
-def build_model() -> bytes:
-    raw = SOURCE.read_bytes()
-    size = struct.unpack("<I", raw[12:16])[0]
-    source, blob = json.loads(raw[20:20 + size]), raw[28 + size:]
+class MeshRows:
+    """Collects the triangles of one mesh."""
+
+    KINDS = {"POSITION": "VEC3", "NORMAL": "VEC3", "TEXCOORD_0": "VEC2", "TANGENT": "VEC4"}
+
+    def __init__(self) -> None:
+        self.columns: Dict[str, list] = {name: [] for name in self.KINDS}
+
+    def add(self, points: np.ndarray, normals: np.ndarray, uv: np.ndarray, up: np.ndarray) -> None:
+        """Add a triangle. ``up`` is the direction that points up in its texture."""
+        # Tangent: the texture's rightward direction, square to each normal.
+        (du1, dv1), (du2, dv2) = uv[1] - uv[0], uv[2] - uv[0]
+        det = du1 * dv2 - du2 * dv1
+        right = (points[1] - points[0]) * dv2 - (points[2] - points[0]) * dv1
+        right = right * (np.sign(det) or 1.0)
+        tangents = right - normals * (normals @ right)[:, None]
+        length = np.linalg.norm(tangents, axis=1, keepdims=True)
+        fallback = np.cross(up, normals) + 1e-6
+        tangents = np.where(length > 1e-9, tangents / np.maximum(length, 1e-9), fallback)
+        tangents /= np.linalg.norm(tangents, axis=1, keepdims=True)
+        hand = np.where(np.cross(normals, tangents) @ up < 0, -1.0, 1.0)
+        self.columns["POSITION"].append(points)
+        self.columns["NORMAL"].append(normals)
+        self.columns["TEXCOORD_0"].append(uv)
+        self.columns["TANGENT"].append(np.hstack([tangents, hand[:, None]]))
+
+
+def pack_glb(generator: str, material: str, scene: dict, meshes: List[Tuple[str, MeshRows]]) -> bytes:
+    """Write a binary glTF file. ``scene`` holds its "scene", "scenes" and "nodes" entries."""
     out = bytearray()
     views: List[dict] = []
     accessors: List[dict] = []
@@ -509,42 +538,16 @@ def build_model() -> bytes:
         out.extend(data.tobytes())
         return len(accessors) - 1
 
-    meshes = []
-    for mesh in source["meshes"]:
-        columns: Dict[str, list] = {"POSITION": [], "NORMAL": [], "TEXCOORD_0": [], "TANGENT": []}
-        for prim in mesh["primitives"]:
-            position, normal = (_read(source, blob, prim["attributes"][k]) for k in ("POSITION", "NORMAL"))
-            for tri in _read(source, blob, prim["indices"]).reshape(-1, 3):
-                points, normals = position[tri].astype(float), normal[tri].astype(float)
-                if np.linalg.norm(np.cross(points[1] - points[0], points[2] - points[0])) < 1e-9:
-                    continue
-                uv, up = unwrap_triangle(mesh["name"], points)
-                # Tangent: the texture's rightward direction, square to each normal.
-                (du1, dv1), (du2, dv2) = uv[1] - uv[0], uv[2] - uv[0]
-                det = du1 * dv2 - du2 * dv1
-                right = (points[1] - points[0]) * dv2 - (points[2] - points[0]) * dv1
-                right = right * (np.sign(det) or 1.0)
-                tangents = right - normals * (normals @ right)[:, None]
-                length = np.linalg.norm(tangents, axis=1, keepdims=True)
-                fallback = np.cross(up, normals) + 1e-6
-                tangents = np.where(length > 1e-9, tangents / np.maximum(length, 1e-9), fallback)
-                tangents /= np.linalg.norm(tangents, axis=1, keepdims=True)
-                hand = np.where(np.cross(normals, tangents) @ up < 0, -1.0, 1.0)
-                columns["POSITION"].append(points)
-                columns["NORMAL"].append(normals)
-                columns["TEXCOORD_0"].append(uv)
-                columns["TANGENT"].append(np.hstack([tangents, hand[:, None]]))
-        kinds = {"POSITION": "VEC3", "NORMAL": "VEC3", "TEXCOORD_0": "VEC2", "TANGENT": "VEC4"}
-        attributes = {name: store(np.concatenate(rows), kinds[name]) for name, rows in columns.items()}
-        meshes.append({"name": mesh["name"], "primitives": [{"attributes": attributes, "material": 0}]})
+    packed = []
+    for name, rows in meshes:
+        attributes = {key: store(np.concatenate(rows.columns[key]), kind) for key, kind in MeshRows.KINDS.items()}
+        packed.append({"name": name, "primitives": [{"attributes": attributes, "material": 0}]})
 
     doc = {
-        "asset": {"version": "2.0", "generator": "tools/make_robot_textures.py"},
-        "scene": source.get("scene", 0),
-        "scenes": source["scenes"],
-        "nodes": source["nodes"],
-        "meshes": meshes,
-        "materials": [{"name": "Robot", "doubleSided": True, "pbrMetallicRoughness": {}}],
+        "asset": {"version": "2.0", "generator": generator},
+        **scene,
+        "meshes": packed,
+        "materials": [{"name": material, "doubleSided": True, "pbrMetallicRoughness": {}}],
         "accessors": accessors,
         "bufferViews": views,
         "buffers": [{"byteLength": len(out)}],
@@ -562,12 +565,35 @@ def build_model() -> bytes:
     )
 
 
-def main() -> None:
+def build_model() -> bytes:
+    raw = SOURCE.read_bytes()
+    size = struct.unpack("<I", raw[12:16])[0]
+    source, blob = json.loads(raw[20:20 + size]), raw[28 + size:]
+    meshes = []
+    for mesh in source["meshes"]:
+        rows = MeshRows()
+        for prim in mesh["primitives"]:
+            position, normal = (_read(source, blob, prim["attributes"][k]) for k in ("POSITION", "NORMAL"))
+            for tri in _read(source, blob, prim["indices"]).reshape(-1, 3):
+                points, normals = position[tri].astype(float), normal[tri].astype(float)
+                if np.linalg.norm(np.cross(points[1] - points[0], points[2] - points[0])) < 1e-9:
+                    continue
+                rows.add(points, normals, *unwrap_triangle(mesh["name"], points))
+        meshes.append((mesh["name"], rows))
+    scene = {"scene": source.get("scene", 0), "scenes": source["scenes"], "nodes": source["nodes"]}
+    return pack_glb("tools/make_robot_textures.py", "Robot", scene, meshes)
+
+
+def save_sheets(prefix: str, charts: Dict[str, Chart]) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    for name, sheet in paint_atlas().items():
-        path = OUT / f"robot_{name}.jpg"
+    for name, sheet in paint_atlas(charts).items():
+        path = OUT / f"{prefix}_{name}.jpg"
         sheet.save(path, quality=92, subsampling=0)
         print(f"{path.relative_to(ROOT)}: {path.stat().st_size // 1024} KB")
+
+
+def main() -> None:
+    save_sheets("robot", CHARTS)
     TARGET.write_bytes(build_model())
     print(f"{TARGET.relative_to(ROOT)}: {TARGET.stat().st_size // 1024} KB")
 
