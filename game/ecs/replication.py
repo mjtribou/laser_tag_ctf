@@ -130,6 +130,8 @@ class SnapshotBuilder:
                 base["roll"] = roll
 
             base["carrying_flag"] = carrier.flag_team
+            if info.hat:
+                base["hat"] = info.hat
             players.append(base)
 
         return players

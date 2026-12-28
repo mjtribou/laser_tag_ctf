@@ -86,10 +86,10 @@ The tiles are drawn by `tools/make_block_textures.py`. Edit it and run `python t
 
 ### Hats
 Every player gets a hat in their team's colours: `ballcap`, `top_hat`, `headband`, `helmet` or `crown`, in a `classic`, `stripes`, `camo` or `circuit` skin. By default the hat is picked from the player's name. To choose one:
-- for yourself: `profile.headgear` in `configs/client_settings.json`
-- for any player by name: `cosmetics.headgear.assignments` in `configs/defaults.json`
+- for yourself: `profile.headgear` in `configs/client_settings.json`. Everyone in the game sees it
+- for any player by name, on your own computer only: `cosmetics.headgear.assignments` in `configs/defaults.json`, such as `{"Ann": {"type": "crown", "skin": "camo"}}`
 
-Both take a `type` and a `skin`, and `any` leaves the choice to the game. These settings only change what you see on your own computer. Shapes and skins are made by `tools/make_hat_textures.py`; run it again after editing (it takes about 20 seconds).
+Both take a `type` and a `skin`, and `any` leaves the choice to the game. Shapes and skins are made by `tools/make_hat_textures.py`; run it again after editing (it takes about 20 seconds).
 
 ### Watching bots
 `python tools/bot_replay.py` plays a bot match without the game client and saves a top-down replay page in `replays/`. Open it in a browser to play, pause and scrub, and click a bot to see its job, path and the options it weighed up. Useful options:

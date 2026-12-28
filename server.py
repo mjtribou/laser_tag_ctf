@@ -12,6 +12,7 @@ from game.constants import (
     FLAG_CARRY_HEIGHT, FLAG_PICKUP_RADIUS, FLAG_RETURN_RADIUS, OBJECTIVE_REACH_Z,
 )
 from game.arena_features import ArenaFeatures
+from game.hats import clean_choice
 from game.map_gen import load_from_file as load_map_from_file
 from game.player_movement import PlayerMover
 from game.prediction import MoveQueue, own_state
@@ -31,6 +32,7 @@ from game.ecs import (
     MovementState,
     Physics,
     Physics as ECSPhysics,
+    PlayerInfo,
     PlayerInput as ECSPlayerInput,
     Position as ECSPosition,
     Position,
@@ -1123,6 +1125,7 @@ class LaserTagServer:
             return
 
         pid = self.add_player(name, is_bot=False)
+        self.ecs.get_component(self.pid_to_entity[pid], PlayerInfo).hat = clean_choice(hello.get("hat"))
         self.clients[pid] = writer
 
         await send_json(writer, {"type": "welcome", "pid": pid, "team": self.gs.players[pid].team, "spectator": False,

@@ -82,6 +82,7 @@ from game.constants import (
 )
 from scoreboard import Scoreboard
 from game.arena_features import ArenaFeatures
+from game.hats import choose_hat
 from game.player_movement import PlayerMover
 from game.prediction import CROUCH, JUMP, WALK, Move, Predictor
 from game.map_gen import load_from_file as load_map_from_file
@@ -97,7 +98,7 @@ from world.chunk_manager import WorldChunkManager
 from render.arena_props import ArenaProps
 from render.arena_theme import apply_lighting, load_theme, make_glow, make_sky, make_trim
 from render.block_textures import load_block_textures
-from render.hats import HatRack, choose_hat
+from render.hats import HatRack
 from render.robot_skin import RobotSkin
 from render.tracers import Tracers
 from render.view_model import BlasterView
@@ -132,13 +133,7 @@ class CosmeticsManager:
         self.by_pid = {}  # pid -> dict(root, head_anchor, headgear_np, name_np, caret_np, team)
         self.head_z = float(self.cfg.get("anchors", {}).get("head_z", 1.15))
 
-        # The hat chosen in the profile belongs to this player only
         self.headgear = dict(self.cfg.get("headgear", {}))
-        profile = (client.settings or {}).get("profile", {})
-        if isinstance(profile.get("headgear"), dict) and client.client.name:
-            assignments = dict(self.headgear.get("assignments", {}))
-            assignments[client.client.name] = profile["headgear"]
-            self.headgear["assignments"] = assignments
 
         self.hats = None
         if self.headgear.get("enabled", True):
@@ -148,7 +143,7 @@ class CosmeticsManager:
                 print(f"[cosmetics] Could not load the hats: {e}")
 
     # ---------- Public API ----------
-    def attach(self, pid, player_np, name, team):
+    def attach(self, pid, player_np, name, team, hat_choice=None):
         """Create cosmetic nodes for a player."""
         if pid in self.by_pid:
             self.detach(pid)
@@ -176,7 +171,7 @@ class CosmeticsManager:
         headgear_np = None
         top = 0.1
         if self.hats is not None:
-            hat, skin = choose_hat(name, self.headgear)
+            hat, skin = choose_hat(name, self.headgear, hat_choice)
             headgear_np = self.hats.attach(head_anchor, hat, skin, self.client._get_flag_color(team))
             top = max(top, headgear_np.getTightBounds(head_anchor)[1].z)
 
@@ -877,10 +872,11 @@ class ServerBrowserApp(ShowBase):
             pass
 
 class NetworkClient:
-    def __init__(self, cfg, name="Player", team_pref: str = "auto", spectator: bool = False):
+    def __init__(self, cfg, name="Player", team_pref: str = "auto", spectator: bool = False, hat: Any = None):
         self.cfg = cfg
         self.name = name
         self.team_pref = team_pref
+        self.hat = hat  # shown to everyone else
         self.reader = None
         self.writer = None
         self.pid = None
@@ -899,6 +895,7 @@ class NetworkClient:
                 "type": "hello",
                 "name": self.name,
                 "team_preference": self.team_pref,
+                "hat": self.hat,
                 "spectator": self.spectator,
             },
         )
@@ -1127,7 +1124,9 @@ class GameApp(ShowBase):
             pass
 
         self.cfg = cfg
-        self.client = NetworkClient(cfg, name=name, team_pref=team_pref, spectator=self.spectator)
+        self.client = NetworkClient(
+            cfg, name=name, team_pref=team_pref, spectator=self.spectator, hat=self.settings.get("profile", {}).get("headgear")
+        )
         self.host, self.port = host, port
         self.manual_host = bool(manual_host)
         self.yaw, self.pitch = 0.0, 0.0
@@ -2856,7 +2855,7 @@ class GameApp(ShowBase):
 
                 # attach cosmetics (headgear, nameplate, teammate caret)
                 name = (p1 or p0).get("name", f"PID{pid}")
-                self.cosmetics.attach(pid, node, name, team)
+                self.cosmetics.attach(pid, node, name, team, (p1 or p0).get("hat"))
 
             node.setPos(px, py, pz)
             # Animate articulated parts if present; else rotate whole node

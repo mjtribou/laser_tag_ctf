@@ -156,9 +156,7 @@
     "headgear": {
       "enabled": true,
       "default": { "type": "any", "skin": "any" },
-      "assignments": {
-        "Mike": { "type": "ballcap", "skin": "circuit" }
-      }
+      "assignments": {}
     },
     "anchors": {
       "head_z": 0.5

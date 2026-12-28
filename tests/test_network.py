@@ -195,6 +195,20 @@ def test_bot_debugging_is_only_sent_to_those_who_ask(monkeypatch):
     asyncio.run(scenario())
 
 
+def test_everyone_is_told_which_hat_a_player_chose():
+    async def scenario():
+        async with running_server() as (_, port):
+            chooser = await Client.join(port, name="Ann", hat={"type": "crown", "skin": "camo", "junk": "x"})
+            plain = await Client.join(port, name="Bob", hat={"type": "sombrero"})
+            late = await Client.join(port, spectator=True)
+            for viewer in (plain, late):
+                snap = await viewer.state_where(lambda s: len(s["players"]) == 2)
+                seen = {p["pid"]: p.get("hat") for p in snap["players"]}
+                assert seen == {chooser.pid: {"type": "crown", "skin": "camo"}, plain.pid: None}
+
+    asyncio.run(scenario())
+
+
 def test_a_predicting_client_is_told_where_it_is():
     async def scenario():
         async with running_server() as (_, port):
