@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Play out a bot match or scenario and save a top-down replay page.
+"""Play out a bot match or scenario and add it to the replay page.
 
     python tools/bot_replay.py                                  # 60 s match on the default map
     python tools/bot_replay.py --map skyline --seconds 120 --seed 3
     python tools/bot_replay.py --scenario escort_home           # from configs/scenarios/
+    python tools/bot_replay.py --all                            # every arena and scenario
 
-Saves to replays/, one page per match or scenario, for any browser (add --open
-to show it right away). The same options always
-give the same match, so a fix can be compared before and after. A scenario file
-lists the players, and optionally the flag:
+Replays are kept in replays/. Open replays/index.html in any browser, or add
+--open, and pick one from the list. The same options always give the same
+match, so a fix can be compared before and after. A scenario file lists the
+players, and optionally the flag:
 
     "players": [{"name": "R1", "team": "red", "x": -20, "y": 0, "yaw": 0, "still": false}]
     "flag": {"x": 5, "y": 0}   or   {"carrier": "R1"}
@@ -22,7 +23,11 @@ import contextlib
 import io
 import json
 import math
+import multiprocessing
+import os
 import random
+import re
+import subprocess
 import sys
 import time
 import webbrowser
@@ -39,6 +44,8 @@ from game.constants import TEAM_BLUE, TEAM_RED
 TICK_HZ = 60
 FRAME_TICKS = 4  # record 15 frames per second
 TEAMS = {"red": TEAM_RED, "blue": TEAM_BLUE}
+FORMAT = 2  # raise this and the page's when replays change in a way that older pages cannot show
+SUMMARY = "//replay "
 STAND_HEIGHT = 0.95  # from the floor to a player's centre
 
 
@@ -99,6 +106,7 @@ class Recorder:
         self.players: Dict[int, Dict[str, Any]] = {}
         self.flags: List[Any] = []
         self.shots: List[Any] = []
+        self.effects: List[Any] = []
         self.events: List[Any] = []
         self.counts: Counter = Counter()
         self.frames = 0
@@ -111,9 +119,11 @@ class Recorder:
         when = round(t - self.start, 2)
         new = [b for b in self.server.recent_beams if b["t"] > self._last_shot]
         for b in new:
-            self.shots.append([when, b["team"], *(round(b[k], 1) for k in ("sx", "sy", "ex", "ey"))])
+            self.shots.append([when, b["team"], *(round(b[k], 1) for k in ("sx", "sy", "ex", "ey")), int(b.get("hit", True))])
         if new:
             self._last_shot = max(b["t"] for b in new)
+        for e in self.server.take_effects():
+            self.effects.append([when, e["kind"], round(e["x"], 1), round(e["y"], 1)])
         for team, flag in self.server.gs.flags.items():
             before, now_ = self._carrier.get(team), flag.carried_by
             if before == now_:
@@ -125,7 +135,7 @@ class Recorder:
             self._carrier[team] = now_
 
     def tagged(self, t: float, victim: int, attacker: Optional[int]) -> None:
-        self._event(round(t - self.start, 2), "tag", attacker, victim)
+        self._event(round(t - self.start, 2), "fall" if attacker is None else "tag", attacker, victim)
 
     def _event(self, when: float, kind: str, who: Optional[int], other: Optional[int] = None) -> None:
         self.counts[kind] += 1
@@ -166,6 +176,7 @@ def record(
     seed: int = 1,
     scenario: Optional[Dict[str, Any]] = None,
     per_team: int = 5,
+    title: str = "",
 ) -> Dict[str, Any]:
     """Simulate faster than real time and return the replay data."""
     from server import LaserTagServer
@@ -210,7 +221,9 @@ def record(
 
     m = server.mapdata
     return {
-        "title": (scenario or {}).get("name") or f"{map_name}, seed {seed}",
+        "format": FORMAT,
+        "kind": "scenario" if scenario else "match",
+        "title": title or (scenario or {}).get("name") or f"{map_name}, seed {seed}",
         "about": (scenario or {}).get("about", ""),
         "fps": TICK_HZ / FRAME_TICKS,
         "frames": recorder.frames,
@@ -220,6 +233,7 @@ def record(
         "players": recorder.players,
         "flag": recorder.flags,
         "shots": recorder.shots,
+        "effects": recorder.effects,
         "events": recorder.events,
         "counts": dict(recorder.counts),
         "errors": [line for line in log.getvalue().splitlines() if "error" in line.lower()][:20],
@@ -231,33 +245,136 @@ def load_scenario(name: str) -> Dict[str, Any]:
     return {"name": path.stem, **json.loads(path.read_text())}
 
 
-def write_page(replay: Dict[str, Any], path: Path) -> None:
-    page = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")
-    data = json.dumps(replay, separators=(",", ":")).replace("</", "<\\/")
-    path.write_text(page.replace("/*REPLAY*/null", data), encoding="utf-8")
+# ---------- The replay page ----------
+def _summary(replay: Dict[str, Any], name: str, made: float, code: str) -> Dict[str, Any]:
+    """Return what the page's list shows about a replay."""
+    teams = {pid: p["team"] for pid, p in ((int(k), p) for k, p in replay["players"].items())}
+    captures = [0, 0]
+    for _, kind, who, _ in replay["events"]:
+        if kind == "capture" and who in teams:
+            captures[teams[who]] += 1
+    return {
+        "name": name,
+        "title": replay["title"],
+        # Old replays do not say. Only scenarios had a description.
+        "kind": replay.get("kind") or ("scenario" if replay.get("about") else "match"),
+        "seconds": replay["frames"] / replay["fps"],
+        "captures": captures,
+        "made": time.strftime("%Y-%m-%d %H:%M", time.localtime(made)),
+        "stamp": round(made),
+        "code": code,
+    }
+
+
+def _write(path: Path, text: str) -> None:
+    """Replace a file in one go, so that a browser never gets half of it."""
+    part = path.with_name(path.name + ".part")
+    part.write_text(text, encoding="utf-8")
+    part.replace(path)
+
+
+def _file_name(name: str) -> str:
+    return re.sub(r"[^\w.-]+", "_", name)
+
+
+def save(replay: Dict[str, Any], folder: Path, name: str, made: Optional[float] = None, code: str = "") -> Path:
+    """Write a replay's data. Call ``refresh`` afterwards to list it."""
+    folder.mkdir(parents=True, exist_ok=True)
+    name = _file_name(name)
+    made = time.time() if made is None else made
+    path = folder / f"{name}.js"
+    # The list is put together from these first lines, without reading the rest.
+    head = SUMMARY + json.dumps(_summary(replay, name, made, code))
+    _write(path, f"{head}\nloadReplay({json.dumps(name)},{json.dumps(replay, separators=(',', ':'))});\n")
+    return path
+
+
+def _import_old_pages(folder: Path) -> None:
+    """Move replays out of the single pages this tool used to write."""
+    for page in folder.glob("*.html"):
+        text = page.read_text(encoding="utf-8")
+        start = text.find("const R = {")
+        if page.name == "index.html" or start < 0:
+            continue
+        if not (folder / f"{page.stem}.js").exists():
+            replay, _ = json.JSONDecoder().raw_decode(text, start + len("const R = "))
+            save(replay, folder, page.stem, page.stat().st_mtime)
+        page.unlink()
+
+
+def refresh(folder: Path) -> List[Dict[str, Any]]:
+    """Bring the page and its list up to date with the replays in a folder."""
+    folder.mkdir(parents=True, exist_ok=True)
+    _import_old_pages(folder)
+    entries = []
+    for path in folder.glob("*.js"):
+        with path.open(encoding="utf-8") as file:
+            first = file.readline()
+        if first.startswith(SUMMARY):
+            entries.append(json.loads(first[len(SUMMARY):]))
+    entries.sort(key=lambda e: (e["kind"], e["name"]))
+    _write(folder / "list.js", f"listReplays({json.dumps(entries)});\n")
+    _write(folder / "index.html", Path(__file__).with_suffix(".html").read_text(encoding="utf-8"))
+    return entries
+
+
+def _code_version() -> str:
+    try:
+        out = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=True)
+        return out.stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
+def _make(job: Dict[str, Any]) -> str:
+    """Record and save one replay. Returns a line about it."""
+    replay = record(**job["record"])
+    path = save(replay, job["folder"], job["name"], code=job["code"])
+    counts = replay["counts"]
+    line = f"{path.stem}: " + ", ".join(f"{counts.get(k, 0)} {k}s" for k in ("tag", "fall", "pickup", "drop", "capture"))
+    return "\n".join([line, *replay["errors"]])
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--map", default="reactor", help="map name from configs/maps")
     parser.add_argument("--scenario", help="scenario name from configs/scenarios, or a path to a .json file")
+    parser.add_argument("--all", action="store_true", help="record every arena and scenario, a few at a time")
     parser.add_argument("--seconds", type=float, default=60.0)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--per-team", type=int, default=5)
-    parser.add_argument("--out", type=Path, help="file to write (default: replays/<name>.html)")
+    parser.add_argument("--name", help="what to call it, to keep it beside others made with the same options")
+    parser.add_argument("--folder", type=Path, default=ROOT / "replays", help="where replays are kept (default: replays/)")
+    parser.add_argument("--refresh", action="store_true", help="only bring the page and its list up to date")
     parser.add_argument("--open", action="store_true", help="open the replay in a browser")
     args = parser.parse_args()
-    scenario = load_scenario(args.scenario) if args.scenario else None
-    replay = record(args.map, args.seconds, args.seed, scenario, args.per_team)
-    out = args.out or ROOT / "replays" / f"{args.scenario and scenario['name'] or f'{args.map}_seed{args.seed}'}.html"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    write_page(replay, out)
-    counts = replay["counts"]
-    print(f"{out}: " + ", ".join(f"{counts.get(k, 0)} {k}s" for k in ("tag", "pickup", "drop", "capture")))
-    for line in replay["errors"]:
-        print(line)
+
+    maps, scenarios = ([], [args.scenario]) if args.scenario else ([args.map], [])
+    if args.all:
+        maps, scenarios = (sorted(p.stem for p in (ROOT / "configs" / kind).glob("*.json")) for kind in ("maps", "scenarios"))
+    options = {"seconds": args.seconds, "seed": args.seed, "per_team": args.per_team}
+    jobs = [{"name": f"{m}_seed{args.seed}", "record": {"map_name": m, **options}} for m in maps]
+    for scenario in map(load_scenario, scenarios):
+        jobs.append({"name": scenario["name"], "record": {**options, "scenario": scenario}})
+    if args.refresh:
+        jobs = []
+    if args.name and len(jobs) == 1:
+        jobs[0]["name"] = args.name
+        jobs[0]["record"]["title"] = args.name
+    code = _code_version()
+    jobs = [{**job, "folder": args.folder, "code": code} for job in jobs]
+    if len(jobs) > 1:
+        with multiprocessing.get_context("spawn").Pool(min(4, os.cpu_count() or 1)) as pool:
+            for line in pool.imap(_make, jobs):
+                print(line, flush=True)
+    else:
+        for job in jobs:
+            print(_make(job))
+    entries = refresh(args.folder)
+    page = args.folder / "index.html"
+    print(f"{page}: {len(entries)} replays")
     if args.open:
-        webbrowser.open(out.resolve().as_uri())
+        webbrowser.open(page.resolve().as_uri() + (f"#replay={_file_name(jobs[0]['name'])}" if jobs else ""))
 
 
 if __name__ == "__main__":

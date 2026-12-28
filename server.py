@@ -545,6 +545,11 @@ class LaserTagServer:
         """Tell clients to show a launch or portal flash."""
         self._recent_effects.append({"kind": kind, "x": pos[0], "y": pos[1], "z": pos[2]})
 
+    def take_effects(self) -> List[Dict[str, Any]]:
+        """Return the flashes to show since this was last called."""
+        effects, self._recent_effects = self._recent_effects, []
+        return effects
+
     def _pickup_try(self, p: PlayerView):
         for team_flag, fl in self.gs.flags.items():
             # Returning own flag (legacy two-flag CTF) — not applicable for neutral flag
@@ -1066,8 +1071,7 @@ class LaserTagServer:
         self.sent_updates.add(now_t, snapshot["players"])
         if self._match_restart_at is not None:
             snapshot["match_restart_in"] = max(0.0, self._match_restart_at - now_t)
-        snapshot["effects"] = self._recent_effects
-        self._recent_effects = []
+        snapshot["effects"] = self.take_effects()
 
         return snapshot
 

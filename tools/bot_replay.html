@@ -2,67 +2,158 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bot replay</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1b1e2a">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%231b1e2a'/%3E%3Ccircle cx='5' cy='8' r='2.5' fill='%23ff6b57'/%3E%3Ccircle cx='11' cy='8' r='2.5' fill='%235aa9ff'/%3E%3C/svg%3E">
+<title>Bot replays</title>
+<script>
+// Served from a folder without its final slash, links to the replays would point one level too high.
+if (location.protocol !== 'file:' && !/(\/|\.html)$/.test(location.pathname)) location.replace(location.pathname + '/' + location.search + location.hash);
+</script>
 <style>
-:root { --bg:#12141c; --panel:#1b1e2a; --line:#30354a; --text:#e6e8f0; --dim:#9aa0b8; --red:#ff6b57; --blue:#5aa9ff; --flag:#ffd34d; }
+:root { color-scheme:dark; --bg:#12141c; --panel:#1b1e2a; --line:#30354a; --text:#e6e8f0; --dim:#9aa0b8; --red:#ff6b57; --blue:#5aa9ff; --flag:#ffd34d; }
 * { box-sizing:border-box; }
-body { margin:0; height:100vh; display:grid; grid-template:auto 1fr auto / 1fr 300px; background:var(--bg); color:var(--text); font:14px/1.45 system-ui,sans-serif; }
-header { grid-column:1/-1; padding:10px 16px; border-bottom:1px solid var(--line); display:flex; gap:18px; align-items:baseline; flex-wrap:wrap; }
+[hidden] { display:none !important; }
+html { background:var(--panel); }
+body { margin:0; height:100vh; height:100dvh; display:grid; grid-template:auto minmax(0,1fr) auto / 250px minmax(0,1fr) 290px; grid-template-areas:"head head head" "list stage side" "foot foot foot"; background:var(--bg); color:var(--text); font:14px/1.45 system-ui,sans-serif; padding:0 env(safe-area-inset-right) 0 env(safe-area-inset-left); overflow:hidden; }
+button, select { font:inherit; color:inherit; }
+header { grid-area:head; padding:10px 16px; border-bottom:1px solid var(--line); display:flex; gap:4px 18px; align-items:baseline; flex-wrap:wrap; }
 h1 { font-size:16px; margin:0; } header p { margin:0; color:var(--dim); flex:1 1 300px; } #totals { color:var(--dim); }
-#stage { position:relative; min-width:0; min-height:0; overflow:hidden; }
+.red { color:var(--red); } .blue { color:var(--blue); }
+#stage { grid-area:stage; position:relative; min-width:0; min-height:0; overflow:hidden; }
 canvas { position:absolute; inset:0; width:100%; height:100%; cursor:grab; touch-action:none; }
-aside { border-left:1px solid var(--line); background:var(--panel); overflow:auto; padding:12px 14px; }
-aside h2 { font-size:12px; margin:0 0 6px; color:var(--dim); font-weight:600; } aside section { margin-bottom:18px; }
-#roster button, #events button { display:flex; width:100%; gap:8px; align-items:center; background:none; border:0; color:inherit; font:inherit; text-align:left; padding:3px 6px; border-radius:5px; cursor:pointer; }
-#roster button:hover, #events button:hover { background:#272b3b; } #roster button[aria-pressed=true] { background:#323851; } #roster .out { opacity:.4; }
-#roster i { width:10px; height:10px; border-radius:50%; flex:none; } #roster span:last-child { color:var(--dim); margin-left:auto; }
-#detail table { width:100%; border-collapse:collapse; } #detail td { padding:2px 0; vertical-align:top; } #detail td:first-child { color:var(--dim); width:84px; }
+#note { position:absolute; inset:0; margin:auto; width:max-content; max-width:80%; height:max-content; text-align:center; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px 18px; }
+nav, aside { background:var(--panel); overflow:auto; overscroll-behavior:contain; padding:12px 10px; }
+nav { grid-area:list; border-right:1px solid var(--line); } aside { grid-area:side; border-left:1px solid var(--line); display:flex; flex-direction:column; }
+h2 { font-size:12px; margin:0 6px 6px; color:var(--dim); font-weight:600; } section { margin-bottom:18px; }
+nav button, #roster button, #events button { display:flex; width:100%; gap:8px; align-items:center; background:none; border:0; text-align:left; padding:3px 6px; border-radius:5px; cursor:pointer; }
+nav button { display:block; padding:6px 8px; margin-bottom:2px; } nav small { display:block; color:var(--dim); font-size:12px; }
+nav button:hover, #roster button:hover, #events button:hover { background:#272b3b; } button[aria-current=true], #roster button[aria-pressed=true] { background:#323851; }
+#roster .out { opacity:.4; } #roster i { width:10px; height:10px; border-radius:50%; flex:none; } #roster span:last-child { color:var(--dim); margin-left:auto; text-align:right; }
+#detail { padding:0 6px; } #detail h2 { margin:0 0 6px; } #detail table { width:100%; border-collapse:collapse; } #detail td { padding:2px 0; vertical-align:top; } #detail td:first-child { color:var(--dim); width:104px; }
 .bar { height:5px; border-radius:3px; background:#5a6288; } .best .bar { background:var(--flag); }
 #events time { color:var(--dim); font-variant-numeric:tabular-nums; width:42px; flex:none; } #events .past { opacity:.55; }
-footer { grid-column:1/-1; border-top:1px solid var(--line); background:var(--panel); padding:8px 16px; display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
-footer button, footer select { background:#2a2f42; color:inherit; border:1px solid var(--line); border-radius:6px; padding:5px 12px; font:inherit; cursor:pointer; }
-#play { width:76px; } #track { flex:1 1 260px; position:relative; } #track input { width:100%; display:block; margin:0; accent-color:var(--flag); }
+#show { display:flex; flex-wrap:wrap; gap:4px 14px; padding:0 6px; } label { color:var(--dim); cursor:pointer; white-space:nowrap; }
+footer { grid-area:foot; border-top:1px solid var(--line); background:var(--panel); padding:8px 16px calc(8px + env(safe-area-inset-bottom)); display:flex; gap:12px; align-items:center; }
+footer button, footer select { background:#2a2f42; border:1px solid var(--line); border-radius:6px; padding:5px 12px; cursor:pointer; flex:none; } footer button[aria-expanded=true] { background:#454d70; }
+#play { width:76px; } #track { flex:1 1 60px; min-width:60px; } #track input { width:100%; display:block; margin:0; accent-color:var(--flag); }
 #marks { position:relative; height:8px; margin:0 8px; } #marks b { position:absolute; width:3px; height:8px; border-radius:1px; transform:translateX(-1px); }
-#clock { font-variant-numeric:tabular-nums; min-width:96px; } label { color:var(--dim); cursor:pointer; white-space:nowrap; }
+#clock { font-variant-numeric:tabular-nums; white-space:nowrap; } .small { display:none; } footer svg { display:block; }
 :focus-visible { outline:2px solid var(--flag); outline-offset:1px; }
-@media (max-width:800px) { body { grid-template:auto 45vh 1fr auto / 1fr; height:auto; min-height:100vh; } aside { border-left:0; border-top:1px solid var(--line); } }
+
+/* Small screens: the map comes first, and the two panels open beside it when wanted. */
+@media (max-width:1000px), (max-height:500px) {
+  body { grid-template:minmax(0,1fr) auto / auto minmax(0,1fr) auto; grid-template-areas:"list stage side" "foot foot foot"; }
+  .small { display:block; }
+  header { grid-area:stage; z-index:1; align-self:start; border:0; padding:6px 10px; pointer-events:none; gap:0 12px; text-shadow:0 0 4px var(--bg),0 0 4px var(--bg); }
+  header p { display:none; } h1 { font-size:13px; } #totals { font-size:12px; }
+  nav, aside { width:min(270px,42vw); display:none; } body.list nav { display:block; } body.side aside { display:flex; }
+  nav button { padding:9px 8px; } #roster button, #events button { padding:7px 6px; } #detail { order:-1; }
+  footer { padding:5px 10px calc(5px + env(safe-area-inset-bottom)); gap:8px; } footer button, footer select { min-height:40px; padding:5px 11px; } #play { width:66px; }
+  #track input { height:28px; } #marks { height:5px; } #marks b { height:5px; } label { padding:7px 0; }
+}
+/* Held upright: panels go under the map, and the time bar gets its own row. */
+@media (max-width:600px) and (orientation:portrait) {
+  body { grid-template:minmax(0,1fr) auto auto / minmax(0,1fr); grid-template-areas:"stage" "panel" "foot"; }
+  nav, aside { grid-area:panel; width:auto; height:42dvh; border:0; border-top:1px solid var(--line); }
+  footer { flex-wrap:wrap; justify-content:space-between; } #track { order:-2; flex-basis:60%; } #clock { order:-1; }
+}
 </style>
 </head>
 <body>
-<header><h1 id="title"></h1><p id="about"></p><span id="totals"></span></header>
-<div id="stage"><canvas id="view" aria-label="Top-down view of the match"></canvas></div>
-<aside>
+<header><h1 id="title">Bot replays</h1><p id="about"></p><span id="totals"></span></header>
+<nav id="list" aria-label="Replays"></nav>
+<div id="stage"><canvas id="view" aria-label="Top-down view of the match"></canvas><div id="note" role="status">Loading…</div></div>
+<aside aria-label="Players and events">
   <section><h2>Players</h2><div id="roster"></div></section>
   <section id="detail"></section>
+  <section><h2>Show</h2><div id="show">
+    <label><input type="checkbox" id="plans" checked> Plans</label>
+    <label><input type="checkbox" id="trails"> Trails</label>
+    <label><input type="checkbox" id="nodes"> Nav points</label>
+  </div></section>
   <section><h2>Events</h2><div id="events"></div></section>
 </aside>
 <footer>
+  <button id="open-list" class="small" aria-expanded="false">Replays</button>
   <button id="play">Play</button>
-  <select id="speed" aria-label="Speed"><option value="0.25">¼×</option><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+  <div id="track"><input id="seek" type="range" min="0" value="0" step="any" aria-label="Time"><div id="marks"></div></div>
   <span id="clock"></span>
-  <div id="track"><input id="seek" type="range" min="0" value="0" aria-label="Time"><div id="marks"></div></div>
-  <label><input type="checkbox" id="plans" checked> Plans</label>
-  <label><input type="checkbox" id="trails"> Trails</label>
-  <label><input type="checkbox" id="nodes"> Nav points</label>
+  <select id="speed" aria-label="Speed"><option value="0.25">¼×</option><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+  <button id="full" class="small" aria-label="Full screen"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M1 6V1h5M10 1h5v5M15 10v5h-5M6 15H1v-5"/></svg></button>
+  <button id="open-side" class="small" aria-expanded="false">Players</button>
 </footer>
 <script>
-const R = /*REPLAY*/null;
+const FORMAT = 2;  // the newest kind of replay this page understands; keep in step with bot_replay.py
 const $ = id => document.getElementById(id), COLORS = ['#ff6b57', '#5aa9ff'];
-const view = $('view'), g = view.getContext('2d'), ids = Object.keys(R.players), last = R.frames - 1;
-const EVENT = { pickup:['#ffd34d','took the flag'], drop:['#c98bff','dropped the flag'], capture:['#6be38a','captured'], tag:['#7a819c','tagged'] };
-let at = 0, playing = false, picked = null, zoom = 1, panX = 0, panY = 0, stamp = 0;
+const view = $('view'), g = view.getContext('2d'), compact = matchMedia('(max-width:1000px), (max-height:500px)');
+const EVENT = { pickup:['#ffd34d','took the flag'], drop:['#c98bff','dropped the flag'], capture:['#6be38a','captured'], tag:['#7a819c','tagged'], fall:['#7a819c','fell'] };
+const SHOT_SPEED = 200, SHOT_TRAIL = 13, SPARK = 0.16;  // as in render/tracers.py
+let R = null, M, ids = [], last = 0, rows = 0, cols = 0, current = '', wanted = '', roster = [], eventRows = [];
+let at = 0, playing = false, picked = null, zoom = 1, panX = 0, panY = 0, stamp = 0, awake = null;
 
 const words = s => s.replaceAll('_', ' ');
 const clockText = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
-const nameOf = pid => R.players[pid]?.name ?? 'World';
+const nameOf = pid => R.players[pid]?.name ?? 'Nobody';
+const make = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
+function note(text) { $('note').textContent = text; $('note').hidden = !text; }
+
+// ---------- The list ----------
+function script(src, failed) {
+  const s = document.createElement('script'); s.src = src; s.onload = () => s.remove();
+  s.onerror = () => { s.remove(); failed(); }; document.head.append(s);
+}
+// Each file of data calls one of these. Scripts, unlike fetch, also load when the page is opened straight from disk.
+window.listReplays = list => {
+  // Replays from before the list have no game version. Some are of arenas that are gone.
+  for (const [heading, belongs] of [['Matches', e => e.code && e.kind === 'match'], ['Scenarios', e => e.code && e.kind !== 'match'], ['Older versions', e => !e.code]]) {
+    const entries = list.filter(belongs); if (!entries.length) continue;
+    const box = make('section'); box.append(make('h2', heading)); $('list').append(box);
+    for (const e of entries) {
+      const b = make('button', words(e.title)), info = make('small');
+      info.append(`${Math.round(e.seconds)} s, `, make('span', e.captures[0], 'red'), ' to ', make('span', e.captures[1], 'blue'), `, ${e.made}`);
+      b.append(info); b.dataset.name = e.name; b.dataset.made = e.stamp; b.title = `Game version ${e.code || 'unknown'}`;
+      b.onclick = () => { open(e.name); panel(''); }; box.append(b);
+    }
+  }
+  if (!list.length) return note('No replays yet. Run tools/bot_replay.py to make one.');
+  const asked = new URLSearchParams(location.hash.slice(1)).get('replay');
+  open(list.some(e => e.name === asked) ? asked : (list.find(e => e.code) ?? list[0]).name, true);
+};
+function open(name, first) {
+  if (name === wanted) return;
+  wanted = name; note('Loading…');
+  const entry = [...document.querySelectorAll('nav button')].find(b => b.dataset.name === name);
+  script(`${encodeURIComponent(name)}.js?v=${entry?.dataset.made ?? ''}`, () => { if (wanted === name) { wanted = current; note(`Could not load ${name}.`); } });
+  if (!first) history.replaceState(null, '', `#replay=${encodeURIComponent(name)}`);
+}
+window.loadReplay = (name, data) => { if (name === wanted) show(name, data); };
+
+function show(name, data) {
+  if ((data.format ?? 1) > FORMAT) { wanted = current; return note('This replay was made by a newer version. Reload the page to update it.'); }
+  const before = picked && nameOf(picked);
+  R = data; M = R.map; M.pads ??= []; M.portals ??= []; R.effects ??= []; R.nav ??= [];  // missing from old replays
+  current = name; ids = Object.keys(R.players); last = R.frames - 1; rows = M.rows.length; cols = M.rows[0].length;
+  at = 0; playing = false; keepAwake(); zoom = 1; panX = panY = 0;
+  const q = new URLSearchParams(location.hash.slice(1));
+  if (q.has('t')) at = Math.max(0, Math.min(last, +q.get('t') * R.fps || 0));
+  picked = ids.find(id => nameOf(id) === (q.get('player') ?? before)) ?? null;
+  drawGround(); fillPanels(); note('');
+  document.title = `Bot replay: ${words(R.title)}`; $('title').textContent = words(R.title); $('about').textContent = R.about;
+  $('seek').max = last;
+  for (const b of document.querySelectorAll('nav button')) b.setAttribute('aria-current', b.dataset.name === name);
+  refresh();
+}
+addEventListener('hashchange', () => { const name = new URLSearchParams(location.hash.slice(1)).get('replay'); if (name) open(name, true); });
+
+// ---------- Players over time ----------
 function state(id, f) {
   const p = R.players[id], i = f - p.from, a = p.pos[Math.floor(i)];
   if (!a) return null;
   const b = p.pos[Math.min(Math.floor(i) + 1, p.pos.length - 1)], t = i % 1;
   if (!a[4] || !b[4] || Math.hypot(a[0] - b[0], a[1] - b[1]) > 3) return a;
   const turn = Math.atan2(Math.sin(b[3] - a[3]), Math.cos(b[3] - a[3]));
-  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2], a[3] + turn * t, a[4]];
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + turn * t, a[4]];
 }
 function plan(id, f) {
   const list = R.players[id].plans; let lo = 0, hi = list.length;
@@ -70,10 +161,10 @@ function plan(id, f) {
   return lo ? list[lo - 1][1] : null;
 }
 
-// The map is drawn once, one pixel block per cell, lighter where higher.
-const M = R.map, rows = M.rows.length, cols = M.rows[0].length, CELL = 8;
-const ground = document.createElement('canvas'); ground.width = cols * CELL; ground.height = rows * CELL;
-{
+// ---------- Drawing ----------
+const CELL = 8, ground = document.createElement('canvas');
+function drawGround() {  // once for each map, one block of pixels per cell, lighter where higher
+  ground.width = cols * CELL; ground.height = rows * CELL;
   const c = ground.getContext('2d'), tops = M.rows.flat().filter(v => v !== null).sort((a, b) => a - b), floor = tops[tops.length >> 1];
   M.rows.forEach((row, j) => row.forEach((h, i) => {
     if (h === null) return;
@@ -92,34 +183,55 @@ const ground = document.createElement('canvas'); ground.width = cols * CELL; gro
 }
 let scale = 1, ox = 0, oy = 0;
 const X = x => ox + (x - M.x) * scale, Y = y => oy + (M.y + rows * M.cube - y) * scale;
+const ring = (x, y, r) => { g.beginPath(); g.arc(X(x), Y(y), r, 0, 7); };
+
+function drawShots(now) {
+  g.lineCap = 'round';
+  for (const [t, team, sx, sy, ex, ey, hit] of R.shots) {
+    const age = now - t; if (age < 0) break; if (age > 1.5) continue;
+    const length = Math.hypot(ex - sx, ey - sy) || 0.01, gone = age * SHOT_SPEED, point = d => [X(sx + (ex - sx) * d / length), Y(sy + (ey - sy) * d / length)];
+    const head = Math.min(length, gone + 3), tail = Math.max(0, gone - SHOT_TRAIL);
+    if (tail < head) {
+      const a = point(tail), b = point(head), glow = g.createLinearGradient(...a, ...b);
+      glow.addColorStop(0, COLORS[team] + '00'); glow.addColorStop(1, COLORS[team]); g.strokeStyle = glow; g.lineWidth = 3;
+      g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke();
+      if (gone < length) { g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.moveTo(...point(Math.max(0, head - 2))); g.lineTo(...b); g.stroke(); }
+    }
+    const landed = age - length / SHOT_SPEED;
+    if (hit && landed >= 0 && landed < SPARK) { g.globalAlpha = 1 - landed / SPARK; g.fillStyle = '#fff'; ring(ex, ey, 3.5); g.fill(); g.globalAlpha = 1; }
+  }
+  g.lineCap = 'butt';
+}
 
 function draw() {
   const w = view.clientWidth, h = view.clientHeight, dpr = devicePixelRatio || 1;
   if (view.width !== Math.round(w * dpr) || view.height !== Math.round(h * dpr)) { view.width = Math.round(w * dpr); view.height = Math.round(h * dpr); }
   g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
-  const wide = cols * M.cube, tall = rows * M.cube;
-  scale = Math.min((w - 24) / wide, (h - 24) / tall) * zoom;
+  if (!R || !w || !h) return;
+  const wide = cols * M.cube, tall = rows * M.cube, edge = compact.matches ? 8 : 24;
+  scale = Math.min((w - edge) / wide, (h - edge) / tall) * zoom;
   ox = (w - wide * scale) / 2 + panX; oy = (h - tall * scale) / 2 + panY;
   g.imageSmoothingEnabled = false; g.drawImage(ground, ox, oy, wide * scale, tall * scale);
-  const size = Math.max(5, 0.55 * scale), now = at / R.fps, whole = Math.floor(at);
+  const size = Math.max(compact.matches ? 4 : 5, 0.55 * scale), now = at / R.fps, whole = Math.floor(at);
   if ($('nodes').checked) { g.fillStyle = 'rgba(150,230,170,.6)'; for (const [x, y] of R.nav) g.fillRect(X(x) - 1.5, Y(y) - 1.5, 3, 3); }
   g.lineWidth = 2; g.strokeStyle = '#8f3';
-  for (const [x, y] of M.pads) for (const r of [0.3, 0.7]) { g.beginPath(); g.arc(X(x), Y(y), r * scale, 0, 7); g.stroke(); }
-  M.portals.forEach((ends, i) => { g.strokeStyle = g.fillStyle = ['#a4f', '#2f9', '#f4b', '#ddf'][i % 4]; for (const [x, y] of ends) { g.globalAlpha = 0.35; g.beginPath(); g.arc(X(x), Y(y), 0.8 * scale, 0, 7); g.fill(); g.globalAlpha = 1; g.stroke(); } });
-  M.bases.forEach(([x, y], t) => { g.strokeStyle = COLORS[t]; g.lineWidth = 2; g.beginPath(); g.arc(X(x), Y(y), Math.max(4, 2 * scale), 0, 7); g.stroke(); });
-
-  for (const [t, team, sx, sy, ex, ey] of R.shots) {
-    const age = now - t; if (age < 0) break; if (age > 0.15) continue;
-    g.globalAlpha = 0.75 * (1 - age / 0.15); g.strokeStyle = COLORS[team]; g.lineWidth = 1.5;
-    g.beginPath(); g.moveTo(X(sx), Y(sy)); g.lineTo(X(ex), Y(ey)); g.stroke();
+  for (const [x, y] of M.pads) for (const r of [0.3, 0.7]) { ring(x, y, r * scale); g.stroke(); }
+  M.portals.forEach((ends, i) => { g.strokeStyle = g.fillStyle = ['#a4f', '#2f9', '#f4b', '#ddf'][i % 4]; for (const [x, y] of ends) { g.globalAlpha = 0.35; ring(x, y, 0.8 * scale); g.fill(); g.globalAlpha = 1; g.stroke(); } });
+  M.bases.forEach(([x, y], t) => { g.strokeStyle = COLORS[t]; g.lineWidth = 2; ring(x, y, Math.max(4, 2 * scale)); g.stroke(); });
+  for (const [t, kind, x, y] of R.effects) {
+    const age = now - t; if (age < 0) break; if (age > 0.4) continue;
+    g.globalAlpha = 1 - age / 0.4; g.strokeStyle = kind === 'launch' ? '#bf6' : '#d9f'; g.lineWidth = 2; ring(x, y, (0.8 + age * 5) * scale); g.stroke(); g.globalAlpha = 1;
   }
-  g.globalAlpha = 1;
+
   for (const id of ids) {
     const s = state(id, at); if (!s) continue;
     const p = R.players[id], color = COLORS[p.team], x = X(s[0]), y = Y(s[1]), mine = picked === id;
     if ($('trails').checked || mine) {
-      g.strokeStyle = color; g.globalAlpha = 0.45; g.lineWidth = 1.5; g.beginPath(); let pen = false;
-      for (let f = Math.max(p.from, whole - R.fps * 5); f <= whole; f++) { const q = p.pos[f - p.from]; if (!q || !q[4]) { pen = false; continue; } pen ? g.lineTo(X(q[0]), Y(q[1])) : g.moveTo(X(q[0]), Y(q[1])); pen = true; }
+      g.strokeStyle = color; g.globalAlpha = 0.45; g.lineWidth = 1.5; g.beginPath(); let pen = null;
+      for (let f = Math.max(p.from, whole - R.fps * 5); f <= whole; f++) {
+        const q = p.pos[f - p.from]; if (!q || !q[4]) { pen = null; continue; }
+        pen && Math.hypot(q[0] - pen[0], q[1] - pen[1]) < 3 ? g.lineTo(X(q[0]), Y(q[1])) : g.moveTo(X(q[0]), Y(q[1])); pen = q;  // no line through portals
+      }
       g.stroke(); g.globalAlpha = 1;
     }
     const d = s[4] && plan(id, whole);
@@ -129,10 +241,10 @@ function draw() {
       const tx = X(d.target[0]), ty = Y(d.target[1]); g.beginPath(); g.moveTo(tx - 4, ty - 4); g.lineTo(tx + 4, ty + 4); g.moveTo(tx + 4, ty - 4); g.lineTo(tx - 4, ty + 4); g.stroke(); g.globalAlpha = 1;
     }
   }
-  const [fx, fy, holder] = R.flag[whole];
-  const labels = [];
-  for (const id of ids) {
-    const s = state(id, at); if (!s) continue;
+  drawShots(now);
+  const [fx, fy, holder] = R.flag[whole], labels = [], brief = w < 760 || h < 420;  // on small maps only the picked player's job fits
+  // Lowest first, so that players on a bridge are drawn over those under it.
+  for (const [id, s] of ids.map(id => [id, state(id, at)]).filter(e => e[1]).sort((a, b) => a[1][2] - b[1][2])) {
     const color = COLORS[R.players[id].team], x = X(s[0]), y = Y(s[1]);
     if (!s[4]) { g.strokeStyle = color; g.globalAlpha = 0.5; g.lineWidth = 2; g.beginPath(); g.moveTo(x - 4, y - 4); g.lineTo(x + 4, y + 4); g.moveTo(x + 4, y - 4); g.lineTo(x - 4, y + 4); g.stroke(); g.globalAlpha = 1; continue; }
     const dx = -Math.sin(s[3]), dy = -Math.cos(s[3]);
@@ -140,49 +252,71 @@ function draw() {
     g.fillStyle = color; g.beginPath(); g.arc(x, y, size, 0, 7); g.fill();
     if (picked === id) { g.strokeStyle = '#fff'; g.beginPath(); g.arc(x, y, size + 4, 0, 7); g.stroke(); }
     const d = plan(id, whole);
-    labels.push([x, y, R.players[id].name, d ? words(d.job) : '']);
+    labels.push([x, y, brief ? R.players[id].name.replace(/^Bot/, '') : R.players[id].name, d && (!brief || picked === id) ? words(d.job) : '']);
   }
-  const lx = holder === null ? X(fx) : X((state(holder, at) ?? [fx])[0]), ly = holder === null ? Y(fy) : Y((state(holder, at) ?? [0, fy])[1]);
+  const held = holder === null ? null : state(holder, at), lx = X(held ? held[0] : fx), ly = Y(held ? held[1] : fy);
   g.strokeStyle = g.fillStyle = '#ffd34d'; g.lineWidth = 2.5;
-  if (holder !== null) { g.beginPath(); g.arc(lx, ly, size + 3, 0, 7); g.stroke(); }
+  if (held) { g.beginPath(); g.arc(lx, ly, size + 3, 0, 7); g.stroke(); }
   g.beginPath(); g.moveTo(lx, ly); g.lineTo(lx, ly - size * 3.2); g.stroke(); g.beginPath(); g.moveTo(lx, ly - size * 3.2); g.lineTo(lx + size * 1.7, ly - size * 2.5); g.lineTo(lx, ly - size * 1.8); g.fill();
   // Labels, nudged down where they would overlap.
-  g.font = '12px system-ui,sans-serif'; g.textAlign = 'center'; const used = [];
+  g.font = `${brief ? 11 : 12}px system-ui,sans-serif`; g.textAlign = 'center'; const used = [];
   for (const [x, y, name, job] of labels.sort((a, b) => a[1] - b[1])) {
-    const text = job ? `${name} ${job}` : name, half = g.measureText(text).width / 2 + 3; let ty = y + size + 14;
-    while (used.some(u => Math.abs(u[0] - x) < u[2] + half && Math.abs(u[1] - ty) < 14)) ty += 14;
+    const text = job ? `${name} ${job}` : name, half = g.measureText(text).width / 2 + 3; let ty = y + size + (brief ? 12 : 14);
+    while (used.some(u => Math.abs(u[0] - x) < u[2] + half && Math.abs(u[1] - ty) < 13)) ty += 13;
     used.push([x, ty, half]); g.lineWidth = 3; g.strokeStyle = 'rgba(12,14,20,.85)'; g.strokeText(text, x, ty); g.fillStyle = '#e6e8f0'; g.fillText(text, x, ty);
   }
 }
 
-const roster = ids.map(id => {
-  const b = document.createElement('button'), dot = document.createElement('i'), name = document.createElement('span'), job = document.createElement('span');
-  dot.style.background = COLORS[R.players[id].team]; name.textContent = R.players[id].name; b.append(dot, name, job);
-  b.onclick = () => { picked = picked === id ? null : id; refresh(); }; $('roster').append(b); return { id, b, job };
-});
-const eventRows = R.events.map(([t, kind, who, other]) => {
-  const b = document.createElement('button'), time = document.createElement('time'), text = document.createElement('span');
-  time.textContent = clockText(t); text.textContent = kind === 'tag' ? `${nameOf(who)} tagged ${nameOf(other)}` : `${nameOf(who)} ${EVENT[kind][1]}`;
-  if (kind !== 'tag') text.style.color = EVENT[kind][0];
-  b.append(time, text); b.onclick = () => { at = Math.max(0, Math.min(last, (t - 1.5) * R.fps)); refresh(); }; $('events').append(b);
-  if (kind !== 'tag') { const m = document.createElement('b'); m.style.left = `${100 * t * R.fps / last}%`; m.style.background = EVENT[kind][0]; $('marks').append(m); }
-  return { t, b };
-});
-function detail() {
-  const box = $('detail'); box.replaceChildren(); const head = document.createElement('h2'); box.append(head);
-  const d = picked && plan(picked, Math.floor(at)), s = picked && state(picked, at);
-  if (!picked) { head.textContent = 'Click a player to see what they are thinking'; return; }
-  head.textContent = R.players[picked].name; if (!s?.[4]) { box.append('Waiting to respawn'); return; } if (!d) return;
-  const table = document.createElement('table'); box.append(table);
-  const row = (a, b, cls) => { const r = table.insertRow(); r.className = cls || ''; r.insertCell().append(a); const c = r.insertCell(); c.append(b); return c; };
-  row('Job', words(d.job)); row('Role', d.role || 'none'); if (d.state) row('Stance', words(d.state)); row('Enemies seen', String(d.sees)); row('Position', `${s[0].toFixed(1)}, ${s[1].toFixed(1)}`); row('Target', d.target.join(', '));
-  const h = document.createElement('h2'); h.textContent = 'Options considered'; h.style.marginTop = '10px'; box.append(h);
-  const t2 = document.createElement('table'); box.append(t2);
-  d.options.forEach(([name, score], i) => { const r = t2.insertRow(); r.className = i ? '' : 'best'; const a = r.insertCell(); a.style.width = '130px'; a.textContent = words(name); const c = r.insertCell(), bar = document.createElement('div'); bar.className = 'bar'; bar.style.width = `${Math.max(2, Math.min(100, score))}%`; c.style.verticalAlign = 'middle'; c.append(bar); const n = r.insertCell(); n.style.textAlign = 'right'; n.style.width = '34px'; n.textContent = score; });
+// ---------- Panels ----------
+function panel(which) {  // small screens only: open one panel, or neither
+  document.body.classList.toggle('list', which === 'list'); document.body.classList.toggle('side', which === 'side');
+  for (const id of ['list', 'side']) $(`open-${id}`).setAttribute('aria-expanded', which === id);
+  if (which === 'list') document.querySelector('nav [aria-current=true]')?.scrollIntoView({ block: 'nearest' });
 }
+for (const id of ['list', 'side']) $(`open-${id}`).onclick = () => panel(document.body.classList.contains(id) ? '' : id);
+
+function fillPanels() {
+  for (const id of ['roster', 'events', 'marks', 'totals']) $(id).replaceChildren();
+  roster = ids.map(id => {
+    const b = make('button'), dot = make('i'), job = make('span');
+    dot.style.background = COLORS[R.players[id].team]; b.append(dot, make('span', R.players[id].name), job);
+    b.onclick = () => { picked = picked === id ? null : id; refresh(); }; $('roster').append(b); return { id, b, job };
+  });
+  const totals = {};
+  eventRows = R.events.map(([t, kind, who, other]) => {
+    if (kind === 'tag' && who === null) kind = 'fall';  // how old replays put it
+    const actor = kind === 'fall' ? other : who, [color, does] = EVENT[kind] ?? ['#7a819c', words(kind)];
+    (totals[kind] ??= [0, 0])[R.players[actor]?.team ?? 0]++;
+    const b = make('button'), text = make('span', kind === 'tag' ? `${nameOf(who)} tagged ${nameOf(other)}` : `${nameOf(actor)} ${does}`);
+    b.append(make('time', clockText(t)), text); b.onclick = () => { at = Math.max(0, Math.min(last, (t - 1.5) * R.fps)); refresh(); }; $('events').append(b);
+    if (kind !== 'tag' && kind !== 'fall') { text.style.color = color; const m = make('b'); m.style.left = `${100 * t * R.fps / last}%`; m.style.background = color; $('marks').append(m); }
+    return { t, b };
+  });
+  const box = $('totals');
+  for (const [kind, name] of [['capture', 'Captures'], ['pickup', 'Pickups'], ['tag', 'Tags'], ['fall', 'Falls']]) {
+    const [red, blue] = totals[kind] ?? [0, 0]; if (kind === 'fall' && !red && !blue) continue;
+    box.append(box.childNodes.length ? ', ' : '', `${name} `, make('span', red, 'red'), '–', make('span', blue, 'blue'));
+  }
+}
+function detail() {
+  const box = $('detail'); box.replaceChildren(); const head = make('h2'); box.append(head);
+  const d = picked && plan(picked, Math.floor(at)), s = picked && state(picked, at);
+  if (!picked) { head.textContent = 'Pick a player to see what they are thinking'; return; }
+  head.textContent = R.players[picked].name; if (!s?.[4]) { box.append('Waiting to respawn'); return; } if (!d) return;
+  const table = make('table'); box.append(table);
+  const row = (a, b) => { const r = table.insertRow(); r.insertCell().append(a); r.insertCell().append(b); };
+  row('Job', words(d.job)); row('Role', d.role ? words(d.role).toLowerCase() : 'none'); if (d.state) row('Stance', words(d.state)); row('Enemies seen', String(d.sees));
+  row('Position', `${s[0].toFixed(1)}, ${s[1].toFixed(1)}`); row('Height', `${Math.max(0, s[2] - 0.9).toFixed(1)} m`); row('Target', d.target.join(', '));
+  const h = make('h2', 'Options considered'); h.style.marginTop = '10px'; box.append(h);
+  const t2 = make('table'); box.append(t2);
+  d.options.forEach(([name, score], i) => { const r = t2.insertRow(); r.className = i ? '' : 'best'; const a = r.insertCell(); a.style.width = '130px'; a.textContent = words(name); const c = r.insertCell(), bar = make('div', undefined, 'bar'); bar.style.width = `${Math.max(2, Math.min(100, score))}%`; c.style.verticalAlign = 'middle'; c.append(bar); const n = r.insertCell(); n.style.textAlign = 'right'; n.style.width = '34px'; n.textContent = score; });
+}
+
+// ---------- Playing ----------
 let sideStamp = 0;
 function refresh(light) {
-  draw(); $('seek').value = at; $('clock').textContent = `${clockText(at / R.fps)} / ${clockText(last / R.fps)}`; $('play').textContent = playing ? 'Pause' : 'Play';
+  draw(); if (!R) return;
+  $('seek').value = at; $('clock').textContent = `${clockText(at / R.fps)} / ${clockText(last / R.fps)}`; $('play').textContent = playing ? 'Pause' : 'Play';
   if (light && performance.now() - sideStamp < 150) return; sideStamp = performance.now();
   for (const { id, b, job } of roster) { const s = state(id, at), d = plan(id, Math.floor(at)), alive = !!s?.[4]; b.setAttribute('aria-pressed', picked === id); b.classList.toggle('out', !alive); job.textContent = alive ? (d ? words(d.job) : '') : 'out'; }
   for (const { t, b } of eventRows) b.classList.toggle('past', t > at / R.fps); detail();
@@ -191,29 +325,58 @@ function tick(t) {
   if (!playing) return;
   // The first frame can be stamped slightly before the click that started it.
   at += Math.max(0, t - stamp) / 1000 * R.fps * +$('speed').value; stamp = t;
-  if (at >= last) { at = last; playing = false; } refresh(playing); if (playing) requestAnimationFrame(tick);
+  if (at >= last) { at = last; playing = false; keepAwake(); } refresh(playing); if (playing) requestAnimationFrame(tick);
 }
-function toggle() { playing = !playing; if (playing) { if (at >= last) at = 0; stamp = performance.now(); requestAnimationFrame(tick); } refresh(); }
-$('play').onclick = toggle; $('seek').max = last; $('seek').step = 'any'; $('seek').oninput = e => { at = +e.target.value; refresh(); };
+function toggle() { if (!R) return; playing = !playing; if (playing) { if (at >= last) at = 0; stamp = performance.now(); requestAnimationFrame(tick); } keepAwake(); refresh(); }
+async function keepAwake() {  // so that a phone's screen does not go off while watching
+  try {
+    if (playing && !awake) { awake = await navigator.wakeLock?.request('screen') ?? null; awake?.addEventListener('release', () => { awake = null; }); }
+    if (!playing && awake) await awake.release();
+  } catch { awake = null; }
+}
+$('play').onclick = toggle; $('seek').oninput = e => { at = +e.target.value; refresh(); };
 for (const id of ['plans', 'trails', 'nodes']) $(id).onchange = () => refresh();
+$('full').hidden = !document.documentElement.requestFullscreen;
+$('full').onclick = async () => {
+  if (document.fullscreenElement) return document.exitFullscreen();
+  try { await document.documentElement.requestFullscreen(); await screen.orientation.lock('landscape'); } catch { /* not every browser can turn the screen */ }
+};
 addEventListener('keydown', e => {
-  if (e.target.matches('select')) return;
+  if (!R || e.target.matches('select')) return;
   if (e.key === ' ') { e.preventDefault(); if (!e.repeat) toggle(); }
   const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (step) { e.preventDefault(); playing = false; at = Math.max(0, Math.min(last, Math.round(at) + step * (e.shiftKey ? R.fps : 1))); refresh(); }
 });
 addEventListener('keyup', e => { if (e.key === ' ' && e.target.matches('button,input')) e.preventDefault(); });
-view.addEventListener('wheel', e => { e.preventDefault(); const k = Math.exp(-e.deltaY * 0.0015), z = Math.max(1, Math.min(12, zoom * k)), r = view.getBoundingClientRect(), mx = e.clientX - r.left - r.width / 2, my = e.clientY - r.top - r.height / 2; panX = mx - (mx - panX) * z / zoom; panY = my - (my - panY) * z / zoom; zoom = z; if (z === 1) panX = panY = 0; draw(); }, { passive: false });
-let drag = null;
-view.onpointerdown = e => { drag = [e.clientX, e.clientY, panX, panY, false]; view.setPointerCapture(e.pointerId); };
-view.onpointermove = e => { if (!drag) return; const dx = e.clientX - drag[0], dy = e.clientY - drag[1]; if (Math.hypot(dx, dy) > 4) drag[4] = true; if (drag[4]) { panX = drag[2] + dx; panY = drag[3] + dy; draw(); } };
-view.onpointerup = e => {
-  if (drag && !drag[4]) { const r = view.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top; let best = null, near = 20; for (const id of ids) { const s = state(id, at); if (!s) continue; const d = Math.hypot(X(s[0]) - mx, Y(s[1]) - my); if (d < near) { near = d; best = id; } } picked = best; refresh(); }
-  drag = null;
+
+// ---------- Moving around the map ----------
+function zoomTo(z, x, y) {  // keeping the spot at x, y where it is
+  z = Math.max(1, Math.min(12, z)); const mx = x - view.clientWidth / 2, my = y - view.clientHeight / 2;
+  panX = mx - (mx - panX) * z / zoom; panY = my - (my - panY) * z / zoom; zoom = z; if (z === 1) panX = panY = 0; draw();
+}
+const spot = e => { const r = view.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+view.addEventListener('wheel', e => { e.preventDefault(); zoomTo(zoom * Math.exp(-e.deltaY * 0.0015), ...spot(e)); }, { passive: false });
+const fingers = new Map(); let moved = false;
+view.onpointerdown = e => { if (!fingers.size) moved = false; fingers.set(e.pointerId, spot(e)); view.setPointerCapture(e.pointerId); };
+view.onpointermove = e => {
+  const was = fingers.get(e.pointerId); if (!was) return; const is = spot(e);
+  if (fingers.size === 1) {
+    if (!moved && Math.hypot(is[0] - was[0], is[1] - was[1]) < 6) return;
+    moved = true; panX += is[0] - was[0]; panY += is[1] - was[1]; fingers.set(e.pointerId, is); draw();
+  } else if (fingers.size === 2) {
+    const other = [...fingers].find(([id]) => id !== e.pointerId)[1], mid = p => [(p[0] + other[0]) / 2, (p[1] + other[1]) / 2], a = mid(was), b = mid(is);
+    moved = true; panX += b[0] - a[0]; panY += b[1] - a[1]; fingers.set(e.pointerId, is);
+    zoomTo(zoom * Math.hypot(is[0] - other[0], is[1] - other[1]) / Math.max(1, Math.hypot(was[0] - other[0], was[1] - other[1])), ...b);
+  }
 };
-document.title = `Bot replay: ${R.title}`; $('title').textContent = R.title; $('about').textContent = R.about;
-$('totals').textContent = [['tag', 'tags'], ['pickup', 'pickups'], ['drop', 'drops'], ['capture', 'captures']].map(([k, n]) => `${R.counts[k] || 0} ${R.counts[k] === 1 ? k : n}`).join(', ');
-const q = new URLSearchParams(location.hash.slice(1)); if (q.has('t')) at = Math.min(last, +q.get('t') * R.fps); if (q.has('player')) picked = ids.find(id => nameOf(id) === q.get('player')) ?? null;
-new ResizeObserver(() => draw()).observe($('stage')); refresh();
+view.onpointerup = e => {
+  if (!fingers.delete(e.pointerId) || moved || !R) return;
+  const [mx, my] = spot(e); let best = null, near = e.pointerType === 'touch' ? 32 : 20;
+  for (const id of ids) { const s = state(id, at); if (!s) continue; const d = Math.hypot(X(s[0]) - mx, Y(s[1]) - my); if (d < near) { near = d; best = id; } }
+  picked = best; if (compact.matches) panel(best ? 'side' : ''); refresh();
+};
+view.onpointercancel = e => fingers.delete(e.pointerId);
+new ResizeObserver(() => draw()).observe($('stage'));
+script(`list.js?v=${Date.now()}`, () => note('Could not load the list of replays.'));
 </script>
 </body>
 </html>
