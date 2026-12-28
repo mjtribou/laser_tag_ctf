@@ -172,6 +172,7 @@ laser_tag_ctf/
 ## Feature Status & Roadmap
 - ✅ Bullet occlusion for hitscan, recoil decay, ragdoll knockback, grenade AoE tags
 - ✅ ECS-driven movement/combat/collision; snapshots sourced directly from components
+- ✅ First-person arm blaster with recoil and muzzle flash (`render/view_model.py`)
 - ✅ Live scoreboard, killfeed, message feed in client HUD
 - ✅ Your own movement is predicted on the client and reconciled with the server (`game/prediction.py`)
 - 🚧 Authentication/persistence is absent; server trusts LAN clients

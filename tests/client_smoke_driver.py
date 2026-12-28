@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 
+from panda3d.core import GeomVertexReader as client_vertices
 from panda3d.core import KeyboardButton, MouseButton, PNMImage, getModelPath, loadPrcFileData
 
 loadPrcFileData("", "win-size 640 360\naudio-library-name null\nsync-video false")
@@ -81,6 +82,23 @@ out["view_error"] = ((eye.x - me()["x"]) ** 2 + (eye.y - me()["y"]) ** 2) ** 0.5
 shots = me()["shots"]
 keyboard.buttonDown(MouseButton.one())
 out["fired"] = run_until(lambda: me()["shots"] < shots)
+
+
+def beam_miss():
+    """Return how far the line of the nearest beam passes from the muzzle on screen."""
+    nearest = 99.0
+    muzzle = app.blaster_view.muzzle(app.render)
+    for beam in app.beam_group.getChildren():
+        points = beam.node().getGeom(0).getVertexData()
+        reader = client_vertices(points, "vertex")
+        a, b = reader.getData3(), reader.getData3()
+        along = (b - a).normalized()
+        nearest = min(nearest, (muzzle - a - along * (muzzle - a).dot(along)).length())
+    return nearest
+
+
+out["blaster_shown"] = app.blaster_view is not None and app.blaster_view.visible
+out["beam_from_muzzle"] = run_until(lambda: beam_miss() < 0.15, 5)
 keyboard.buttonUp(MouseButton.one())
 
 keyboard.buttonDown(KeyboardButton.tab())

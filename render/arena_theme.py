@@ -9,6 +9,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from panda3d.core import (
     AmbientLight,
     AntialiasAttrib,
+    BitMask32,
     CompassEffect,
     DirectionalLight,
     Fog,
@@ -57,6 +58,9 @@ def side_of(x: float) -> str:
 
 
 # ---------- Lights ----------
+SHADOW_CAMERAS = BitMask32.bit(5)  # hide things from these to stop them casting shadows
+
+
 def apply_lighting(render: NodePath, theme: Dict[str, Any], bounds: Sequence[float], shadows: bool = True) -> None:
     """Add the theme's lights and fog. ``bounds`` is the map's x and y size."""
     radius = 0.5 * math.hypot(bounds[0], bounds[1]) + 5.0
@@ -68,6 +72,7 @@ def apply_lighting(render: NodePath, theme: Dict[str, Any], bounds: Sequence[flo
         np.lookAt(0, 0, 0)
         if spec.get("shadows") and shadows:
             light.setShadowCaster(True, 4096, 4096)
+            light.setCameraMask(SHADOW_CAMERAS)
             light.getLens().setFilmSize(2 * radius, 2 * radius)
             light.getLens().setNearFar(1.0, 3.0 * radius)
         render.setLight(np)
