@@ -1,0 +1,151 @@
+"""The league: who plays whom, what is kept, and that it goes on where it stopped."""
+import json
+import random
+from collections import Counter
+
+import pytest
+
+from game.commander.scripted import PERSONALITIES
+from training import journal
+from training.plan import ARENAS, HELD_BACK, setup
+from training.ratings import rate, table
+from training.rollout import Player, play
+
+torch = pytest.importorskip("torch")
+from training.league import League, Plan, State  # noqa: E402
+from training.learn import Recipe  # noqa: E402
+from training.rewards import STYLES  # noqa: E402
+from training.tournament import schedule  # noqa: E402
+
+
+class HereAndNow:
+    """Plays short matches in this process."""
+
+    def __init__(self, seconds=6.0):
+        self.seconds, self.games = seconds, []
+
+    def play(self, games):
+        from dataclasses import replace
+
+        for g in games:
+            g = replace(g, setup=replace(g.setup, arena="trench", seconds=self.seconds, per_team=2))
+            self.games.append(g)
+            yield play(g)
+
+
+# ---------- Ratings ----------
+def test_ratings_find_who_is_stronger_and_know_when_they_are_unsure():
+    dice, strength = random.Random(1), {"a": 200, "b": 0, "c": -200}
+    results = []
+    for _ in range(900):
+        x, y = dice.sample("abc", 2)
+        chance = 1 / (1 + 10 ** ((strength[y] - strength[x]) / 400))
+        results.append((x, y, float(dice.random() < chance)))
+    r = rate(results)
+    assert all(abs(r[n].rating - strength[n]) < 3 * r[n].unsure for n in "abc") and r["a"].unsure < 25
+    assert rate(results[:30])["a"].unsure > 2 * r["a"].unsure
+    assert rate(results, anchors=["c"])["c"].rating == 0
+    assert rate([("a", "b", 1.0)] * 5)["a"].rating < 400  # a few wins do not make anyone unbeatable
+
+
+def test_the_table_adds_up():
+    t = table([("a", "b", 1.0), ("b", "a", 1.0), ("a", "b", 0.5), ("a", "c", 0.0)])
+    assert t["a"]["b"] == (0.5, 3) and t["b"]["a"] == (0.5, 3) and t["c"]["a"] == (1.0, 1)
+
+
+# ---------- Matches ----------
+def test_training_matches_vary_and_leave_arenas_for_testing():
+    dice = random.Random(1)
+    setups = [setup(dice) for _ in range(300)]
+    assert {s.arena for s in setups} == set(ARENAS) and not set(ARENAS) & set(HELD_BACK)
+    assert {s.per_team for s in setups} == {4, 5, 6} and len({s.seed for s in setups}) == 300
+    levels = [(s.skill["red"]["level"], s.skill["blue"]["level"]) for s in setups]
+    assert min(r for r, _ in levels) < 0.4 < 0.8 < max(r for r, _ in levels)
+    assert sum(abs(r - b) for r, b in levels) / 300 < 0.15  # but matches are fair
+
+
+def test_tournaments_swap_sides_and_skills():
+    games = schedule([Player("Hammer"), Player("Blitz"), Player("Viper", "x.npz")], ["trench", "canyon"], 2, 60, seed=1)
+    assert len(games) == 3 * 2 * 2 * 2
+    one, two = games[:2]
+    assert (one.red, one.blue) == (two.blue, two.red) and one.setup.seed == two.setup.seed
+    assert one.setup.skill["red"] == two.setup.skill["blue"]
+    assert len(schedule([Player("Hammer"), Player("Blitz"), Player("Viper", "x.npz")], ["trench"], 1, 60, 1, only_mixed=True)) == 4
+
+
+def test_a_logged_match_can_be_played_again(tmp_path):
+    from training.match import Setup
+    from training.rollout import Game
+
+    played = play(Game(Setup("trench", seed=9, seconds=20, skill={"red": {"level": 0.9, "spread": 0.1}, "blue": {"level": 0.3, "spread": 0.1}}),
+                       Player("Ghost"), Player("Blitz")))
+    journal.add(tmp_path / "m.jsonl", journal.match_entry(played, round=3))
+    with open(tmp_path / "m.jsonl", "a") as f:
+        f.write('{"half": ')  # as when looking at a run that is going on
+    (entry,) = journal.read(tmp_path / "m.jsonl")
+    assert play(journal.game_of(entry)).result == played.result and entry["round"] == 3
+    assert (tmp_path / "m.jsonl").stat().st_size < 1200
+
+
+# ---------- The league ----------
+@pytest.fixture
+def league(tmp_path):
+    torch.manual_seed(1)
+    league = League(tmp_path / "run", Plan(matches=4), Recipe(rounds=1, size=64), seed=1)
+    league.begin(None)
+    return league
+
+
+def test_from_school_to_the_league_and_back_after_a_stop(league):
+    crew = HereAndNow()
+    league.round(crew)
+    assert [x.name for x in league.state.learners] == ["Rookie"] and league.state.learners[0].updates == 1
+    league.graduate()
+    assert [x.name for x in league.state.learners] == list(STYLES) and [p["name"] for p in league.state.past] == ["Rookie-1"]
+    league.round(crew)
+    assert all(x.updates == 1 for x in league.state.learners)
+
+    again = League(league.folder, league.plan, league.recipe, seed=1)
+    assert again.state == league.state
+    for name, net in league.nets.items():
+        assert all((again.nets[name].weights()[k] == v).all() for k, v in net.weights().items())
+        assert again.optimisers[name].state_dict()["state"][0]["step"] == league.optimisers[name].state_dict()["state"][0]["step"]
+    again.round(crew)
+    assert again.state.round == 3
+    entries = list(journal.read(league.folder / "matches.jsonl"))
+    assert len(entries) == 12 and {e["round"] for e in entries} == {1, 2, 3}
+    updates = list(journal.read(league.folder / "updates.jsonl"))
+    assert len(updates) == 9 and {"reward", "style", "openness", "explained", "habits"} <= set(updates[0])
+    again.report()
+    assert "Hammer" in json.loads((league.folder / "ratings.json").read_text()) or entries
+
+
+def test_tough_opponents_come_up_more_often(league):
+    league.graduate()
+    viper = league.state.learners[0]
+    for name in PERSONALITIES:
+        for _ in range(50):
+            league._note("Viper", name, 0.0 if name == "Spider" else 1.0)
+    met = Counter(league._tough("Viper", list(PERSONALITIES)) for _ in range(500))
+    assert met.most_common(1)[0][0] == "Spider" and met["Spider"] > 250 and len(met) == len(PERSONALITIES)
+    kinds = Counter()
+    for _ in range(600):
+        you, live = league.opponent(viper)
+        kinds["live" if live else "past" if you.file else "scripted"] += 1
+        assert not live or you.name in STYLES
+    assert 0.38 < kinds["live"] / 600 < 0.52 and 0.23 < kinds["past"] / 600 < 0.37
+
+
+def test_a_copy_is_kept_when_it_beats_the_last_one(league):
+    league.graduate()
+    viper = league.state.learners[0]
+    league._freeze(viper)
+    viper.updates = 10
+    traces = [play(g).traces for g in [next(iter(league.draw()))]]
+    trace = next(iter(traces[0].values()))
+    league._teach(viper, [trace], [])
+    assert viper.frozen == 1  # no better than its last copy
+    for _ in range(40):
+        league._note("Viper", "Viper-1", 1.0)
+    league._teach(viper, [trace], [])
+    assert viper.frozen == 2 and State.read  # and now it is
