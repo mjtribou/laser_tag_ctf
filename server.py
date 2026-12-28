@@ -3,7 +3,7 @@
 import gc
 import asyncio, json, math, time, random, argparse, signal, importlib, weakref
 from functools import partial
-from typing import Dict, Any, List, Tuple, Optional, Set, Type
+from typing import Dict, Any, List, MutableMapping, Tuple, Optional, Set, Type
 from pathlib import Path
 
 from common.net import read_json, send_joined, send_json, lan_discovery_server
@@ -82,6 +82,7 @@ def aabb_contains(x: float, y: float, z: float, center: Tuple[float,float,float]
     hx, hy, hz = sx * 0.5 - margin, sy * 0.5 - margin, sz * 0.5 - margin
     return (abs(x - cx) <= hx) and (abs(y - cy) <= hy) and (abs(z - cz) <= hz)
 
+GIVE_UP_SECONDS = 10.0  # before a client that takes nothing any more is dropped
 SPAWN_RADIUS = 4  # players start within this many metres of their base
 
 # Accepted client input fields and the range each number is clamped to.
@@ -177,6 +178,7 @@ class LaserTagServer:
         self.clients: Dict[int, asyncio.StreamWriter] = {}
         self.inputs: Dict[int, Dict[str, Any]] = {}
         self.bot_brains: Dict[int, SimpleBotBrain] = {}
+        self._behind_since: MutableMapping[asyncio.StreamWriter, float] = weakref.WeakKeyDictionary()  # clients that do not keep up
         forget_all_enemies()
         self.squad_coordinators: Dict[int, SquadCoordinator] = {
             TEAM_RED: SquadCoordinator(team=TEAM_RED),
@@ -1235,35 +1237,37 @@ class LaserTagServer:
         if msg.get("type") == "bot_debug":
             (self._bot_debug_viewers.add if msg.get("on") else self._bot_debug_viewers.discard)(writer)
 
+    def _send_update(self, writer: asyncio.StreamWriter, shared: str, extra: Dict[str, Any]) -> bool:
+        """Send a client the latest, or skip it if the client is behind. Returns False once it is gone.
+
+        Nobody waits for anybody here: a phone without coverage must not stop the game for the rest.
+        """
+        try:
+            if send_joined(writer, shared, extra):
+                self._behind_since.pop(writer, None)
+                return True
+            if now() - self._behind_since.setdefault(writer, now()) < GIVE_UP_SECONDS:
+                return True
+            print("[net] a client stopped listening")
+        except Exception:
+            pass
+        self._behind_since.pop(writer, None)
+        writer.transport.abort()  # what is still to be sent will never arrive
+        return False
+
     async def _broadcast_loop(self):
         beat = Beat(float(self.cfg["server"]["snapshot_hz"]))
         while True:
             s = self.build_snapshot()
             bot_debug = {"bot_debug": s.pop("bot_debug", {})}
             shared = json.dumps(s)
-            dead = []
-            # Copy: players can join or leave while a send is awaited.
             for pid, w in list(self.clients.items()):
-                try:
-                    extra = {"you": self.own_state(pid), **(bot_debug if w in self._bot_debug_viewers else {})}
-                    await send_joined(w, shared, extra)
-                except Exception:
-                    dead.append(pid)
-            for pid in dead:
-                self.remove_player(pid)
-            dead_specs = []
+                extra = {"you": self.own_state(pid), **(bot_debug if w in self._bot_debug_viewers else {})}
+                if not self._send_update(w, shared, extra):
+                    self.remove_player(pid)
             for w in list(self.spectator_clients):
-                try:
-                    await send_joined(w, shared, bot_debug if w in self._bot_debug_viewers else {})
-                except Exception:
-                    dead_specs.append(w)
-            for w in dead_specs:
-                self._remove_spectator(w)
-                try:
-                    w.close()
-                    await w.wait_closed()
-                except Exception:
-                    pass
+                if not self._send_update(w, shared, bot_debug if w in self._bot_debug_viewers else {}):
+                    self._remove_spectator(w)
             await beat.wait()
 
     # ---------- Main game loop ----------

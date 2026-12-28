@@ -295,3 +295,29 @@ def test_client_only_loads_arenas_it_has(monkeypatch, name):
             return await asyncio.to_thread(map_file_from_server, "127.0.0.1", port)
 
     assert asyncio.run(scenario()) is None
+
+
+def test_a_client_that_stops_listening_does_not_stop_the_game(monkeypatch):
+    """As a phone does that loses coverage. It is dropped after a while."""
+    monkeypatch.setattr("server.GIVE_UP_SECONDS", 1.5)
+
+    async def scenario():
+        async with running_server() as (game, port):
+            player = await Client.join(port, "Ann")
+            stuck = [await Client.join(port, "Phone"), await Client.join(port, "Watcher", spectator=True)]
+            for client in stuck:
+                client.writer.get_extra_info("socket").setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+                client.reader._transport.pause_reading()
+            for w in [*game.clients.values(), *game.spectator_clients]:
+                w.get_extra_info("socket").setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+            longest, last, end = 0.0, time.monotonic(), time.monotonic() + 30.0
+            while (len(game.clients) > 1 or game.spectator_clients) and time.monotonic() < end:
+                await player.state_where(lambda s: True)
+                longest, last = max(longest, time.monotonic() - last), time.monotonic()
+            assert longest < 0.5 and list(game.clients) == [player.pid] and not game.spectator_clients
+            assert list(game.gs.players) == [player.pid]
+            await player.leave()
+            for client in stuck:
+                client.writer.close()
+
+    asyncio.run(scenario())
