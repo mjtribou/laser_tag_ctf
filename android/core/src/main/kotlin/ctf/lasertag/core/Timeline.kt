@@ -12,9 +12,9 @@ const val TELEPORT_DISTANCE = 3.0  // metres between two updates
  * Others are shown a little in the past, so that there is nearly always an update on both sides
  * of the moment shown. How far depends on how evenly the updates arrive, which varies a lot on
  * mobile networks. The server is told the moment with every shot, and checks it against where
- * the others were then.
+ * the others were then. [mostDelay] is how far in the past it may be, in seconds.
  */
-class Timeline {
+class Timeline(private val mostDelay: Double = MOST_DELAY) {
     /** Two updates, and how far the moment shown is from the first to the second. */
     class Pair(val before: Snapshot, val after: Snapshot, val share: Double)
 
@@ -25,24 +25,29 @@ class Timeline {
     /** The server's clock minus ours, less the shortest time an update took to get here lately. */
     private var offset = 0.0
     private var jitter = 0.0
+    private var gap = GAP  // a little more than the time between updates, which is longer on a slow connection
+    /** How much later than the quickest ones the newest update got here, in seconds. */
+    val late get() = offsets.lastOrNull()?.let { offset - it[1] } ?: 0.0
 
     /** The moment shown, by the server's clock. */
     var time = 0.0
         private set
     val latest: Snapshot? get() = snapshots.lastOrNull()
-    val delay get() = (GAP + jitter).coerceIn(LEAST_DELAY, MOST_DELAY)
+    val delay get() = (gap + jitter).coerceIn(LEAST_DELAY, mostDelay)
 
     fun add(s: Snapshot, arrived: Double) {
         if (snapshots.isNotEmpty() && s.time <= snapshots.last().time) return
         snapshots.addLast(s)
-        while (snapshots.size > 2 && s.time - snapshots[1].time > 1.0 && snapshots[1].time < time) snapshots.removeFirst()
+        val between = snapshots.zipWithNext { a, b -> b.time - a.time }.takeLast(30).sorted()
+        gap = between.getOrNull(between.size * 9 / 10)?.takeIf { it > 0.05 }?.let { 1.1 * it } ?: GAP
+        while (snapshots.size > 2 && s.time - snapshots[1].time > 1.0 + mostDelay && snapshots[1].time < time) snapshots.removeFirst()
         while (snapshots.size > 120) snapshots.removeFirst()
 
         offsets.addLast(doubleArrayOf(arrived, s.time - arrived))
         while (arrived - offsets.first()[0] > 8.0) offsets.removeFirst()
         offset = offsets.maxOf { it[1] }
-        val late = offsets.takeLast(60).map { offset - it[1] }.sorted()
-        jitter = late[(late.size * 9) / 10]
+        val lately = offsets.takeLast(60).map { offset - it[1] }.sorted()
+        jitter = lately[(lately.size * 9) / 10]
     }
 
     /** Returns the server's clock at the time that an update arriving now would have been sent. */
@@ -77,7 +82,7 @@ class Timeline {
     companion object {
         private const val GAP = 0.04  // seconds, just over the time between updates
         private const val LEAST_DELAY = 0.04
-        private const val MOST_DELAY = 0.25  // the server looks back half a second at most
+        const val MOST_DELAY = 0.25  // the server looks back half a second at most
     }
 }
 

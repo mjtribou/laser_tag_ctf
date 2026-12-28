@@ -1,8 +1,19 @@
 package ctf.lasertag.app
 
 import android.content.Context
+import android.os.Build
+import ctf.lasertag.core.Notes
+import java.io.File
 import kotlin.math.atan
 import kotlin.math.tan
+
+private var kept: Notes? = null
+
+/** Returns the app's notes on how things went. */
+@Synchronized fun notes(context: Context): Notes = kept ?: Notes(File(context.filesDir, "notes.txt")).also {
+    kept = it
+    it.add("App ${BuildConfig.VERSION_NAME} on Android ${Build.VERSION.RELEASE}, ${Build.MANUFACTURER} ${Build.MODEL}")
+}
 
 /** What the player has chosen. Kept on the phone. */
 class Settings(context: Context) {
@@ -25,6 +36,10 @@ class Settings(context: Context) {
         set(v) { field = v; kept.edit().putInt("field_of_view", v).apply() }
     @Volatile var invertPitch = kept.getBoolean("invert_pitch", false)
         set(v) { field = v; kept.edit().putBoolean("invert_pitch", v).apply() }
+    @Volatile var tapFire = kept.getBoolean("tap_fire", true)
+        set(v) { field = v; kept.edit().putBoolean("tap_fire", v).apply() }
+    @Volatile var showFire = kept.getBoolean("show_fire", true)
+        set(v) { field = v; kept.edit().putBoolean("show_fire", v).apply() }
     @Volatile var leftFire = kept.getBoolean("left_fire", true)
         set(v) { field = v; kept.edit().putBoolean("left_fire", v).apply() }
     @Volatile var vibrate = kept.getBoolean("vibrate", true)
@@ -35,6 +50,9 @@ class Settings(context: Context) {
     /** 0 is fast, 1 is balanced and 2 is sharp. */
     @Volatile var quality = kept.getInt("quality", 1)
         set(v) { field = v; kept.edit().putInt("quality", v).apply() }
+
+    /** There has to be some way to fire. */
+    val fireButtons get() = showFire || !tapFire
 
     /** Degrees that the view turns for each dp that a finger moves. */
     val turning: Double get() = 0.08 * Math.pow(12.0, sensitivity / 100.0)

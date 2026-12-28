@@ -4,10 +4,14 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
 const val FLAG_CARRY_HEIGHT = 0.8
+
+/** Which way you were looking at some [time], by the clock of [seconds]. Angles are in degrees. */
+class Aim(val yaw: Double, val pitch: Double, val time: Double)
 
 /** What the player is doing with their hands. Set by the screen, and read once a frame by the game. */
 class Controls {
@@ -23,12 +27,32 @@ class Controls {
     private val shots = AtomicInteger()
     private var turnYaw = 0.0
     private var turnPitch = 0.0
+    private var facing = Aim(0.0, 0.0, 0.0)
+    private val taps = ArrayDeque<Aim>()
 
     fun pressJump() { jump = true; jumps.incrementAndGet() }
     fun pressFire() { fire = true; shots.incrementAndGet() }
     @Synchronized fun turn(yaw: Double, pitch: Double) { turnYaw += yaw; turnPitch += pitch }
 
-    /** Keeps a tap for the next frame, as this one was too short to move in. */
+    /** Returns which way you look now, with the turns that the game has yet to make. */
+    @Synchronized fun aim(time: Double) = turned(facing, time)
+    /** Fires one shot that way, or goes on to the next teammate if you are out. */
+    @Synchronized fun tap(aim: Aim) { if (taps.size < 10) taps.addLast(aim) }
+
+    /** Makes the turns since last time, and returns which way you look then. */
+    @Synchronized internal fun turnFrom(yaw: Double, pitch: Double): Aim {
+        facing = turned(Aim(yaw, pitch, 0.0), 0.0)
+        turnYaw = 0.0; turnPitch = 0.0
+        return facing
+    }
+    @Synchronized internal fun face(yaw: Double, pitch: Double) { facing = Aim(yaw, pitch, 0.0) }
+    private fun turned(from: Aim, time: Double) = Aim((from.yaw + turnYaw).mod(360.0), (from.pitch + turnPitch).coerceIn(-89.0, 89.0), time)
+
+    @Synchronized internal fun takeTaps(): List<Aim> = taps.toList().also { taps.clear() }
+    /** Keeps a tap for when the next shot is possible. */
+    @Synchronized internal fun keepTap(aim: Aim) { taps.addFirst(aim) }
+
+    /** Keeps a jump for the next frame, as this one was too short to move in. */
     internal fun pressAgain() { jumps.incrementAndGet() }
 
     internal fun takeJump() = (jumps.getAndSet(0) > 0) || jump
@@ -40,28 +64,20 @@ class Controls {
         strafe = 0.0; forward = 0.0
         jump = false; crouch = false; fire = false; grenade = false
         jumps.set(0); shots.set(0)
+        synchronized(this) { taps.clear() }
     }
 }
-
-/** A shot to draw. [from] is null for your own, which start from your blaster. */
-class Shot(val team: Int, val owner: Int?, val from: Vec?, val to: Vec, val hit: Boolean, val age: Double)
 
 /**
  * The game as you see it: moves you, fires, and works out what to show. Call [update] once a
  * frame. Knows nothing about screens, so that it can be tested against a real server.
  */
-class Game(private val session: Session, private val controls: Controls) {
-    val arena get() = session.arena
-    val rules get() = session.rules
-    val pid get() = session.pid
+class Game(session: Session, private val controls: Controls) : Match(session) {
     val team get() = session.team
 
-    val timeline = Timeline()
     private val mover = PlayerMover(arena.blocks, rules)
     val predictor = Predictor(mover, ArenaFeatures(arena, mover.height))
     val watching = Watching()
-    private val tagFeed = Feed(5, 5.0)
-    private val newsFeed = Feed(4, 5.0)
 
     var yaw = 0.0
         private set
@@ -73,14 +89,7 @@ class Game(private val session: Session, private val controls: Controls) {
     /** Where you are, and whether that is as a living player. */
     var me: Vec? = null
         private set
-    var alive = false
-        private set
-
-    /** The updates being shown, or null before the first. */
-    var view: Timeline.Pair? = null
-        private set
-    /** Everyone in them, with where they appear now. */
-    var players: List<ShownPlayer> = emptyList()
+    override var alive = false
         private set
 
     /** How many players you have tagged so far, and who tagged you last. */
@@ -88,23 +97,20 @@ class Game(private val session: Session, private val controls: Controls) {
         private set
     private var taggedBy: String? = null
 
-    // What happened since the last frame, for the screen to show.
-    val shots = ArrayList<Shot>()
-    val explosions = ArrayList<Vec>()
-    private val newExplosions = NewExplosions()
-    val effects = ArrayList<Effect>()
-
     private var own: OwnState? = null
+    private val pulled = ArrayList<List<Any>>()  // not told to the server yet
     private var lastShot = -1
     private var lastFired = 0.0
+
+    /** What was on the screen at some moment. */
+    private class Seen(val at: Double, val time: Double, val view: Timeline.Pair, val eye: Vec)
+    private val seen = ArrayDeque<Seen>()
     private var recoil = 0.0  // kept in step with the server, for spread
     private var ammo = rules.magazine
     private var reloadUntil = 0.0  // by our clock
     private var grenadeSince: Double? = null
     private var hasGrenade = true
     private var nextGrenadeAt = 0.0  // by our clock
-    private var newestBeam = 0.0
-    private val beams = ArrayDeque<Beam>()  // received but not shown yet, oldest first
     private var lastSent = 0.0
     private var facedRound: Int? = null
     private var wasOut = true
@@ -117,10 +123,11 @@ class Game(private val session: Session, private val controls: Controls) {
     var arenaSeemsWrong = false
         private set
 
-    fun update(now: Double, dt: Double) {
+    override fun update(now: Double, dt: Double) {
         shots.clear(); explosions.clear(); effects.clear()
         receive()
         timeline.advance(now, dt)
+        watchConnection(now, dt, predictor.waitingFor)
         val view = timeline.pair() ?: return
         this.view = view
         players = view.players()
@@ -129,11 +136,15 @@ class Game(private val session: Session, private val controls: Controls) {
 
         val strafe = tidy(controls.strafe); val forward = tidy(controls.forward)
         val jump = controls.takeJump(); val crouch = controls.crouch; val firing = controls.takeFire()
+        // An old one is from before the connection was lost.
+        val taps = controls.takeTaps().filter { now - it.time < 1.0 }
         val moves = predictor.advance(dt, strafe, forward, yaw, (if (jump) JUMP else 0) + (if (crouch) CROUCH else 0))
         if (jump && moves.isEmpty() && predictor.active) controls.pressAgain()
 
         findMe(dt)
-        watching.update(now, view.after.player(pid) ?: newest.player(pid) ?: return, view.after.players, firing && newest.rounds != null)
+        val state = view.after.player(pid) ?: newest.player(pid) ?: return
+        if (newest.rounds != null) for (tap in taps) watching.next(now, state, view.after.players)
+        watching.update(now, state, view.after.players, firing && newest.rounds != null)
         if (newest.rounds == null) watching.stop()
 
         val data = LinkedHashMap<String, Any?>()
@@ -141,33 +152,28 @@ class Game(private val session: Session, private val controls: Controls) {
         data["jump"] = jump; data["crouch"] = crouch; data["walk"] = false; data["interact"] = false
         data["yaw"] = tidy(yaw); data["pitch"] = tidy(pitch)
         data["moves"] = moves.map { it.toJson() }
-        val fired = fire(now, dt, firing, strafe, forward, crouch, view, data)
+        remember(now, view)
+        val fired = fire(now, dt, firing, taps, strafe, forward, crouch, view, data)
         val threw = holdGrenade(now, data)
         if (moves.isNotEmpty() || fired || threw || now - lastSent > 0.05) {
             lastSent = now
-            session.send(mapOf("type" to "input", "time" to timeline.serverTime(now), "data" to data))
+            val message = linkedMapOf<String, Any?>("type" to "input", "time" to timeline.serverTime(now), "seen" to session.seen, "data" to data)
+            if (pulled.isNotEmpty()) message["pulled"] = pulled.toList()
+            pulled.clear()
+            session.send(message)
         }
-        showEvents(view)
+        showEvents()
         readFeeds(now)
+        if (alive) taggedBy = null
     }
 
     // ---------- What the server says ----------
     private fun receive() {
-        var latest: Snapshot? = null
-        while (true) {
-            val update = session.inbox.poll() ?: break
-            val s = update.snapshot
-            timeline.add(s, update.arrived)
-            latest = s
-            // Each shot is in a few updates, so take it once.
-            val new = s.beams.filter { it.time > newestBeam }.sortedBy { it.time }
-            if (new.isNotEmpty()) newestBeam = new.last().time
-            beams.addAll(new)
-        }
-        if (latest == null) return
+        val latest = takeUpdates() ?: return
         own = latest.you
         val you = latest.you
         if (you == null) predictor.stop() else predictor.check(you)
+        notePulls()
         countCorrections()
 
         val state = latest.player(pid) ?: return
@@ -176,6 +182,16 @@ class Game(private val session: Session, private val controls: Controls) {
         nextGrenadeAt = if (state.grenadeIn > 0.0) latest.time + state.grenadeIn - timeline.serverTime(0.0) else 0.0
         // By our clock, this is when the server will be done or a little later.
         if (state.reload > 0.0) reloadUntil = latest.time + state.reload - timeline.serverTime(0.0)
+    }
+
+    /** Remembers when you were pulled back, to tell the server for its log. */
+    private fun notePulls() {
+        for (p in predictor.takePulls()) {
+            val metres = Math.round(100 * p.metres) / 100.0
+            pulled.add(listOf(metres, p.moves, Math.round(1000 * updateGap) / 1000.0))
+            val at = predictor.position()
+            session.note("Pulled back $metres m to (%.1f, %.1f, %.1f): ${p.moves} moves without an answer, ${ms(updateGap)} without updates before".format(java.util.Locale.ROOT, at.x, at.y, at.z))
+        }
     }
 
     /** Bumping into others is corrected now and then. Different walls are corrected all the time. */
@@ -189,9 +205,8 @@ class Game(private val session: Session, private val controls: Controls) {
     }
 
     private fun turn(newest: Snapshot) {
-        val (byYaw, byPitch) = controls.takeTurn()
-        yaw = (yaw + byYaw).mod(360.0)
-        pitch = (pitch + byPitch).coerceIn(-89.0, 89.0)
+        val facing = controls.turnFrom(yaw, pitch)
+        yaw = facing.yaw; pitch = facing.pitch
         val rounds = newest.rounds
         val out = newest.player(pid)?.alive != true
         // Look towards the enemy when a round is about to start, or on coming back.
@@ -199,6 +214,7 @@ class Game(private val session: Session, private val controls: Controls) {
             val ours = arena.base(team); val theirs = arena.base(1 - team)
             yaw = Math.toDegrees(atan2(ours.x - theirs.x, theirs.y - ours.y)).mod(360.0)
             pitch = 0.0
+            controls.face(yaw, pitch)
             if (rounds != null) facedRound = rounds.round
         }
         wasOut = out
@@ -221,33 +237,65 @@ class Game(private val session: Session, private val controls: Controls) {
 
     // ---------- Shooting ----------
     private fun fire(
-        now: Double, dt: Double, firing: Boolean, strafe: Double, forward: Double, crouch: Boolean,
+        now: Double, dt: Double, firing: Boolean, taps: List<Aim>, strafe: Double, forward: Double, crouch: Boolean,
         view: Timeline.Pair, data: MutableMap<String, Any?>,
     ): Boolean {
         recoil = Shooting.recoilAfterTime(rules, recoil, dt)
         val reloading = now < reloadUntil
         if (!reloading && ammo == 0 && own != null && lastShot <= own!!.lastShot) ammo = rules.magazine
-        val shooting = firing && predictor.active && !reloading && ammo > 0
+        val shooting = (firing || taps.isNotEmpty()) && predictor.active && !reloading && ammo > 0
         if (!shooting) climb *= exp(-rules.get("recoil_decay_hz", 7.5) * dt)
         data["fire"] = false
-        if (!shooting || now - lastFired < 1.0 / rules.fireRate) return false
+        if (!shooting) return false
+        if (now - lastFired < 1.0 / rules.fireRate) {
+            // Too soon after the last shot, so the latest tap waits.
+            taps.lastOrNull()?.let(controls::keepTap)
+            return false
+        }
+        if (taps.size > 1) controls.keepTap(taps.last())
+        val tap = taps.firstOrNull()
+        val shown = tap?.let { t -> seen.lastOrNull { it.at <= t.time } ?: seen.firstOrNull() }
+        val aim = if (tap != null && shown != null) sameSpot(tap, shown) else Aim(yaw, pitch, now)
 
         climb -= rules.get("recoil_per_shot_deg", 0.1)
-        val aimPitch = tidy(pitch + climb)
+        val aimPitch = tidy((aim.pitch + climb).coerceIn(-90.0, 90.0))
+        val aimYaw = tidy(aim.yaw)
         lastShot++
         data["fire"] = true
-        data["fire_t"] = timeline.time
+        data["fire_t"] = shown?.time ?: timeline.time
+        data["yaw"] = aimYaw
         data["pitch"] = aimPitch
         data["shot"] = lastShot
         val spread = Shooting.spreadDegrees(rules, strafe, forward, crouch, recoil)
-        val direction = Shooting.direction(Math.toRadians(tidy(yaw)), Math.toRadians(aimPitch), spread, Shooting.chance(pid, lastShot))
-        val targets = view.targets().filterKeys { it != pid && (session.friendlyFire || view.after.player(it)?.team != team) }
-        val trace = Shooting.trace(arena.blocks, eye()!!, direction, rules.laserRange, targets, rules.radius, rules.height)
+        val direction = Shooting.direction(Math.toRadians(aimYaw), Math.toRadians(aimPitch), spread, Shooting.chance(pid, lastShot))
+        val trace = trace(eye()!!, direction, shown?.view ?: view)
         shots.add(Shot(team, pid, null, trace.end, trace.hit, 0.0))
         recoil = Shooting.recoilAfterShot(rules, recoil)
         lastFired = now
         if (--ammo == 0) reloadUntil = now + rules.reloadSeconds
         return true
+    }
+
+    private fun trace(from: Vec, direction: Vec, view: Timeline.Pair): Shooting.Trace {
+        val targets = view.targets().filterKeys { it != pid && (session.friendlyFire || view.after.player(it)?.team != team) }
+        return Shooting.trace(arena.blocks, from, direction, rules.laserRange, targets, rules.radius, rules.height)
+    }
+
+    private fun remember(now: Double, view: Timeline.Pair) {
+        eye()?.let { seen.addLast(Seen(now, timeline.time, view, it)) }
+        while (seen.isNotEmpty() && now - seen.first().at > 1.0) seen.removeFirst()
+    }
+
+    /** Returns which way to shoot now to hit what was in the crosshair then, as you may have run on since. */
+    private fun sameSpot(tap: Aim, then: Seen): Aim {
+        val from = eye()!!
+        val moved = (from - then.eye).length()
+        if (moved < 0.01 || moved > 3.0) return tap  // stood still, or went through a portal
+        val spot = trace(then.eye, Vec.forward(Math.toRadians(tap.yaw), Math.toRadians(tap.pitch)), then.view).end
+        val d = spot - from
+        // Right in front of a wall there is no telling where that is.
+        if (d.length() < 2 * moved) return tap
+        return Aim(Math.toDegrees(atan2(-d.x, d.y)).mod(360.0), Math.toDegrees(atan2(d.z, hypot(d.x, d.y))), tap.time)
     }
 
     /** A grenade goes further the longer it is held. It is thrown on letting go. */
@@ -270,44 +318,26 @@ class Game(private val session: Session, private val controls: Controls) {
     fun eye(): Vec? = me?.let { it + Vec(0.0, 0.0, Shooting.EYE_HEIGHT * rules.height) }
 
     // ---------- What to show ----------
-    private fun showEvents(view: Timeline.Pair) {
-        while (beams.isNotEmpty() && beams.first().time <= timeline.time) {
-            val b = beams.removeFirst()
-            val age = timeline.time - b.time
-            if (age > 0.5 || b.owner == pid) continue  // from before a long pause, or drawn when you fired
-            shots.add(Shot(b.team, b.owner, b.from, b.to, b.hit, age))
-        }
-        for (s in timeline.passed()) {
-            newExplosions.of(s.explosions).mapTo(explosions) { it.at }
-            effects.addAll(s.effects)
-        }
+    override val followed get() = watching.pid
+
+    override val camera: Camera? get() {
+        val watched = players.firstOrNull { it.state.pid == watching.pid }
+        val eye = if (watched != null) Watching.cameraBehind(watched.at, yaw, pitch, arena.blocks) else eye()
+        return eye?.let { Camera(it, yaw, pitch) }
     }
 
-    private fun readFeeds(now: Double) {
-        val shown = view!!.after
-        val teamOf = { who: Int? -> shown.player(who)?.team }
-        for (t in shown.tags) tagFeed.add(now, listOf(t.time, t.attacker, t.victim)) {
-            if (t.attacker == pid && t.victim != pid) hits++
-            if (t.victim == pid) taggedBy = t.attackerName.takeIf { t.cause != "fall" }
-            Words.tag(t, teamOf)
-        }
-        if (alive) taggedBy = null
-        for (n in shown.news) newsFeed.add(now, listOf(n.time, n.actor, n.event)) { Words.news(n, arena.capturePoints.size, teamOf) }
+    override fun tagged(t: Tag) {
+        if (t.attacker == pid && t.victim != pid) hits++
+        if (t.victim == pid) taggedBy = t.attackerName.takeIf { t.cause != "fall" }
     }
 
-    fun hud(now: Double): HudState {
+    override fun hud(now: Double): HudState {
         val s = view?.after ?: return HudState(team = team, ammo = ammo, magazine = rules.magazine)
-        val (banner, bannerTeam) = Words.banner(s, arena.capturePoints.size)
-        val (timer, below, hurry) = Words.clock(s)
-        val capture = s.rounds?.capture
         val watched = s.player(watching.pid)
         val left = reloadUntil - now
-        return HudState(
-            team = team, score = s.rounds?.wins ?: s.captures, timer = timer, hurry = hurry, below = below,
-            banner = banner, bannerTeam = bannerTeam,
-            capturing = capture?.let { (1.0 - it.seconds / max(0.1, it.of)).coerceIn(0.0, 1.0).toFloat() },
+        return matchHud(now, s, team).copy(
             hint = when {
-                watched != null -> "Watching ${watched.name}. Fire for the next"
+                watched != null -> "Watching ${watched.name}. Tap for the next"
                 !alive && taggedBy != null -> "Tagged by $taggedBy"
                 !alive && s.rounds != null && s.rounds.phase == "live" -> "You are out until the next round"
                 alive && s.flags.any { it.carriedBy == pid } -> when (arena.capturePoints.size) {
@@ -323,7 +353,6 @@ class Game(private val session: Session, private val controls: Controls) {
             grenade = grenadeSince?.let { min(1.0, (now - it) / rules.grenadeCharge).toFloat() },
             hasGrenade = hasGrenade,
             grenadeIn = if (!hasGrenade && nextGrenadeAt > now) ceil(nextGrenadeAt - now).toInt() else null,
-            tags = tagFeed.shown(now), news = newsFeed.shown(now),
             ping = s.player(pid)?.ping ?: 0,
         )
     }

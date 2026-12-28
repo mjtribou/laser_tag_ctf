@@ -23,14 +23,31 @@ Copy the APK to the phone and open it there. Android asks once whether that app 
 |---|---|---|
 | Move | Put a thumb down anywhere on the left | Left stick |
 | Look | Drag anywhere on the right, also from a button | Right stick |
-| Fire | Large button, or the one on the left | Right trigger or R1 |
+| Fire | Tap anywhere, or hold one of the two fire buttons | Right trigger or R1 |
 | Jump | Arrows up | A |
 | Crouch | Arrows down, once to go down and again to stand up | B |
 | Grenade | Hold to throw further | Left trigger or L1 |
 | Scoreboard | Top right | Y or Select |
 | Menu | Top left, or go back | Start |
 
+A tap fires one shot at what was in the crosshair when your finger came down, also while other fingers move and aim. It has to be shorter than 0.2 seconds and hardly move, or it is a slide. **Tap to fire** and **Show fire buttons** in the settings turn either way of firing off, though the buttons stay if you turn tapping off. While you are out of a round, a tap goes on to the next teammate.
+
 If you leave the app for more than a few seconds it leaves the match, and joins again when you return. If the game stutters, set Graphics to Fast.
+
+**Unsteady connection** below the clock means that updates stay away or answers take long, so you may be pulled back to where the server has you. The number is the delay.
+
+**Share log** in the menu passes on the app's notes about its connection and its pictures, for example to find out why you were pulled back. They do not say where the server is.
+
+## Watch
+**Watch** in the menu shows a match without taking a place in it. The **View** button changes how you look at it:
+
+| View | Touch | Gamepad |
+|---|---|---|
+| Follow a robot | Arrows for the previous and next one, drag to look around it | L1 and R1, right stick |
+| From above | Pinch to zoom, drag to move | |
+| Fly, through walls too | As when playing, with arrows for up and down | Sticks, A and B |
+
+X on a gamepad also changes the view. While **Find the action** is on, the camera goes to whoever is capturing, has a flag or is shooting. It turns off when you pick a robot yourself. On the view from above, a yellow ring and a flag mark whoever has a flag, a faint flag cannot be picked up now, and a cross is where someone was tagged out.
 
 ## Test
 ```bash
@@ -42,6 +59,7 @@ To play a match without a phone or a screen, with a simple bot at the controls:
 ```bash
 ./gradlew :core:headless --args="HOST PORT SECONDS"
 ```
+Add `watch` after the seconds to watch instead, or `tap` to fire by tapping.
 
 ## Layout
 - `core`: everything that does not need Android. The connection, prediction, interpolation, HUD texts and meshes.

@@ -2,16 +2,20 @@
 
     python -m training.report first --out replays/training.html
 
-It is one file, and can be made while the run is going on.
+It is one file, and can be made while the run is going on. With ``--every 60``
+it is made again every minute, with its numbers in a file beside it, and an open
+page keeps up with them if it comes from a web server.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import time
 from collections import defaultdict
+from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 
@@ -23,12 +27,54 @@ from .ratings import rate, table
 from .rewards import HABITS, ROUND_STYLES, STYLES
 
 RECENT = 3000  # matches that count for ratings and for who beats whom
+WINDOW, FAR_BACK, ENOUGH = 10, 30, 80  # rounds of training behind a point of a line made of few matches, at least and at most, and points to have
+POINTS = 80  # of a line, at most
+
+
+def _won(matches: List[Dict[str, Any]], hours: Dict[int, float]) -> Dict[str, Dict[str, List[List[float]]]]:
+    """Return what share of the points each learner took off each scripted commander, through time.
+
+    A point is a round won, or a flag captured in the classic game. They say more
+    than whole matches, of which there are few against any one opponent.
+    """
+    points: Dict[Any, Dict[int, List[int]]] = defaultdict(lambda: defaultdict(lambda: [0, 0]))
+    for e in matches:
+        for i, (side, other) in enumerate((("red", "blue"), ("blue", "red"))):
+            if e[side].get("file") and not e[other].get("file"):
+                cell = points[e[side]["name"], e[other]["name"]][e["round"]]
+                cell[0] += e["captures"][i]
+                cell[1] += e["captures"][1 - i]
+    out: Dict[str, Dict[str, List[List[float]]]] = defaultdict(dict)
+    for (me, you), by_round in points.items():
+        first, last, line = min(by_round), max(by_round), []
+        for r in range(min(first + 3, last), last + 1, max(1, (last - first) // POINTS)):
+            mine = total = 0
+            for q in range(r, max(first, r - FAR_BACK + 1) - 1, -1):
+                if q <= r - WINDOW and total >= ENOUGH:
+                    break
+                if q in by_round:
+                    mine, total = mine + by_round[q][0], total + sum(by_round[q])
+            if total >= ENOUGH // 2 and r in hours:
+                line.append([hours[r], round(mine / total, 3), total])
+        if line:
+            out[me][you] = line
+    return out
+
+
+def _speed(matches: List[Dict[str, Any]], hours: Dict[int, float]) -> List[List[float]]:
+    """Return how many matches a minute were played, through time."""
+    count: Dict[int, int] = defaultdict(int)
+    for e in matches:
+        count[e["round"]] += 1
+    return [[hours[r], round(count[r] / (60.0 * (hours[r + 1] - hours[r])), 1)] for r in sorted(hours) if hours.get(r + 1, 0.0) > hours[r]]
 
 
 def collect(folder: Path, recent: int = RECENT) -> Dict[str, Any]:
     matches = list(journal.read(folder / "matches.jsonl"))
     updates = list(journal.read(folder / "updates.jsonl"))
     late = matches[-recent:]
+    hours = {u["round"]: u["hours"] for u in updates}
+    school = [e["round"] for e in matches if e.get("stage") == "school"]
     names = {e[side]["name"] for e in late for side in ("red", "blue")}
     rounds = len(names & set(POINT_PERSONALITIES)) > len(names & set(PERSONALITIES))
     scripted, likes = (POINT_PERSONALITIES, ROUND_STYLES) if rounds else (PERSONALITIES, STYLES)
@@ -48,9 +94,11 @@ def collect(folder: Path, recent: int = RECENT) -> Dict[str, Any]:
     ranked = sorted(ratings, key=lambda n: -ratings[n].rating)
     lines: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     for u in updates:
-        lines[u["learner"]].append({k: u.get(k) for k in ("hours", "update", "scripted", "last_copy", "reward", "style", "openness", "change", "explained")})
+        lines[u["learner"]].append({k: u.get(k) for k in ("hours", "update", "scripted", "last_copy", "reward", "style", "openness", "change", "explained", "habits")})
     return {
-        "name": folder.name, "made": time.strftime("%d %B %Y, %H:%M"), "matches": len(matches), "recent": len(late),
+        "name": folder.name, "made": time.time(), "kind": "rounds" if rounds else "classic", "scripted": {n: p.about for n, p in scripted.items()},
+        "played": (folder / "updates.jsonl").stat().st_mtime if updates else time.time(), "school": hours.get(max(school) + 1) if school else None,
+        "won": _won(matches, hours), "speed": _speed(matches, hours), "matches": len(matches), "recent": len(late),
         "rounds": max((u["round"] for u in updates), default=0), "hours": max((u["hours"] for u in updates), default=0.0),
         "decisions": sum(sum(e["decisions"]) for e in matches),
         "ratings": [{"name": n, "kind": kinds[n], "rating": ratings[n].rating, "unsure": ratings[n].unsure, "matches": ratings[n].matches} for n in ranked],
@@ -62,22 +110,51 @@ def collect(folder: Path, recent: int = RECENT) -> Dict[str, Any]:
     }
 
 
-def write(folder: Path, out: Path, recent: int = RECENT) -> Path:
+def _put(file: Path, text: str) -> None:
+    """Write a file in one go, as somebody may be reading it."""
+    partial = file.with_name(file.name + ".partial")
+    partial.write_text(text, encoding="utf-8")
+    partial.replace(file)
+
+
+def write(folder: Path, out: Path, recent: int = RECENT, live: Optional[Dict[str, Any]] = None) -> Path:
+    """Make the page. If it is ``live``, its numbers also go into a file beside it, with what else is known."""
     page = (Path(__file__).with_name("report.html")).read_text(encoding="utf-8")
-    data = json.dumps(collect(folder, recent), separators=(",", ":")).replace("</", "<\\/")
+    numbers = collect(folder, recent)
+    if live is not None:
+        numbers["live"] = {**live, "file": out.with_suffix(".json").name}
+    data = json.dumps(numbers, separators=(",", ":"))
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(page.replace("/*DATA*/null", data), encoding="utf-8")
+    if live is not None:
+        _put(out.with_suffix(".json"), data)
+    _put(out, page.replace("/*DATA*/null", data.replace("</", "<\\/")))
     return out
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("run")
+    parser.add_argument("run", help="its name, or its folder")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--recent", type=int, default=RECENT, help="matches that count for ratings")
+    parser.add_argument("--every", type=float, help="make it again after so many seconds, for as long as this runs")
+    parser.add_argument("--before", help="a command to run each time first, for example to fetch the run from another computer")
+    parser.add_argument("--ends", help="when the run should be over, for the page to show, as in 2026-05-31T18:30")
     args = parser.parse_args()
-    folder = journal.RUNS / args.run
-    print(write(folder, args.out or folder / "report.html", args.recent))
+    folder = Path(args.run) if Path(args.run).is_dir() else journal.RUNS / args.run
+    out = args.out or folder / "report.html"
+    live = {"every": args.every, "ends": datetime.fromisoformat(args.ends).timestamp() if args.ends else None} if args.every else None
+    while True:
+        if args.before:
+            subprocess.run(args.before, shell=True, timeout=300)
+        try:
+            print(write(folder, out, args.recent, live), flush=True)
+        except Exception as error:
+            if not args.every:
+                raise
+            print(f"Not this time: {error!r}", flush=True)  # it may work in a minute
+        if not args.every:
+            return
+        time.sleep(args.every)
 
 
 if __name__ == "__main__":

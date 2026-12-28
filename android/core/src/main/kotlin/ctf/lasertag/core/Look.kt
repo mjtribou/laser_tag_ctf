@@ -33,6 +33,7 @@ class Look(defaults: String) {
     private val config = Json.parseObject(defaults)
     private val colors = config["colors"].asMap()
     val theme = config.text("theme", "night")
+    val gameplay = config["gameplay"].asMap()
     val team = listOf(color(colors["team_red"]), color(colors["team_blue"]))
     val neutral = color(colors["neutral_flag"])
     val blocks = BlockPaint(config["cube_atlas"].asMap(), team)

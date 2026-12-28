@@ -7,12 +7,17 @@ import kotlin.math.hypot
 
 /**
  * Plays on a real server without a screen, with the code that the app uses, and reports how it went.
- * Runs about at random, jumps, shoots at whoever is in sight, and throws grenades.
+ * Runs roughly towards the enemy, jumps, shoots at whoever is in sight, and throws grenades. With "watch"
+ * after the other arguments it only watches, and changes the view now and then. With "tap" it
+ * fires as someone who taps does: the shot comes 0.12 s after aiming, with the view turned away.
  */
 fun main(args: Array<String>) {
     val (host, port, length) = args
+    if (args.getOrNull(3) == "watch") return watch(host, port.toInt(), length.toDouble())
     val maps = File(System.getProperty("game")).resolve("configs/maps")
-    val client = GameClient(host, port.toInt(), "Headless") { name -> maps.resolve("$name.json").takeIf { it.exists() }?.let { Arena.parse(it.readText(), name) } }
+    val tapping = args.getOrNull(3) == "tap"
+    var tap: Aim? = null; var nextTap = 0.0; var tapped = 0
+    val client = GameClient(host, port.toInt(), Visit("Headless", note = ::println)) { name -> maps.resolve("$name.json").takeIf { it.exists() }?.let { Arena.parse(it.readText(), name) } }
     client.start()
     val controls = Controls(); val random = Random(3)
     var session: Session? = null; var game: Game? = null
@@ -44,18 +49,25 @@ fun main(args: Array<String>) {
             controls.strafe = listOf(-1.0, -0.4, 0.0, 0.0, 0.7)[random.nextInt(5)]
             if (random.nextInt(3) == 0) controls.pressJump() else controls.jump = false
             controls.crouch = random.nextInt(8) == 0
-            if (target == null) controls.turn(random.nextGaussian() * 60, -g.pitch)
+            if (target == null) {
+                // Roughly towards the nearest enemy, so that there is something to shoot at.
+                val near = g.me?.let { me -> g.players.filter { it.state.team != s.team && it.state.alive }.minByOrNull { (it.at - me).length() }?.let { it.at - me } }
+                val turn = near?.let { (Math.toDegrees(atan2(-it.x, it.y)) - g.yaw + 180).mod(360.0) - 180 } ?: 0.0
+                controls.turn(turn + random.nextGaussian() * 60, -g.pitch)
+            }
             controls.grenade = !controls.grenade && random.nextInt(6) == 0
         }
-        controls.fire = target != null
+        controls.fire = target != null && !tapping
+        tap?.takeIf { now - it.time > 0.12 }?.let { controls.tap(it); tap = null; tapped++ }
         if (target != null) {
             val d = target.at - eye!!
             controls.turn(((Math.toDegrees(atan2(-d.x, d.y)) - g.yaw + 180).mod(360.0) - 180), Math.toDegrees(atan2(d.z, hypot(d.x, d.y))) - g.pitch - g.climb)
+            if (tapping && now > nextTap) { tap = controls.aim(now); nextTap = now + 0.7; controls.turn(25.0, 0.0) }
         }
         g.update(now, dt)
         frames++
         if (g.predictor.active) predicted++
-        g.shots.filter { it.owner == s.pid }.forEach { fired.add(fired.size); if (it.hit) ownHits++ }
+        g.shots.filter { it.owner == s.pid }.forEach { fired.add(fired.size); if (g.players.any { p -> p.state.team != s.team && hypot(p.at.x - it.to.x, p.at.y - it.to.y) < 1.2 && kotlin.math.abs(p.at.z - it.to.z) < 1.5 }) ownHits++ }
         val me = g.me
         if (me != null && before != null && g.alive && wasAlive) {
             val step = (me - before).length(); distance += step
@@ -72,9 +84,53 @@ fun main(args: Array<String>) {
     val g = game ?: run { println("never joined: ${client.status}"); return client.leave() }
     val me = g.timeline.latest?.player(g.pid)
     println(
-        "RESULT frames=$frames predicted=$predicted moved=%.0fm corrections=${g.predictor.corrections} fastest=%.1fm/s shots=${fired.size} "
+        "RESULT frames=$frames predicted=$predicted moved=%.0fm corrections=${g.predictor.corrections} fastest=%.1fm/s shots=${fired.size} atEnemies=$ownHits taps=$tapped "
             .format(distance, worstJump) +
             "tags=${me?.tags} outs=${me?.outs} (seen $outs) ping=${me?.ping}ms delay=%.0fms arenaSeemsWrong=${g.arenaSeemsWrong}".format(1000 * g.timeline.delay),
     )
+    client.leave()
+}
+
+private fun watch(host: String, port: Int, length: Double) {
+    val maps = File(System.getProperty("game")).resolve("configs/maps")
+    val client = GameClient(host, port, Visit("Headless", watch = true, note = ::println)) { name -> maps.resolve("$name.json").takeIf { it.exists() }?.let { Arena.parse(it.readText(), name) } }
+    client.start()
+    val controls = Controls(); val watch = WatchControls(); val random = Random(3)
+    var session: Session? = null; var on: Spectator? = null
+    val begun = seconds(); var last = begun; var changedAt = begun; var nextTouch = begun + 60
+    var frames = 0; var blind = 0; var joined = 0; var changes = 0; var shortest = 999.0
+    var following: String? = null; var banner = ""; var said = ""
+    while (seconds() < begun + length) {
+        Thread.sleep(8)
+        val now = seconds(); val dt = now - last; last = now
+        val s = client.session
+        val status = client.status.javaClass.simpleName
+        if (status != said) { println("%6.1f %s".format(now - begun, client.status)); said = status }
+        if (s == null || s.closed) continue
+        if (s !== session) { session = s; on = Spectator(s, controls, watch); joined++ }
+        val v = on!!
+        v.update(now, dt)
+        if (v.view == null) continue
+        frames++
+        if (v.camera == null) blind++
+        val hud = v.hud(now); val plate = hud.watching!!
+        if (plate.way == Way.FOLLOW && plate.name != following) {
+            println("%6.1f %s %s %s".format(now - begun, if (plate.auto) "auto" else "picked", plate.name, plate.note))
+            if (following != null) { changes++; shortest = minOf(shortest, now - changedAt) }
+            following = plate.name; changedAt = now
+        }
+        hud.banner.firstOrNull().let { if (it != null && it != banner) println("%6.1f   ${hud.banner}".format(now - begun)); banner = it ?: "" }
+        if (now > nextTouch) {
+            nextTouch = now + 10
+            when (random.nextInt(4)) {
+                0 -> watch.nextWay()
+                1 -> { watch.pick(if (random.nextBoolean()) 1 else -1); changedAt = -999.0 }
+                2 -> if (!watch.auto) watch.toggleAuto()
+                else -> { controls.turn(60.0, 5.0); watch.move(0.1, 0.1, 1.3, 0.2, 0.0) }
+            }
+            println("%6.1f   way ${watch.way} auto ${watch.auto}".format(now - begun))
+        }
+    }
+    println("RESULT frames=$frames without a camera=$blind joined=$joined changes=$changes shortest=%.1fs".format(shortest))
     client.leave()
 }

@@ -38,14 +38,19 @@ class MenuActivity : Activity() {
             addView(column(label("Server address"), host), LinearLayout.LayoutParams(0, WRAP_CONTENT, 3f))
             addView(column(label("Port"), port), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(12f) })
         }
+        val start = LinearLayout(this).apply {
+            addView(button("Play", Color.rgb(38, 100, 220)) { play(false) }.apply { id = R.id.play }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 3f))
+            addView(button("Watch", Color.rgb(58, 56, 96)) { play(true) }.apply { id = R.id.watch }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 2f).apply { marginStart = dp(12f) })
+        }
         val join = column(
             label("LASER TAG", 28f, Color.WHITE), label("Capture the flag", 14f),
             where, label("Your name"), name,
-            button("Play", Color.rgb(38, 100, 220)) { play() }.apply { id = R.id.play },
+            start,
         )
         val choices = column(
             label("Settings", 18f, Color.WHITE), *playSettings(settings).toTypedArray(),
             slider("Graphics", 0, 2, settings.quality, { Settings.QUALITIES[it] }) { settings.quality = it },
+            button("Share log", Color.rgb(40, 39, 66)) { shareLog() }.apply { id = R.id.share; textSize = 14f },
         )
         val both = LinearLayout(this).apply {
             setPadding(dp(24f), dp(12f), dp(24f), dp(16f))
@@ -75,7 +80,15 @@ class MenuActivity : Activity() {
         imeOptions = EditorInfo.IME_ACTION_NEXT or EditorInfo.IME_FLAG_NO_FULLSCREEN
     }
 
-    private fun play() {
+    /** Lets the player send the app's notes to someone, to find out what went wrong. */
+    private fun shareLog() {
+        // Android refuses to pass on much more than this.
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_SUBJECT, "Laser tag log").putExtra(Intent.EXTRA_TEXT, notes(this).read(100_000))
+        startActivity(Intent.createChooser(send, "Share log"))
+    }
+
+    private fun play(watch: Boolean) {
         val given = port.text.toString().toIntOrNull()?.takeIf { it in 1..65535 }
         if (given == null) { port.error = "A number from 1 to 65535"; return }
         val (address, number) = Settings.split(host.text.toString(), given)
@@ -85,6 +98,6 @@ class MenuActivity : Activity() {
         settings.name = name.text.toString().trim().ifEmpty { "Player" }
         host.setText(address)
         port.setText(number.toString())
-        startActivity(Intent(this, PlayActivity::class.java))
+        startActivity(Intent(this, PlayActivity::class.java).putExtra(PlayActivity.WATCH, watch))
     }
 }

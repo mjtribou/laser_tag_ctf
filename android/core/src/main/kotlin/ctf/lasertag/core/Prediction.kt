@@ -43,6 +43,16 @@ class Predictor(private val mover: PlayerMover, private val features: ArenaFeatu
     var corrections = 0
         private set
 
+    /** Corrections that you would notice: how many metres, and how many moves had no answer yet. */
+    class Pull(val metres: Double, val moves: Int)
+    private val pulls = ArrayList<Pull>()
+    private var left: Vec? = null  // where you were when the server took too long to answer
+
+    fun takePulls(): List<Pull> = pulls.toList().also { pulls.clear() }
+
+    /** How long the oldest move without an answer has been waiting for one, in seconds. */
+    val waitingFor get() = MOVE_DT * (if (left != null) MOST_WAITING else waiting.size)
+
     val active get() = now != null
 
     /** Stops predicting until the server next says where the player is. */
@@ -52,6 +62,7 @@ class Predictor(private val mover: PlayerMover, private val features: ArenaFeatu
         waiting.clear()
         time = 0.0
         off = Vec.ZERO
+        left = null
     }
 
     /** Moves on by [dt] seconds. Returns the moves to send to the server. */
@@ -67,7 +78,11 @@ class Predictor(private val mover: PlayerMover, private val features: ArenaFeatu
             carryOut(move)
             moves.add(move)
         }
-        if (waiting.size > MOST_WAITING) stop()
+        if (waiting.size > MOST_WAITING) {
+            val at = now!!.spot
+            stop()
+            left = at
+        }
         return moves
     }
 
@@ -85,6 +100,8 @@ class Predictor(private val mover: PlayerMover, private val features: ArenaFeatu
         val shown = now
         if (shown == null) {
             now = truth; before = truth; answered = truth
+            left?.let { notePull((it - truth.spot).length(), MOST_WAITING) }
+            left = null
             return
         }
         var guess = answered
@@ -97,8 +114,13 @@ class Predictor(private val mover: PlayerMover, private val features: ArenaFeatu
         waiting.clear()
         now = truth; before = truth
         for (move in redo) carryOut(move)
+        notePull((shown.spot - now!!.spot).length(), redo.size)
         off += shown.spot - now!!.spot
         if (off.length() >= SNAP) off = Vec.ZERO
+    }
+
+    private fun notePull(metres: Double, moves: Int) {
+        if (metres >= NOTICED && pulls.size < 20) pulls.add(Pull(metres, moves))
     }
 
     private fun agree(a: MoverState, b: MoverState) =
@@ -120,6 +142,7 @@ class Predictor(private val mover: PlayerMover, private val features: ArenaFeatu
 
     companion object {
         const val SAME = 1e-4  // metres, or metres a second
+        const val NOTICED = 0.2  // metres
         const val SNAP = 2.0  // metres; anything further off is shown at once
         const val BLEND = 12.0  // how fast a difference fades, per second
         const val MOST_WAITING = 120  // moves; give up on a server that has not answered for this long

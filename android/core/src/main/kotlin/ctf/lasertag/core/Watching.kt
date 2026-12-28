@@ -1,9 +1,7 @@
 package ctf.lasertag.core
 
-import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
 
 private const val BEHIND = 4.0  // metres from the player watched
 private const val ABOVE = 1.0
@@ -29,16 +27,28 @@ class Watching {
         else if (watched !in mates || clicked) pid = mates.firstOrNull { watched != null && it > watched } ?: mates[0]
     }
 
+    /** Moves on to the next one for a tap, which is over at once. */
+    fun next(now: Double, me: PlayerState, players: List<PlayerState>) {
+        val held = pressed
+        pressed = false
+        update(now, me, players, true)
+        pressed = held
+    }
+
     fun stop() { pid = null; outSince = null }
 
     companion object {
         /** Returns where to look over someone's shoulder from, this side of any wall. Angles are in degrees. */
-        fun cameraBehind(at: Vec, yaw: Double, pitch: Double, blocks: Blocks): Vec {
-            val from = at + Vec(0.0, 0.0, ABOVE)
-            val turn = Math.toRadians(yaw); val tilt = Math.toRadians(pitch)
-            val back = Vec(sin(turn) * cos(tilt), -cos(turn) * cos(tilt), -sin(tilt))
-            val wall = Shooting.distanceToWall(blocks, from, back, BEHIND + 0.3)
-            return from + back * (if (wall == null) BEHIND else max(0.0, min(BEHIND, wall - 0.3)))
+        fun cameraBehind(at: Vec, yaw: Double, pitch: Double, blocks: Blocks): Vec =
+            shoulder(at) + back(yaw, pitch) * roomBehind(at, yaw, pitch, blocks)
+
+        /** Returns how far back the camera can go before it meets a wall. */
+        fun roomBehind(at: Vec, yaw: Double, pitch: Double, blocks: Blocks): Double {
+            val wall = Shooting.distanceToWall(blocks, shoulder(at), back(yaw, pitch), BEHIND + 0.3)
+            return if (wall == null) BEHIND else max(0.0, min(BEHIND, wall - 0.3))
         }
+
+        internal fun shoulder(at: Vec) = at + Vec(0.0, 0.0, ABOVE)
+        internal fun back(yaw: Double, pitch: Double) = Vec.forward(Math.toRadians(yaw), Math.toRadians(pitch)) * -1.0
     }
 }

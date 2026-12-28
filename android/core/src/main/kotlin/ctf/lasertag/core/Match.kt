@@ -1,0 +1,152 @@
+package ctf.lasertag.core
+
+/** A shot to draw. [from] is null for your own, which start from your blaster. */
+class Shot(val team: Int, val owner: Int?, val from: Vec?, val to: Vec, val hit: Boolean, val age: Double)
+
+/** Where the picture is taken from, and which way, in degrees. */
+data class Camera(val eye: Vec, val yaw: Double, val pitch: Double)
+
+/** A match as it is shown, whether you play in it or watch: what the server says, and when to show it. */
+abstract class Match(protected val session: Session, val timeline: Timeline = Timeline()) {
+    val arena get() = session.arena
+    val rules get() = session.rules
+    /** Who you are, or [NOBODY] if you only watch. */
+    val pid get() = session.pid
+
+    private val tagFeed = Feed(5, 5.0)
+    private val newsFeed = Feed(4, 5.0)
+
+    /** The updates being shown, or null before the first. */
+    var view: Timeline.Pair? = null
+        protected set
+    /** Everyone in them, with where they appear now. */
+    var players: List<ShownPlayer> = emptyList()
+        protected set
+
+    // What happened since the last frame, for the screen to show.
+    val shots = ArrayList<Shot>()
+    val explosions = ArrayList<Vec>()
+    val effects = ArrayList<Effect>()
+    private val newExplosions = NewExplosions()
+    private var newestBeam = 0.0
+    private val beams = ArrayDeque<Beam>()  // received but not shown yet, oldest first
+
+    /** Whether you are in the arena yourself, as a living player. */
+    open val alive get() = false
+    /** Where to look from, or null if that is not known yet. */
+    abstract val camera: Camera?
+    /** Whom the camera follows, if anyone. */
+    abstract val followed: Int?
+
+    abstract fun update(now: Double, dt: Double)
+    abstract fun hud(now: Double): HudState
+
+    /** Takes the updates that have arrived. Returns the newest of them. */
+    protected fun takeUpdates(): Snapshot? {
+        var latest: Snapshot? = null
+        while (true) {
+            val update = session.inbox.poll() ?: break
+            if (latest == null) updateGap = 0.0
+            count(update.arrived)
+            val s = update.snapshot
+            timeline.add(s, update.arrived)
+            latest = s
+            // Each shot is in a few updates, so take it once.
+            val new = s.beams.filter { it.time > newestBeam }.sortedBy { it.time }
+            if (new.isNotEmpty()) newestBeam = new.last().time
+            beams.addAll(new)
+        }
+        return latest
+    }
+
+    // ---------- How the connection does ----------
+    private val steadiness = Steadiness()
+    private var arrivedAt = session.joinedAt
+    /** Seconds between the last two updates, or the longest wait if several came at once, as they do after the link stood still. */
+    protected var updateGap = 0.0
+        private set
+    private var countedAt = session.joinedAt
+    private var counted = 0
+    private var perSecond = 0
+    private var notedAt = session.joinedAt
+    private var updates = 0
+    private val answers = ArrayList<Double>()
+    private var longestGap = 0.0
+
+    private fun count(arrived: Double) {
+        val gap = arrived - arrivedAt
+        updateGap = maxOf(updateGap, gap)
+        arrivedAt = arrived
+        counted++
+        updates++
+        longestGap = maxOf(longestGap, gap)
+        if (gap > 0.5) session.note("No updates for ${ms(gap)}")
+    }
+
+    /** Takes how long the server's answers take now, in seconds. */
+    protected fun watchConnection(now: Double, dt: Double, answer: Double) {
+        if (now - countedAt >= 1.0) {
+            perSecond = Math.round(counted / (now - countedAt)).toInt()
+            countedAt = now; counted = 0
+        }
+        steadiness.update(now, dt, now - arrivedAt, answer)
+        answers.add(answer)
+        val span = now - notedAt
+        if (span < NOTE_EVERY) return
+        answers.sort()
+        session.note(
+            "%.0f updates/s, %s, at worst %s; longest without updates %s; shown %s late".format(
+                java.util.Locale.ROOT, updates / span, ms(answers[answers.size / 2]) + (if (pid == NOBODY) " behind the quickest" else " for answers"),
+                ms(answers.last()), ms(longestGap), ms(timeline.delay),
+            ),
+        )
+        notedAt = now; updates = 0; longestGap = 0.0
+        answers.clear()
+    }
+
+    protected fun ms(seconds: Double) = "${(1000 * seconds).toInt()} ms"
+
+    protected fun showEvents() {
+        while (beams.isNotEmpty() && beams.first().time <= timeline.time) {
+            val b = beams.removeFirst()
+            val age = timeline.time - b.time
+            if (age > 0.5 || b.owner == pid) continue  // from before a long pause, or drawn when you fired
+            shots.add(Shot(b.team, b.owner, b.from, b.to, b.hit, age))
+        }
+        for (s in timeline.passed()) {
+            newExplosions.of(s.explosions).mapTo(explosions) { it.at }
+            effects.addAll(s.effects)
+        }
+    }
+
+    protected fun readFeeds(now: Double) {
+        val shown = view!!.after
+        val teamOf = { who: Int? -> shown.player(who)?.team }
+        for (t in shown.tags) tagFeed.add(now, listOf(t.time, t.attacker, t.victim)) {
+            tagged(t)
+            Words.tag(t, teamOf)
+        }
+        for (n in shown.news) newsFeed.add(now, listOf(n.time, n.actor, n.event)) { Words.news(n, arena.capturePoints.size, teamOf) }
+    }
+
+    /** Called once for everyone who is tagged out. */
+    protected open fun tagged(t: Tag) {}
+
+    /** Returns what to write about the match itself, in the colour of [team]. */
+    protected fun matchHud(now: Double, s: Snapshot, team: Int): HudState {
+        val (banner, bannerTeam) = Words.banner(s, arena.capturePoints.size)
+        val (timer, below, hurry) = Words.clock(s)
+        return HudState(
+            team = team, score = s.rounds?.wins ?: s.captures, timer = timer, hurry = hurry, below = below,
+            banner = banner, bannerTeam = bannerTeam,
+            capturing = s.rounds?.capture?.let { (1.0 - it.seconds / maxOf(0.1, it.of)).coerceIn(0.0, 1.0).toFloat() },
+            tags = tagFeed.shown(now), news = newsFeed.shown(now),
+            trouble = steadiness.trouble, updates = perSecond,
+        )
+    }
+
+    companion object {
+        const val NOBODY = -1
+        private const val NOTE_EVERY = 30.0  // seconds
+    }
+}

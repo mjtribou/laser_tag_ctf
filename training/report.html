@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%231b1e2a'/%3E%3Cpath d='M3 12l3-4 3 2 4-6' fill='none' stroke='%23ffb000' stroke-width='2'/%3E%3C/svg%3E">
 <title>Commander training</title>
 <style>
 :root { color-scheme:light; --page:#f6f6f5; --card:#fff; --ink:#191919; --soft:#666; --grid:#e4e4e2; --mid:#efefef;
@@ -17,8 +18,12 @@ h1 { font-size:26px; margin:0; } h2 { font-size:17px; margin:0 0 2px; } p { marg
 .card { background:var(--card); border-radius:10px; padding:16px; min-width:0; }
 .tile b { display:block; font-size:24px; line-height:1.2; } .tile span { color:var(--soft); font-size:13px; }
 .plot { margin-top:12px; } svg { display:block; width:100%; height:auto; overflow:visible; } svg text { fill:var(--soft); font-size:12px; } svg text.name { fill:var(--ink); font-size:13px; }
-.small { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:20px; } .small h3 { font-size:14px; margin:8px 0 0; } .small p { font-size:13px; }
+.small { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:20px; } .small h3 { font-size:14px; margin:8px 0 0; } .small p { font-size:13px; } @media (min-width:660px) { .small p { min-height:3em; } }
 .legend { display:flex; flex-wrap:wrap; gap:4px 16px; margin-top:10px; font-size:13px; } .legend i { display:inline-block; width:16px; height:0; border-top:3px solid; margin-right:6px; vertical-align:middle; }
+.head { display:flex; flex-wrap:wrap; gap:6px 14px; align-items:baseline; } .state { font-size:14px; color:var(--soft); } .state i { display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--other); margin-right:7px; } .state.on i { background:var(--s3); }
+.legend button { font:inherit; color:inherit; background:none; border:0; padding:4px 0; cursor:pointer; text-align:left; } .legend button[aria-pressed=false] { opacity:.4; } .legend button:focus-visible { outline:2px solid var(--s1); outline-offset:2px; }
+details.card > summary { cursor:pointer; font-size:17px; font-weight:600; } details.card > summary + p { margin-top:6px; } nav a { color:var(--s1); }
+@media (max-width:600px) { main { padding:16px 10px 40px; gap:12px; } .card { padding:12px; } .tiles { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; } h1 { font-size:22px; } }
 .scroll { overflow-x:auto; margin-top:12px; } table { border-collapse:separate; border-spacing:2px; font-size:13px; font-variant-numeric:tabular-nums; }
 th { font-weight:500; color:var(--soft); text-align:left; padding:3px 6px; white-space:nowrap; } th.me { color:var(--ink); position:sticky; left:0; background:var(--card); }
 td { text-align:center; min-width:46px; padding:4px 6px; border-radius:3px; }
@@ -29,85 +34,157 @@ td { text-align:center; min-width:46px; padding:4px 6px; border-radius:3px; }
 <main id="main"></main>
 <div id="tip" role="status"></div>
 <script>
-const D = /*DATA*/null;
-const NS = 'http://www.w3.org/2000/svg', main = document.getElementById('main'), tip = document.getElementById('tip');
-const SLOT = {}; Object.keys(D.styles).forEach((n, i) => SLOT[n] = `var(--s${i + 1})`);
-const color = n => SLOT[n] || 'var(--other)', pct = v => `${Math.round(100 * v)}%`, sign = v => (v > 0 ? '+' : '') + Math.round(v);
+let D = /*DATA*/null;
+const NS = 'http://www.w3.org/2000/svg', main = document.getElementById('main'), tip = document.getElementById('tip'), hidden = new Set();
+let SLOT = {}, ROUNDS = false, drawn = 0, openParts = new Set();
+const color = n => SLOT[n] || 'var(--other)', pct = v => `${Math.round(100 * v)}%`, sign = v => (v > 0 ? '+' : '') + Math.round(v), two = v => v.toFixed(2), whole = v => String(Math.round(v));
 function el(tag, props = {}, ...kids) { const e = document.createElement(tag); Object.assign(e, props); e.append(...kids); return e; }
 function svg(tag, attrs = {}, text) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e; }
 function card(title, about, ...kids) { const c = el('section', {className:'card'}, el('h2', {textContent:title}), el('p', {textContent:about}), ...kids); main.append(c); return c; }
+function part(title, about, ...kids) {  // of less interest, so closed at first
+  const c = el('details', {className:'card', open:openParts.has(title)}, el('summary', {textContent:title}), el('p', {textContent:about}), ...kids);
+  c.addEventListener('toggle', () => c.open ? openParts.add(title) : openParts.delete(title)); main.append(c); return c;
+}
+function put(x, y, text) { tip.textContent = text; tip.style.opacity = 1; tip.style.left = Math.max(4, Math.min(x + 12, innerWidth - tip.offsetWidth - 8)) + 'px'; tip.style.top = Math.max(8, y - tip.offsetHeight - 12) + 'px'; }
+const hush = () => tip.style.opacity = 0;
 function say(e, text) {
-  const show = ev => { tip.textContent = text; tip.style.opacity = 1; const r = e.getBoundingClientRect(), x = ev.clientX ?? r.x, y = ev.clientY ?? r.y;
-    tip.style.left = Math.min(x + 12, innerWidth - tip.offsetWidth - 8) + 'px'; tip.style.top = Math.max(8, y - tip.offsetHeight - 10) + 'px'; };
-  e.addEventListener('pointermove', show); e.addEventListener('focus', show); for (const o of ['pointerleave', 'blur']) e.addEventListener(o, () => tip.style.opacity = 0);
+  const show = ev => { const r = e.getBoundingClientRect(); put(ev.clientX ?? r.x, ev.clientY ?? r.y, text); };
+  for (const o of ['pointermove', 'pointerdown', 'focus']) e.addEventListener(o, show); for (const o of ['pointerleave', 'blur']) e.addEventListener(o, hush);
 }
-// ---------- Top ----------
-main.append(el('header', {}, el('h1', {textContent:'Commander training'}), el('p', {textContent:`Run “${D.name}”, as of ${D.made}`})));
-const tiles = el('div', {className:'tiles'}); main.append(tiles);
-for (const [v, what] of [[D.hours.toFixed(1), 'hours of training'], [D.matches.toLocaleString(), 'matches'], [D.rounds, 'rounds'], [(D.decisions / 1000).toFixed(0) + 'k', 'team decisions'], [D.captures, 'captures a match']])
-  tiles.append(el('div', {className:'card tile'}, el('b', {textContent:v}), el('span', {textContent:what})));
-// ---------- Ratings ----------
-{
-  const rows = D.ratings, H = 24, W = 860, L = 120, R = 60, lo = Math.min(-50, ...rows.map(r => r.rating - r.unsure)), hi = Math.max(50, ...rows.map(r => r.rating + r.unsure));
-  const x = v => L + (v - lo) / (hi - lo) * (W - L - R), s = svg('svg', {viewBox:`0 0 ${W} ${rows.length * H + 26}`, role:'img', 'aria-label':'Ratings'});
-  const step = [50, 100, 200, 400].find(t => (hi - lo) / t < 9) || 800;
-  for (let t = Math.ceil(lo / step) * step; t <= hi; t += step) { s.append(svg('line', {x1:x(t), x2:x(t), y1:0, y2:rows.length * H, stroke:'var(--grid)'}), svg('text', {x:x(t), y:rows.length * H + 18, 'text-anchor':'middle'}, sign(t))); }
-  rows.forEach((r, i) => {
-    const y = i * H + H / 2, g = svg('g', {tabindex:0}); g.append(svg('rect', {x:0, y:y - H / 2, width:W, height:H, fill:'transparent'}),
-      svg('text', {x:L - 14, y:y + 4, 'text-anchor':'end', class:'name'}, r.name), svg('line', {x1:x(r.rating - r.unsure), x2:x(r.rating + r.unsure), y1:y, y2:y, stroke:color(r.name), 'stroke-width':2}),
-      svg('circle', {cx:x(r.rating), cy:y, r:5, fill:r.kind === 'scripted' ? 'var(--card)' : color(r.name), stroke:color(r.name), 'stroke-width':2}),
-      svg('text', {x:x(r.rating + r.unsure) + 8, y:y + 4}, sign(r.rating)));
-    say(g, `${sign(r.rating)} ± ${Math.round(r.unsure)}\n${r.name}, ${{scripted:'scripted', learner:'still learning', past:'a frozen copy'}[r.kind]}\n${r.matches} matches`); s.append(g);
-  });
-  card('Ratings', `From the last ${D.recent.toLocaleString()} matches. The scripted commanders average 0, and 200 more means winning three times out of four. Bars show how sure that is; hollow dots are scripted, grey ones frozen copies.`, el('div', {className:'plot'}, s));
-}
-// ---------- Lines ----------
-function lines(key, format, mark) {
-  const names = Object.keys(D.lines), W = 430, H = 190, L = 40, B = 22, all = names.flatMap(n => D.lines[n].filter(p => p[key] != null)); if (!all.length) return el('div');
-  const smooth = pts => { let v = null; return pts.map(p => ({...p, v: v = v == null ? p[key] : v + 0.25 * (p[key] - v)})); };
-  const series = names.map(n => [n, smooth(D.lines[n].filter(p => p[key] != null))]), vals = series.flatMap(([, p]) => p.map(q => q.v)); if (mark != null) vals.push(mark);
-  let lo = Math.min(...vals), hi = Math.max(...vals); const pad = (hi - lo || 0.1) * 0.08; lo -= pad; hi += pad; const end = Math.max(0.1, ...all.map(p => p.hours));
-  const x = h => L + h / end * (W - L - 8), y = v => (H - B) - (v - lo) / (hi - lo) * (H - B - 6), s = svg('svg', {viewBox:`0 0 ${W} ${H}`});
-  for (let i = 0; i <= 3; i++) { const v = lo + pad + (hi - lo - 2 * pad) * i / 3; s.append(svg('line', {x1:L, x2:W - 8, y1:y(v), y2:y(v), stroke:'var(--grid)'}), svg('text', {x:L - 6, y:y(v) + 4, 'text-anchor':'end'}, format(v))); }
-  if (mark != null) s.append(svg('line', {x1:L, x2:W - 8, y1:y(mark), y2:y(mark), stroke:'var(--soft)', 'stroke-dasharray':'4 4'}));
-  for (const t of [0, end / 2, end]) s.append(svg('text', {x:x(t), y:H - 4, 'text-anchor':t === end ? 'end' : t ? 'middle' : 'start'}, `${t.toFixed(1)} h`));
-  for (const [n, p] of series) s.append(svg('polyline', {points:p.map(q => `${x(q.hours).toFixed(1)},${y(q.v).toFixed(1)}`).join(' '), fill:'none', stroke:color(n), 'stroke-width':2, 'stroke-linejoin':'round'}));
-  const hair = svg('line', {y1:0, y2:H - B, stroke:'var(--soft)', opacity:0}), hit = svg('rect', {x:L, y:0, width:W - L, height:H - B, fill:'transparent'}); s.append(hair, hit);
-  hit.addEventListener('pointermove', ev => { const b = s.getBoundingClientRect(), h = ((ev.clientX - b.x) / b.width * W - L) / (W - L - 8) * end; hair.setAttribute('x1', x(h)); hair.setAttribute('x2', x(h)); hair.setAttribute('opacity', .5);
-    const near = series.filter(([, p]) => p.length && h >= p[0].hours - .1 && h <= p[p.length - 1].hours + .1).map(([n, p]) => { const q = p.reduce((a, c) => Math.abs(c.hours - h) < Math.abs(a.hours - h) ? c : a); return `${format(q.v)}  ${n}`; });
-    tip.textContent = [`${Math.max(0, h).toFixed(1)} h`, ...near].join('\n'); tip.style.opacity = 1; tip.style.left = Math.min(ev.clientX + 14, innerWidth - tip.offsetWidth - 8) + 'px'; tip.style.top = Math.max(8, ev.clientY - tip.offsetHeight - 10) + 'px'; });
-  hit.addEventListener('pointerleave', () => { hair.setAttribute('opacity', 0); tip.style.opacity = 0; });
+const smooth = pts => { let v = null; return pts.map(p => [p[0], v = v == null ? p[1] : v + 0.25 * (p[1] - v), p[2]]); };
+const of = (n, key) => (D.lines[n] || []).filter(p => p[key] != null).map(p => [p.hours, p[key]]);
+const kept = (n, h) => (D.lines[n] || []).filter(p => p.habits?.[h] != null).map(p => [p.hours, p.habits[h]]);
+const learners = () => Object.keys(D.lines);
+const clock = s => new Date(1000 * s).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
+
+// ---------- A chart of lines through time ----------
+// series: [name, [[hours, value, how many it is based on], ...]]
+function chart(series, {format = pct, mark = null, W = 340, H = 170, ends = false, low = null, high = null, unit = ''} = {}) {
+  series = series.filter(([n, p]) => p.length && !hidden.has(n)); if (!series.length) return el('p', {textContent:'Nothing yet.'});
+  const vals = series.flatMap(([, p]) => p.map(q => q[1])); if (mark != null) vals.push(mark);
+  const L = 40, B = 22, R = ends ? 98 : 10, end = Math.max(0.1, D.hours);
+  let lo = Math.min(...vals), hi = Math.max(...vals); const pad = (hi - lo || 0.1) * 0.08; lo = low ?? lo - pad; hi = high ?? hi + pad;
+  const x = h => L + h / end * (W - L - R), y = v => (H - B) - (v - lo) / (hi - lo) * (H - B - 8), s = svg('svg', {viewBox:`0 0 ${W} ${H}`, role:'img', 'aria-label':series.map(([n, p]) => `${n} ${format(p[p.length - 1][1])}`).join(', ')});
+  const steps = [.01, .02, .05, .1, .2, .25, .5, 1, 2, 5, 10, 20, 25, 50, 100, 200], step = steps.find(q => (hi - lo) / q <= (H > 220 ? 6 : 4)) || 500;
+  for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + 1e-9; v += step) s.append(svg('line', {x1:L, x2:W - R, y1:y(v), y2:y(v), stroke:'var(--grid)'}), svg('text', {x:L - 6, y:y(v) + 4, 'text-anchor':'end'}, format(v)));
+  if (mark != null) s.append(svg('line', {x1:L, x2:W - R, y1:y(mark), y2:y(mark), stroke:'var(--soft)', 'stroke-dasharray':'4 4'}));
+  const every = [.25, .5, 1, 2, 3, 5, 10].find(q => end / q <= (W > 600 ? 9 : 5)) || 20;
+  for (let h = 0; h <= end + 1e-9; h += every) s.append(svg('text', {x:x(h), y:H - 4, 'text-anchor':h ? 'middle' : 'start'}, `${+h.toFixed(2)} h`));
+  if (ends && D.school) s.append(svg('line', {x1:x(D.school), x2:x(D.school), y1:8, y2:H - B, stroke:'var(--soft)', 'stroke-width':1}), svg('text', {x:x(D.school) + 6, y:H - B - 8}, 'the styles split off'));
+  for (const [n, p] of series) p.length > 1 ? s.append(svg('polyline', {points:p.map(q => `${x(q[0]).toFixed(1)},${y(q[1]).toFixed(1)}`).join(' '), fill:'none', stroke:color(n), 'stroke-width':2, 'stroke-linejoin':'round', 'stroke-linecap':'round'}))
+    : s.append(svg('circle', {cx:x(p[0][0]), cy:y(p[0][1]), r:4, fill:color(n)}));
+  if (ends) {  // names at the ends of the lines that are still going, moved apart if they are close
+    const last = series.filter(([, p]) => p[p.length - 1][0] > end - .35).map(([n, p]) => ({n, v:p[p.length - 1][1], at:y(p[p.length - 1][1]) + 4})).sort((a, b) => a.at - b.at);
+    for (let i = 1; i < last.length; i++) last[i].at = Math.max(last[i].at, last[i - 1].at + 15);
+    const over = last.length ? Math.max(0, last[last.length - 1].at - (H - B)) : 0;
+    for (const l of last) s.append(svg('circle', {cx:W - R + 11, cy:l.at - over - 4, r:4, fill:color(l.n)}), svg('text', {x:W - R + 20, y:l.at - over, class:'name'}, `${l.n} ${format(l.v)}`));
+  }
+  const hair = svg('line', {y1:0, y2:H - B, stroke:'var(--soft)', opacity:0}), hit = svg('rect', {x:L, y:0, width:W - L - R, height:H - B, fill:'transparent'}); s.append(hair, hit);
+  const look = ev => {
+    const b = s.getBoundingClientRect(), h = Math.max(0, Math.min(end, ((ev.clientX - b.x) / b.width * W - L) / (W - L - R) * end));
+    hair.setAttribute('x1', x(h)); hair.setAttribute('x2', x(h)); hair.setAttribute('opacity', .5);
+    const near = series.filter(([, p]) => h >= p[0][0] - .15 && h <= p[p.length - 1][0] + .15).map(([n, p]) => [n, p.reduce((a, c) => Math.abs(c[0] - h) < Math.abs(a[0] - h) ? c : a)]).sort((a, b) => b[1][1] - a[1][1]);
+    put(ev.clientX, ev.clientY, [`${h.toFixed(1)} h`, ...near.map(([n, q]) => `${format(q[1])}  ${n}${q[2] ? `, from ${q[2]} ${unit}` : ''}`)].join('\n'));
+  };
+  hit.addEventListener('pointermove', look); hit.addEventListener('pointerdown', look); hit.addEventListener('pointerleave', () => { hair.setAttribute('opacity', 0); hush(); });
   return s;
 }
-{
-  const box = el('div', {className:'small'}), two = v => v.toFixed(2);
-  for (const [key, title, about, f, mark] of [
-    ['scripted', 'Score against the scripted commanders', '50% is even. Averaged over all seven.', pct, 0.5], ['last_copy', 'Score against their own last copy', 'Above 50% means still getting better.', pct, 0.5],
-    ['reward', 'Reward for playing well', 'Captures, winning, carrying the flag and tags. 0 is even.', two, 0], ['style', 'Reward for style', 'Kept apart, so it cannot pass for winning.', two, null],
-    ['openness', 'Open-mindedness', 'How varied the orders are. It should fall slowly.', two, null], ['explained', 'Foresight', 'How well they can tell how a match will go. 1 is perfectly.', two, null]])
-    box.append(el('div', {}, el('h3', {textContent:title}), el('p', {textContent:about}), lines(key, f, mark)));
-  const legend = el('div', {className:'legend'}); for (const n of Object.keys(D.lines)) { const i = el('i'); i.style.borderColor = color(n); legend.append(el('span', {}, i, D.styles[n] ? `${n}: ${D.styles[n].toLowerCase()}` : `${n}: at school, no style yet`)); }
-  card('Progress', 'Smoothed a little.', legend, box);
+function small(...rows) { const box = el('div', {className:'small'}); for (const [title, about, c] of rows) box.append(el('div', {}, el('h3', {textContent:title}), el('p', {textContent:about}), c)); return box; }
+function legend() {
+  const box = el('div', {className:'legend'});
+  for (const n of learners()) {
+    const i = el('i'), b = el('button', {type:'button', title:'Show or hide'}, i, D.styles[n] ? `${n}: ${D.styles[n].toLowerCase()}` : `${n}: at school, before the styles split off`);
+    i.style.borderColor = color(n); b.setAttribute('aria-pressed', !hidden.has(n));
+    b.onclick = () => { hidden.has(n) ? hidden.delete(n) : hidden.add(n); draw(); }; box.append(b);
+  }
+  return box;
 }
-// ---------- Tables ----------
 function heat(rows, cols, cell, paint) {
   const t = el('table'), head = el('tr', {}, el('th')); cols.forEach(c => head.append(el('th', {textContent:c}))); t.append(head);
   for (const r of rows) { const tr = el('tr', {}, el('th', {className:'me', textContent:r})); for (const c of cols) { const v = cell(r, c), td = el('td'); if (v) { td.textContent = v.text; td.style.background = paint(v.value); say(td, v.tip); } tr.append(td); } t.append(tr); }
   return el('div', {className:'scroll'}, t);
 }
 const split = v => v == null ? '' : `color-mix(in srgb, rgb(var(${v < .5 ? '--low' : '--high'})) ${Math.round(Math.min(1, Math.abs(v - .5) * 2) * 70)}%, var(--mid))`;
-const ranked = D.ratings.map(r => r.name), latest = ranked.filter(n => D.lines[n]);
-const lately = new Set(D.ratings.filter(r => r.kind === 'past').slice(0, 8).map(r => r.name)), shown = D.ratings.filter(r => r.kind !== 'past' || lately.has(r.name)).map(r => r.name);
-// While training, every match has someone in it who is learning
-const learning = D.ratings.filter(r => r.kind === 'learner').map(r => r.name), against = learning.length > 1 ? learning : shown;
-card('Who beats whom', 'Score of each row against each column, in %. Blue is winning, red is losing. Of the frozen copies, only the best eight are shown. Empty where they met less than four times.',
-  heat(shown, against, (a, b) => { const s = a !== b && D.scores[a]?.[b]; return s && s[1] > 3 && {text:Math.round(100 * s[0]), value:s[0], tip:`${pct(s[0])}\n${a} against ${b}\n${s[1]} matches`}; }, split));
-const arenas = [...new Set(Object.values(D.arenas).flatMap(Object.keys))].sort();
-if (latest.length) card('Arena by arena', 'Score of those still learning against the scripted commanders, in %.',
-  heat(latest, arenas, (a, b) => { const s = D.arenas[a]?.[b]; return s && {text:Math.round(100 * s[0]), value:s[0], tip:`${pct(s[0])}\n${a} on ${b}\n${s[1]} matches`}; }, split));
-const ABOUT = {rush:'orders to keep moving', ambush:'orders to lie in wait', together:'how close together they are', sides:'orders to use a side lane', forward:'robots past the middle', guard:'orders to guard their own half', escort:'orders to escort', hunt:'orders to hunt', steadfast:'orders that stay the same'};
-const habits = Object.keys(ABOUT);
-card('How they play', 'In %, over all their matches. Darker is more.', heat(shown, habits, (a, h) => { const v = D.habits[a]?.[h]; return v != null && {text:Math.round(100 * v), value:v, tip:`${pct(v)}\n${a}: ${ABOUT[h]}`}; }, v => `color-mix(in srgb, rgb(var(--high)) ${Math.round(v * 60)}%, var(--card))`));
+const ABOUT = {rush:'orders to keep moving', ambush:'orders to lie in wait', together:'how close together they are', apart:'robots on different sides', sides:'orders to use a side lane', forward:'robots past the middle', guard:'orders to guard', escort:'orders to escort', hunt:'orders to hunt', steadfast:'orders that stay the same'};
+
+// ---------- The page ----------
+const state = el('span', {className:'state'}), more = el('nav');
+function draw() {
+  SLOT = {}; Object.keys(D.styles).forEach((n, i) => SLOT[n] = `var(--s${i + 1})`); ROUNDS = D.kind === 'rounds';
+  const point = ROUNDS ? 'rounds' : 'captures', scripted = Object.keys(D.scripted).filter(n => learners().some(l => D.won[l]?.[n]));
+  const at = scrollY; drawn = D.matches; main.replaceChildren(); hush();
+  main.append(el('header', {}, el('div', {className:'head'}, el('h1', {textContent:'Commander training'}), state, more),
+    el('p', {textContent:ROUNDS ? 'Two flags, two capture points, no respawns. The commanders learn by playing each other, their own older copies and the scripted commanders.' : 'Capture the flag with respawns. The commanders learn by playing each other, their own older copies and the scripted commanders.'})));
+  tell();
+  const best = learners().filter(n => D.styles[n] && of(n, 'scripted').length).map(n => [n, smooth(of(n, 'scripted')).pop()[1]]).sort((a, b) => b[1] - a[1])[0], speed = D.speed.slice(-5).map(p => p[1]);
+  const tiles = el('div', {className:'tiles'}); main.append(tiles);
+  for (const [v, what] of [...(best ? [[`${best[0]} ${pct(best[1])}`, 'best against the scripted commanders']] : []), [D.hours.toFixed(1) + ' h', 'of training'], [D.matches.toLocaleString(), 'matches played'], [speed.length ? whole(speed.reduce((a, b) => a + b) / speed.length) : '–', 'matches a minute lately']])
+    tiles.append(el('div', {className:'card tile'}, el('b', {textContent:v}), el('span', {textContent:what})));
+
+  const W = Math.max(330, main.clientWidth - (innerWidth > 600 ? 64 : 44));
+  card('Matches won against the scripted commanders', 'Averaged over all of them. 50% is even. Tap a name to show or hide it everywhere.', legend(),
+    el('div', {className:'plot'}, chart(learners().map(n => [n, smooth(of(n, 'scripted'))]), {W, H:W > 600 ? 320 : 260, mark:.5, ends:true})));
+  const plain = scripted.includes('Comet') ? 'Comet only rushes and shoots: above 50% means that tactics pay. ' : '';
+  card(`Share of ${point} won, by opponent`, `${plain}Each point counts at least the last ten rounds of training, so small wiggles are luck.`, small(...scripted.map(o =>
+    [o, D.scripted[o], chart(learners().map(n => [n, D.won[n]?.[o] || []]), {mark:.5, low:.2, high:1, unit:point})])));
+  card('How their styles develop', 'Share of their orders, or of the time.', small(...['rush', 'ambush', 'together', ROUNDS ? 'apart' : 'sides', 'guard', 'escort'].map(h =>
+    [h[0].toUpperCase() + h.slice(1), ABOUT[h][0].toUpperCase() + ABOUT[h].slice(1), chart(learners().map(n => [n, smooth(kept(n, h))]))])));
+  ratings();
+  const ranked = D.ratings.map(r => r.name), latest = ranked.filter(n => D.styles[n] && D.lines[n]);
+  const lately = new Set(D.ratings.filter(r => r.kind === 'past').slice(0, 8).map(r => r.name)), shown = D.ratings.filter(r => r.kind !== 'past' || lately.has(r.name)).map(r => r.name);
+  // While training, every match has someone in it who is learning
+  const learning = D.ratings.filter(r => r.kind === 'learner').map(r => r.name), against = learning.length > 1 ? learning : shown;
+  card('Who beats whom', `Matches won by each row against each column, in %, of the last ${D.recent.toLocaleString()}. Blue is winning, red is losing. Of the older copies, only the best eight are shown. Empty where they met less than four times.`,
+    heat(shown, against, (a, b) => { const s = a !== b && D.scores[a]?.[b]; return s && s[1] > 3 && {text:Math.round(100 * s[0]), value:s[0], tip:`${pct(s[0])}\n${a} against ${b}\n${s[1]} matches`}; }, split));
+  const arenas = [...new Set(Object.values(D.arenas).flatMap(Object.keys))].sort();
+  if (latest.length) card('Arena by arena', 'Matches won against the scripted commanders, in %.',
+    heat(latest, arenas, (a, b) => { const s = D.arenas[a]?.[b]; return s && {text:Math.round(100 * s[0]), value:s[0], tip:`${pct(s[0])}\n${a} on ${b}\n${s[1]} matches`}; }, split));
+  part('How everyone plays', 'In %, over the same matches. Darker is more.', heat(shown, Object.keys(ABOUT).filter(h => shown.some(n => D.habits[n]?.[h])), (a, h) => { const v = D.habits[a]?.[h]; return v != null && {text:Math.round(100 * v), value:v, tip:`${pct(v)}\n${a}: ${ABOUT[h]}`}; }, v => `color-mix(in srgb, rgb(var(--high)) ${Math.round(v * 60)}%, var(--card))`));
+  const line = key => learners().map(n => [n, smooth(of(n, key))]);
+  part('Under the hood', 'For whoever looks after the training.', small(
+    ['Score against their own last copy', 'Above 50% means still getting better.', chart(line('last_copy'), {mark:.5})],
+    ['Reward for playing well', ROUNDS ? 'Rounds won and lost. 0 is even.' : 'Captures, winning, carrying the flag and tags. 0 is even.', chart(line('reward'), {format:two, mark:0})],
+    ['Reward for style', 'Kept apart, so it cannot pass for winning.', chart(line('style'), {format:two})],
+    ['Open-mindedness', 'How varied the orders are. It should fall slowly.', chart(line('openness'), {format:two})],
+    ['Foresight', 'How well they can tell how it will go. 1 is perfectly.', chart(line('explained'), {format:two})],
+    ['Matches a minute', 'How fast the computers play.', chart([['All', D.speed]], {format:whole, low:0})]));
+  scrollTo(0, at);
+}
+function ratings() {
+  const rows = D.ratings.filter(r => r.kind !== 'past').concat(D.ratings.filter(r => r.kind === 'past').slice(0, 4)).sort((a, b) => b.rating - a.rating);
+  const narrow = innerWidth < 600, H = 24, W = narrow ? 420 : 860, L = 96, R = 46, lo = Math.min(-50, ...rows.map(r => r.rating - r.unsure)), hi = Math.max(50, ...rows.map(r => r.rating + r.unsure));
+  const x = v => L + (v - lo) / (hi - lo) * (W - L - R), s = svg('svg', {viewBox:`0 0 ${W} ${rows.length * H + 26}`, role:'img', 'aria-label':'Ratings'});
+  const step = [50, 100, 200, 400].find(t => (hi - lo) / t < (narrow ? 6 : 9)) || 800;
+  for (let t = Math.ceil(lo / step) * step; t <= hi; t += step) s.append(svg('line', {x1:x(t), x2:x(t), y1:0, y2:rows.length * H, stroke:'var(--grid)'}), svg('text', {x:x(t), y:rows.length * H + 18, 'text-anchor':'middle'}, sign(t)));
+  rows.forEach((r, i) => {
+    const y = i * H + H / 2, g = svg('g', {tabindex:0}); g.append(svg('rect', {x:0, y:y - H / 2, width:W, height:H, fill:'transparent'}),
+      svg('text', {x:L - 14, y:y + 4, 'text-anchor':'end', class:'name'}, r.name), svg('line', {x1:x(r.rating - r.unsure), x2:x(r.rating + r.unsure), y1:y, y2:y, stroke:color(r.name), 'stroke-width':2}),
+      svg('circle', {cx:x(r.rating), cy:y, r:5, fill:r.kind === 'scripted' ? 'var(--card)' : color(r.name), stroke:color(r.name), 'stroke-width':2}),
+      svg('text', {x:x(r.rating + r.unsure) + 8, y:y + 4}, sign(r.rating)));
+    say(g, `${sign(r.rating)} ± ${Math.round(r.unsure)}\n${r.name}, ${{scripted:'scripted', learner:'still learning', past:'an older copy'}[r.kind]}\n${r.matches} matches`); s.append(g);
+  });
+  card('Ratings now', `The scripted commanders average 0, and 200 more means winning three times out of four. Bars show how sure that is. Hollow dots are scripted, grey ones older copies, of which the best four are shown.`, el('div', {className:'plot'}, s));
+}
+
+// ---------- Keeping up ----------
+function tell() {
+  const live = D.live, quiet = (Date.now() / 1000 - D.played) / 60, on = live && quiet < 15;
+  state.className = 'state' + (on ? ' on' : '');
+  state.replaceChildren(el('i'), !live ? `Run “${D.name}”, as of ${new Date(1000 * D.made).toLocaleString([], {dateStyle:'long', timeStyle:'short'})}`
+    : on ? `Training now: round ${D.rounds}, ${quiet < 1.5 ? 'just finished' : `finished ${Math.round(quiet)} minutes ago`}` + (live.ends && live.ends > Date.now() / 1000 ? `. It goes on until about ${clock(live.ends)}` : '')
+    : `Not training. The last round, ${D.rounds}, was at ${new Date(1000 * D.played).toLocaleString([], {dateStyle:'medium', timeStyle:'short'})}`);
+}
+async function keepUp() {
+  try {
+    const r = await fetch(D.live.file, {cache:'no-cache'});
+    if (r.ok) { D = await r.json(); D.matches !== drawn && tip.style.opacity != 1 ? draw() : tell(); }
+  } catch { tell(); }
+}
+draw();
+// Next to a list of replays, link to it
+if (D.live && location.protocol.startsWith('http')) fetch('list.js', {method:'HEAD'}).then(r => r.ok && more.replaceChildren(el('a', {href:'./', textContent:'Bot replays'}))).catch(() => {});
+if (D.live && location.protocol.startsWith('http')) { setInterval(() => document.hidden || keepUp(), 1000 * Math.max(20, D.live.every)); document.addEventListener('visibilitychange', () => document.hidden || keepUp()); }
+let wide = innerWidth; addEventListener('resize', () => { if (innerWidth !== wide) { wide = innerWidth; draw(); } });
 </script>
 </body>
 </html>
