@@ -1,3 +1,4 @@
+import json
 import math
 
 import pytest
@@ -79,3 +80,28 @@ def test_overlapping_players_are_pushed_apart(make_server, place, run_ticks):
     run_ticks(server, 0.5)
     pa, pb = server.gs.players[a], server.gs.players[b]
     assert math.hypot(pa.x - pb.x, pa.y - pb.y) > 0.75
+
+
+def test_players_on_different_floors_do_not_push_each_other(make_server, place, run_ticks, tmp_path):
+    path = tmp_path / "floors.json"
+    path.write_text(json.dumps({
+        "bounds": [20, 20], "red_base": [-5, 0, 0], "blue_base": [5, 0, 0],
+        "blocks": [{"pos": [0, 0, -0.5], "size": [20, 20, 1]}, {"pos": [0, 0, 2.5], "size": [6, 6, 1]}],
+    }))
+    server = make_server(map_file=str(path))
+    a, b = server.add_player("A"), server.add_player("B")
+    server.move_player(a, 0.0, 0.0, 0.9)
+    server.move_player(b, 0.1, 0.0, 3.9)
+    run_ticks(server, 0.5)
+    pa, pb = server.gs.players[a], server.gs.players[b]
+    assert (pa.x, pb.x) == pytest.approx((0.0, 0.1), abs=1e-6)
+
+
+def test_being_pushed_does_not_put_a_player_in_a_wall(mover, place, run_ticks):
+    server, pid, player = mover
+    other = server.add_player("B")
+    place(server, pid, -24.45, 0.0, settle=0.0)  # block face at x=-24
+    place(server, other, -24.9, 0.0, settle=0.0)
+    server.inputs[other] = {"yaw": -90.0, "mz": 1.0}  # B runs at A, who is against the wall
+    run_ticks(server, 1.0)
+    assert player.x <= -24.4 + 1e-6

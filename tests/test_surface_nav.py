@@ -93,3 +93,9 @@ def test_bots_stop_short_of_an_edge():
     assert follower.floor_ahead(me, 1.0, 0.0)
     me.x = 9.6
     assert not follower.floor_ahead(me, 1.0, 0.0)
+
+
+def test_only_one_bot_searches_at_a_time():
+    nav = SurfaceNav(_floor(0, 10))
+    assert nav.take_turn(5.0) and not nav.take_turn(5.0) and not nav.take_turn(5.005)
+    assert nav.take_turn(5.0 + 1 / 60)

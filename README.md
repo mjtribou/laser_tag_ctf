@@ -58,7 +58,7 @@ Key sections in `configs/defaults.json`:
 - `map`: select the arena layout JSON under `configs/maps/` (see [Arenas](#arenas))
 - `theme`: the arena look, `night` or `sunset`. Themes (lights, fog, sky, trim colours) live in `configs/themes.json`; add an entry there to make your own
 - `cube_atlas`: which tiles each block type shows on its `top` and `sides`, plus the red/blue team tint. Use one tile number, a list to mix tiles, or a list of lists to give each 4x4 block area one of several mixes. Repeat a number to make it more common
-- `gameplay.character_collider`: choose `aabb` or `capsule` for player physics bodies
+- `gameplay.character_collider`: the shape grenades and fallen players bump into, `aabb` or `capsule`. It does not affect how players move
 - `colors`, `hud`, `audio`, `cosmetics`: team tinting, killfeed TTL, footsteps, nameplates
 - `ragdoll`, `laser_visual`: tweak knockback, beam rendering
 
@@ -134,6 +134,7 @@ Set `BOT_DEBUG=1` when launching the client (e.g. `BOT_DEBUG=1 python client.py`
 Clients mirror many of these options in `configs/client_settings.json` (video, audio, HUD, cosmetics, discovery preferences).
 
 ## Architecture Notes
+- `game/player_movement.py` moves players: running, jumping, falling and colliding with blocks. It needs neither Panda3D nor Bullet, so a client can run the same code. Bullet handles grenades and ragdolls.
 - `server.py` bootstraps Panda3D/Bullet, constructs the ECS world, spawns flags & players as entities, and runs pre/post physics systems each frame.
 - `game/ecs/` contains component definitions, the minimal ECS world, movement/combat/collision systems, snapshot serialization, and view facades for legacy code.
 - `common/net.py` handles LAN discovery (UDP broadcast) and TCP JSON streams.
@@ -156,6 +157,7 @@ laser_tag_ctf/
     constants.py         # Shared gameplay constants/enums
     transform.py         # Math helpers (angles, movement deltas)
     surface_nav.py       # Finds routes over ledges, gaps, launch pads and portals
+    player_movement.py   # How players move and collide with blocks
     bot_movement.py      # Moves a bot along its route
     arena_features.py    # Launch pads and portals
   render/                # Chunk meshes, block textures, arena themes

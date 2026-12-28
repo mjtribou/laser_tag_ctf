@@ -6,6 +6,7 @@ from typing import Any, Dict, Set, Tuple
 
 from game.constants import PAD_RADIUS, PORTAL_RADIUS
 
+PORTAL_CLEAR = 1.5  # metres to move away before a portal works again
 FLOOR_REACH = 0.5  # how far a player's feet may be from a pad or portal's floor
 
 
@@ -19,9 +20,7 @@ class ArenaFeatures:
             pair for portal in server.mapdata.portals for pair in ((portal.a, portal.b), (portal.b, portal.a))
         )
         self._half_height = 0.5 * float(server.cfg["gameplay"]["player_height"])
-        self._jump_speed = float(server.cfg["gameplay"].get("jump_speed", 3.0))
-        self._launched: Set[int] = set()
-        self._arrived: Set[int] = set()  # must step off a portal before it works again
+        self._arrived: Set[int] = set()  # must move away from a portal before it works again
 
     def _on(self, player: Any, spot: Tuple[float, float, float], radius: float) -> bool:
         return (
@@ -33,37 +32,27 @@ class ArenaFeatures:
         if not self._pads and not self._ends:
             return
         players: Dict[int, Any] = self._server.gs.players
-        self._launched &= players.keys()
         self._arrived &= players.keys()
         for pid, player in players.items():
-            controller = self._server._char_node.get(pid)
-            if controller is None:
-                continue
-            grounded = controller.isOnGround()
-            if pid in self._launched and (grounded or not player.alive):
-                # Bullet caps upward speed at the jump speed, so it stays raised in flight.
-                controller.setJumpSpeed(self._jump_speed)
-                self._launched.discard(pid)
-            if not player.alive:
-                continue
-            if grounded:
-                self._try_pads(pid, player, controller)
-            self._try_portals(pid, player)
+            if player.alive:
+                if player.on_ground:
+                    self._try_pads(player)
+                self._try_portals(pid, player)
 
-    def _try_pads(self, pid: int, player: Any, controller: Any) -> None:
+    def _try_pads(self, player: Any) -> None:
         for pad in self._pads:
             if self._on(player, pad.pos, PAD_RADIUS):
-                controller.setJumpSpeed(pad.speed)
-                controller.doJump()
-                self._launched.add(pid)
+                player.vz, player.on_ground = pad.speed, False
                 self._server.add_effect("launch", pad.pos)
                 return
 
     def _try_portals(self, pid: int, player: Any) -> None:
+        arrived = pid in self._arrived
         for here, there in self._ends:
-            if not self._on(player, here, PORTAL_RADIUS):
+            # Someone running out of a portal must get well clear before it takes them back.
+            if not self._on(player, here, PORTAL_CLEAR if arrived else PORTAL_RADIUS):
                 continue
-            if pid not in self._arrived:
+            if not arrived:
                 self._arrived.add(pid)
                 self._server.move_player(pid, there[0], there[1], there[2] + self._half_height + 0.05)
                 self._server.add_effect("portal", here)
