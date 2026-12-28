@@ -27,6 +27,10 @@ LIGHT_AT = Vec3(-0.07, 0.0, 0.07)
 LIGHT_TIME = 0.1  # a little longer than the flash, as if the metal glowed on
 LIGHT_POWER = 9.0
 LIGHT_FALLOFF = (1.0, 0.0, 30.0)  # so that it is strongest at the tip
+# The robot rolls on wheels, so the arm shifts only while its velocity changes.
+CATCH_UP = 8.0  # how fast the arm takes on the robot's velocity, per second
+SHIFT, SHIFT_MOST = 0.014, 0.045  # metres for each metre a second it is behind, and at most
+TILT = 40.0  # degrees of pitch and roll for each metre of shift
 TURN_LAG, TURN_MOST = 0.012, 3.5  # degrees behind for each degree a second, and at most
 
 
@@ -50,9 +54,11 @@ class BlasterView:
         self._arm.setLight(self._light)  # always on, but dark until a shot, and only for the arm
         self._light_left = 0.0
         self._color: Optional[Tuple[float, ...]] = None
-        self._kick = self._flash_left = self._stride = self._speed = 0.0
+        self._kick = self._flash_left = 0.0
+        self._carried = Vec3(0)  # the velocity the arm has caught up with
+        self._shift = Vec3(0)  # right, forward, up
         self._lag = [0.0, 0.0]
-        self._last: Optional[Tuple[float, float, Tuple[float, ...]]] = None
+        self._last: Optional[Tuple[float, float]] = None
         self.hide()
 
     # ---------- What happens to it ----------
@@ -88,29 +94,38 @@ class BlasterView:
         return self._muzzle.getPos(render)
 
     # ---------- Every frame ----------
-    def update(self, dt: float, yaw: float, pitch: float, position: Sequence[float]) -> None:
+    def update(self, dt: float, yaw: float, pitch: float, velocity: Sequence[float]) -> None:
+        """Move the arm on. ``velocity`` is the robot's own, in the world."""
         self.root.show()
         dt = max(1e-4, min(dt, 0.1))
-        yaw_before, pitch_before, before = self._last or (yaw, pitch, position)
-        self._last = (yaw, pitch, tuple(position))
+        velocity = Vec3(*velocity)
+        if self._last is None:  # just appeared
+            self._last, self._carried, self._shift = (yaw, pitch), velocity, Vec3(0)
+        yaw_before, pitch_before = self._last
+        self._last = (yaw, pitch)
 
         # Trail a little behind quick turns.
         ease = 1.0 - math.exp(-12.0 * dt)
         for i, turn in enumerate(((yaw - yaw_before + 180.0) % 360.0 - 180.0, pitch - pitch_before)):
             want = max(-TURN_MOST, min(TURN_MOST, -TURN_LAG * turn / dt))
             self._lag[i] += (want - self._lag[i]) * ease
-        # Rock gently with the wheels.
-        speed = min(8.0, math.hypot(position[0] - before[0], position[1] - before[1]) / dt)
-        self._speed += (speed - self._speed) * ease
-        self._stride += self._speed * dt * 1.6
-        rock = self._speed / 8.0
+        # Lag behind changes of velocity. At a constant one the arm catches up and is still.
+        behind = self._carried - velocity
+        self._carried = velocity + behind * math.exp(-CATCH_UP * dt)
+        turn = math.radians(yaw)
+        right, ahead = Vec3(math.cos(turn), math.sin(turn), 0), Vec3(-math.sin(turn), math.cos(turn), 0)
+        want = Vec3(behind.dot(right), behind.dot(ahead), behind.z) * SHIFT
+        if want.length() > SHIFT_MOST:
+            want *= SHIFT_MOST / want.length()
+        self._shift += (want - self._shift) * (1.0 - math.exp(-20.0 * dt))
 
         self._kick *= math.exp(-KICK_FADE * dt)
-        self.root.setPos(
-            SHOULDER
-            + Vec3(0.007 * rock * math.sin(self._stride), -KICK_BACK * self._kick, 0.005 * rock * math.sin(2.0 * self._stride))
+        self.root.setPos(SHOULDER + self._shift - Vec3(0, KICK_BACK * self._kick, 0))
+        self.root.setHpr(
+            AIM[0] + self._lag[0],
+            AIM[1] + self._lag[1] + KICK_UP * self._kick + TILT * (self._shift.z - self._shift.y),  # the nose lifts under power
+            TILT * self._shift.x,
         )
-        self.root.setHpr(AIM[0] + self._lag[0], AIM[1] + self._lag[1] + KICK_UP * self._kick, 0.0)
 
         if self._flash is not None:
             if self._flash_left > 0.0:

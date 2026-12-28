@@ -2967,7 +2967,9 @@ class GameApp(ShowBase):
                     if (me1 or me0).get("alive", True):
                         team = self.local_team if self.local_team is not None else self.client.team
                         self.blaster_view.paint(self._get_flag_color(team))
-                        self.blaster_view.update(dt, self.yaw, self.pitch, (px, py, pz))
+                        self.blaster_view.update(
+                            dt, self.yaw, self.pitch, self.predictor.velocity() if self.predictor is not None else (0.0, 0.0, 0.0)
+                        )
                     else:
                         self.blaster_view.hide()
 
