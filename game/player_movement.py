@@ -151,8 +151,13 @@ class PlayerMover:
         return range(math.floor(feet / c + TINY), math.ceil((feet + self.height) / c - TINY))
 
     def _walls(self, x: float, y: float, feet: float) -> List[Tuple[int, int]]:
-        solid, layers = self._solid, self._layers(feet)
-        return [(i, j) for i, j in self._columns(x, y) if any((i, j, k) in solid for k in layers)]
+        solid, layers, out = self._solid, self._layers(feet), []
+        for i, j in self._columns(x, y):  # the same as with any(), but quicker, and this runs all the time
+            for k in layers:
+                if (i, j, k) in solid:
+                    out.append((i, j))
+                    break
+        return out
 
     def _blocked(self, x: float, y: float, feet: float) -> bool:
         return bool(self._walls(x, y, feet))

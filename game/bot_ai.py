@@ -1526,7 +1526,8 @@ class AStarBotBrain:
 
     def _angles_to(self, me, point: Sequence[float]) -> Tuple[Optional[float], float]:
         """Return the yaw and pitch that look at a point, as well as this bot can. There is no yaw to one straight above."""
-        dx, dy, dz = (p - e for p, e in zip(point, eye_of(me)))
+        eye = eye_of(me)
+        dx, dy, dz = point[0] - eye[0], point[1] - eye[1], point[2] - eye[2]
         away = math.hypot(dx, dy)
         return (math.atan2(-dx, dy) + self._stray[0] if away > 1e-6 else None), math.atan2(dz, away) + self._stray[1]
 
