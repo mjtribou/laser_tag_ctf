@@ -105,3 +105,34 @@ def test_it_casts_no_shadow_but_is_drawn(view):
     draw = view.root.node().getDrawControlMask()
     assert draw.hasBitsInCommon(SHADOW_CAMERAS) and not view.root.node().getDrawShowMask().hasBitsInCommon(SHADOW_CAMERAS)
     assert view.visible
+
+
+def _brightness(view):
+    return sum(view.root.find("**/muzzle_light").node().getColor().getXyz())
+
+
+def test_the_flash_lights_the_arm_for_a_moment(view):
+    assert _brightness(view) == 0.0
+    view.fire()
+    view.update(FRAME, 0.0, 0.0, HERE)
+    light = view.root.find("**/muzzle_light")
+    first, color = _brightness(view), light.node().getColor()
+    assert first > 3.0 and color[0] > color[2]  # red for the red team
+    assert (light.getPos(view.root) - view._muzzle.getPos(view.root)).length() < 0.15
+    view.update(FRAME, 0.0, 0.0, HERE)
+    assert 0.0 < _brightness(view) < first
+    _still(view, 0.15)
+    assert _brightness(view) == 0.0
+
+
+def test_the_flash_lights_nothing_but_the_arm(view):
+    light = view.root.find("**/muzzle_light")
+    assert view._arm.hasLight(light)
+    assert not view.root.hasLight(light) and not view.root.getParent().hasLight(light)
+
+
+def test_going_out_puts_the_light_out(view):
+    view.fire()
+    view.hide()
+    view.update(FRAME, 0.0, 0.0, HERE)
+    assert _brightness(view) == 0.0
