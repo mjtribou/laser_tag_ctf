@@ -1,8 +1,19 @@
 package ctf.lasertag.app
 
 import android.content.Context
+import android.os.Build
+import ctf.lasertag.core.Notes
+import java.io.File
 import kotlin.math.atan
 import kotlin.math.tan
+
+private var kept: Notes? = null
+
+/** Returns the app's notes on how things went. */
+@Synchronized fun notes(context: Context): Notes = kept ?: Notes(File(context.filesDir, "notes.txt")).also {
+    kept = it
+    it.add("App ${BuildConfig.VERSION_NAME} on Android ${Build.VERSION.RELEASE}, ${Build.MANUFACTURER} ${Build.MODEL}")
+}
 
 /** What the player has chosen. Kept on the phone. */
 class Settings(context: Context) {

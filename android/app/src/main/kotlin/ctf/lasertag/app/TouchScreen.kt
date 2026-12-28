@@ -21,7 +21,11 @@ import ctf.lasertag.core.HudState
 import ctf.lasertag.core.PlayerState
 import ctf.lasertag.core.RED
 import ctf.lasertag.core.Status
+import ctf.lasertag.core.WatchControls
+import ctf.lasertag.core.WatchHud
+import ctf.lasertag.core.Way
 import ctf.lasertag.core.seconds
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.min
@@ -31,12 +35,17 @@ import kotlin.math.min
  *
  * A finger on the left moves you, from wherever it is put down. One on the right turns you, and
  * goes on doing so while it holds a button there, so that you can aim while you fire.
+ *
+ * With [watch] there are other buttons, for choosing what to see of a match.
  */
 @SuppressLint("ViewConstructor")
-class TouchScreen(context: Context, private val settings: Settings, private val controls: Controls, private val openMenu: () -> Unit) : View(context) {
-    private enum class Job { MOVE, TURN, FIRE, FIRE_LEFT, JUMP, CROUCH, GRENADE, SCORES, MENU }
+class TouchScreen(context: Context, private val settings: Settings, private val controls: Controls, private val watch: WatchControls?, private val openMenu: () -> Unit) : View(context) {
+    private enum class Job { MOVE, TURN, FIRE, FIRE_LEFT, JUMP, CROUCH, GRENADE, SCORES, MENU, WAY, AUTO, PREVIOUS, NEXT, UP, DOWN, MAP }
     private class Finger(val job: Job, val startX: Float, val startY: Float, var x: Float, var y: Float)
-    private class Spot(val job: Job, val x: Float, val y: Float, val r: Float)
+    /** A round button, or a long one if it goes on for [w] to both sides. */
+    private class Spot(val job: Job, val x: Float, val y: Float, val r: Float, val w: Float = 0f) {
+        fun distance(px: Float, py: Float) = hypot((abs(px - x) - w).coerceAtLeast(0f), py - y)
+    }
 
     var client: GameClient? = null
     @Volatile private var hud: HudState? = null
@@ -51,6 +60,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
     private var restX = 0f
     private var restY = 0f
     private val stickReach = dp(58f)
+    private var hintUntil = 0.0
 
     // What the cut-out for the camera and the rounded corners leave free.
     private var left = 0f
@@ -88,6 +98,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         left = side; right = width - side
         top = inset.top + dp(6f); bottom = height - inset.bottom - dp(10f)
         restX = left + dp(104f); restY = bottom - dp(92f)
+        if (watch != null) { placeForWatching(watch); invalidate(); return }
         spots = listOfNotNull(
             Spot(Job.FIRE, right - dp(118f), bottom - dp(104f), dp(42f)),
             Spot(Job.JUMP, right - dp(38f), bottom - dp(60f), dp(31f)),
@@ -105,12 +116,28 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         invalidate()
     }
 
+    private fun placeForWatching(watch: WatchControls) {
+        val always = listOf(
+            Spot(Job.MENU, left + dp(20f), top + dp(20f), dp(18f)),
+            Spot(Job.SCORES, right - dp(20f), top + dp(20f), dp(18f)),
+            Spot(Job.WAY, right - dp(146f), bottom - dp(20f), dp(19f), dp(43f)),
+        )
+        spots = always + when (watch.way) {
+            Way.FOLLOW -> listOf(
+                Spot(Job.PREVIOUS, left + dp(38f), bottom - dp(38f), dp(30f)), Spot(Job.NEXT, right - dp(38f), bottom - dp(38f), dp(30f)),
+                Spot(Job.AUTO, left + dp(146f), bottom - dp(20f), dp(19f), dp(43f)),
+            )
+            Way.ABOVE -> emptyList()
+            Way.FREE -> listOf(Spot(Job.UP, right - dp(38f), bottom - dp(108f), dp(29f)), Spot(Job.DOWN, right - dp(38f), bottom - dp(38f), dp(29f)))
+        }
+    }
+
     // ---------- Fingers ----------
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> e.actionIndex.let { down(e.getPointerId(it), e.getX(it), e.getY(it)) }
-            MotionEvent.ACTION_MOVE -> for (i in 0 until e.pointerCount) moved(e.getPointerId(i), e.getX(i), e.getY(i))
+            MotionEvent.ACTION_MOVE -> if (fingers.values.any { it.job == Job.MAP }) moveMap(e) else for (i in 0 until e.pointerCount) moved(e.getPointerId(i), e.getX(i), e.getY(i))
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> up(e.getPointerId(e.actionIndex))
             MotionEvent.ACTION_CANCEL -> release()
         }
@@ -119,8 +146,12 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
     }
 
     private fun down(id: Int, x: Float, y: Float) {
-        val spot = spots.filter { hypot(x - it.x, y - it.y) <= it.r + dp(9f) }.minByOrNull { hypot(x - it.x, y - it.y) / it.r }
-        val job = spot?.job ?: if (x < width * 0.42f) Job.MOVE else Job.TURN
+        val spot = spots.filter { it.distance(x, y) <= it.r + dp(9f) }.minByOrNull { it.distance(x, y) / it.r }
+        val job = spot?.job ?: when {
+            watch?.way == Way.ABOVE -> Job.MAP
+            watch?.way == Way.FOLLOW -> Job.TURN
+            else -> if (x < width * 0.42f) Job.MOVE else Job.TURN
+        }
         if (job == Job.MOVE && fingers.values.any { it.job == Job.MOVE }) return
         fingers[id] = Finger(job, x, y, x, y)
         when (job) {
@@ -130,8 +161,43 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
             Job.GRENADE -> controls.grenade = true
             Job.SCORES -> scores = !scores
             Job.MENU -> openMenu()
+            Job.WAY -> changeWay()
+            Job.AUTO -> watch?.toggleAuto()
+            Job.PREVIOUS -> watch?.pick(-1)
+            Job.NEXT -> watch?.pick(1)
+            Job.UP, Job.DOWN -> lift()
             else -> {}
         }
+    }
+
+    /** Goes on to the next way to watch. */
+    fun changeWay() {
+        val watch = watch ?: return
+        release()
+        watch.nextWay()
+        hintUntil = seconds() + 4.0
+        place()
+    }
+
+    private fun lift() {
+        fun held(job: Job) = if (fingers.values.any { it.job == job }) 1.0 else 0.0
+        watch?.lift = held(Job.UP) - held(Job.DOWN)
+    }
+
+    /** One finger drags the view from above, and two also zoom it. */
+    private fun moveMap(e: MotionEvent) {
+        val on = (0 until e.pointerCount).mapNotNull { i -> fingers[e.getPointerId(i)]?.takeIf { it.job == Job.MAP }?.let { it to i } }.take(2)
+        if (on.isEmpty()) return
+        fun middle(of: List<Float>) = of.sum() / of.size
+        fun apart(xs: List<Float>, ys: List<Float>) = if (xs.size < 2) 1f else hypot(xs[0] - xs[1], ys[0] - ys[1]).coerceAtLeast(dp(20f))
+        val oldX = on.map { it.first.x }; val oldY = on.map { it.first.y }
+        val newX = on.map { e.getX(it.second) }; val newY = on.map { e.getY(it.second) }
+        for ((n, f) in on.withIndex()) { f.first.x = newX[n]; f.first.y = newY[n] }
+        val high = height.toDouble()
+        watch?.move(
+            (middle(newX) - middle(oldX)) / high, (middle(oldY) - middle(newY)) / high, (apart(newX, newY) / apart(oldX, oldY)).toDouble(),
+            (middle(newX) - width / 2f) / high, (height / 2f - middle(newY)) / high,
+        )
     }
 
     private fun moved(id: Int, x: Float, y: Float) {
@@ -147,7 +213,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
                 controls.strafe = (ox / stickReach * share).toDouble()
                 controls.forward = (oy / stickReach * share).toDouble()
             }
-            Job.MENU, Job.SCORES, Job.FIRE_LEFT -> {}
+            Job.MENU, Job.SCORES, Job.FIRE_LEFT, Job.WAY, Job.AUTO, Job.MAP -> {}
             else -> controls.turn(-dx * settings.turning, -dy * settings.turning * (if (settings.invertPitch) -1 else 1))
         }
     }
@@ -159,6 +225,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
             Job.FIRE, Job.FIRE_LEFT -> controls.fire = fingers.values.any { it.job == Job.FIRE || it.job == Job.FIRE_LEFT }
             Job.JUMP -> controls.jump = false
             Job.GRENADE -> controls.grenade = false
+            Job.UP, Job.DOWN -> lift()
             else -> {}
         }
     }
@@ -166,6 +233,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
     fun release() {
         fingers.clear()
         controls.release()
+        watch?.lift = 0.0
         invalidate()
     }
 
@@ -200,7 +268,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         val status = client.status
         val hud = hud
         if (hud != null && client.session != null) {
-            drawControls(c, hud)
+            if (hud.watching != null) drawWatching(c, hud.watching!!) else drawControls(c, hud)
             drawTop(c, hud)
             drawMiddle(c, hud)
             if (scores) drawScores(c, hud)
@@ -239,32 +307,53 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         c.drawRoundRect(box, dp(10f), dp(10f), paint)
         write(c, "${hud.score[RED]}", mid - dp(62f), top + dp(27f), 26f, RED_LIGHT)
         write(c, "${hud.score[BLUE]}", mid + dp(62f), top + dp(27f), 26f, BLUE_LIGHT)
-        // A line under your own team's score.
-        paint.style = Paint.Style.FILL
-        paint.color = color(hud.team)
-        val own = mid + dp(62f) * (if (hud.team == RED) -1 else 1)
-        c.drawRect(own - dp(11f), top + dp(32f), own + dp(11f), top + dp(35f), paint)
+        if (hud.watching == null) {
+            // A line under your own team's score.
+            paint.style = Paint.Style.FILL
+            paint.color = color(hud.team)
+            val own = mid + dp(62f) * (if (hud.team == RED) -1 else 1)
+            c.drawRect(own - dp(11f), top + dp(32f), own + dp(11f), top + dp(35f), paint)
+        }
         if (hud.timer.isEmpty()) write(c, ":", mid, top + dp(25f), 22f, Color.LTGRAY)
         else write(c, hud.timer, mid, top + dp(26f), 24f, if (hud.hurry) RED_LIGHT else Color.WHITE)
         write(c, hud.below, mid, top + dp(48f), 13f, 0)
+        hud.trouble?.let {
+            val y = top + dp(if (hud.watching?.way == Way.ABOVE && hud.banner.isNotEmpty()) 100f else if (hud.below.isEmpty()) 56f else 72f)
+            write(c, "Unsteady connection   $it ms", mid, y, 13f, WARNING)
+        }
         for ((i, line) in hud.news.withIndex()) write(c, line, left + dp(48f), top + dp(17f + 17f * i), 13f, -1)
         for ((i, line) in hud.tags.withIndex()) write(c, line, right - dp(48f), top + dp(17f + 17f * i), 13f, 1)
-        if (settings.showRate) write(c, "$rate fps   ${hud.ping} ms", mid, bottom, 11f, Color.LTGRAY, heavy = false)
+        if (settings.showRate) {
+            // Those who watch have no ping, and a name at the bottom.
+            if (hud.watching == null) write(c, "$rate fps   ${hud.ping} ms   ${hud.updates} updates/s", mid, bottom, 11f, Color.LTGRAY, heavy = false)
+            else write(c, "$rate fps   ${hud.updates} updates/s", left + dp(218f), bottom, 11f, Color.LTGRAY, Paint.Align.LEFT, heavy = false)
+        }
     }
 
     private fun drawMiddle(c: Canvas, hud: HudState) {
         val mid = width / 2f
+        if (hud.watching?.way == Way.ABOVE) {
+            // On one line at the top, out of the way of the arena.
+            if (hud.banner.isEmpty()) return
+            write(c, hud.banner.joinToString("   "), mid, top + dp(72f), 16f, color(hud.bannerTeam))
+            hud.capturing?.let { bar(c, it, top + dp(77f), color(hud.bannerTeam)) }
+            return
+        }
         val at = height * 0.27f
         for ((i, line) in hud.banner.withIndex()) write(c, line, mid, at + dp(if (i == 0) 0f else 28f), if (i == 0) 28f else 20f, color(hud.bannerTeam))
         hud.capturing?.let {
-            paint.style = Paint.Style.FILL
-            val y = at + dp(38f); val half = dp(90f)
-            paint.color = Color.argb(140, 0, 0, 0)
-            box.set(mid - half, y, mid + half, y + dp(8f)); c.drawRoundRect(box, dp(4f), dp(4f), paint)
-            paint.color = color(hud.bannerTeam)
-            box.set(mid - half, y, mid - half + 2 * half * it, y + dp(8f)); c.drawRoundRect(box, dp(4f), dp(4f), paint)
+            bar(c, it, at + dp(38f), color(hud.bannerTeam))
         }
         if (hud.hint.isNotEmpty()) write(c, hud.hint, mid, height * 0.72f, 15f)
+    }
+
+    private fun bar(c: Canvas, share: Float, y: Float, color: Int) {
+        val mid = width / 2f; val half = dp(90f)
+        paint.style = Paint.Style.FILL
+        paint.color = Color.argb(140, 0, 0, 0)
+        box.set(mid - half, y, mid + half, y + dp(8f)); c.drawRoundRect(box, dp(4f), dp(4f), paint)
+        paint.color = color
+        box.set(mid - half, y, mid - half + 2 * half * share, y + dp(8f)); c.drawRoundRect(box, dp(4f), dp(4f), paint)
     }
 
     // ---------- Buttons ----------
@@ -313,12 +402,67 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
                 else -> { drawButton(c, s, s.job in held); drawIcon(c, s) }
             }
         }
+        drawStick(c)
+    }
+
+    private fun drawStick(c: Canvas) {
         val stick = fingers.values.firstOrNull { it.job == Job.MOVE }
         val x = stick?.startX ?: restX; val y = stick?.startY ?: restY
         drawButton(c, Spot(Job.MOVE, x, y, stickReach), false)
         val ox = (stick?.x ?: x) - x; val oy = (stick?.y ?: y) - y
         val pull = min(1f, stickReach / hypot(ox, oy).coerceAtLeast(1f))
         drawButton(c, Spot(Job.MOVE, x + ox * pull, y + oy * pull, dp(24f)), stick != null)
+    }
+
+    private fun drawWatching(c: Canvas, hud: WatchHud) {
+        val held = fingers.values.map { it.job }.toSet()
+        for (s in spots) when (s.job) {
+            Job.WAY -> drawLong(c, s, when (hud.way) { Way.FOLLOW -> "Follow"; Way.ABOVE -> "From above"; Way.FREE -> "Fly" }, "View", false)
+            Job.AUTO -> drawLong(c, s, if (hud.auto) "On" else "Off", "Find the action", hud.auto)
+            Job.SCORES -> { drawButton(c, s, scores); drawIcon(c, s) }
+            else -> { drawButton(c, s, s.job in held); drawIcon(c, s) }
+        }
+        if (hud.way == Way.FREE) drawStick(c)
+        if (hud.way == Way.FOLLOW && hud.name.isNotEmpty()) drawPlate(c, hud)
+        val hint = when (hud.way) {
+            Way.FOLLOW -> "Drag to look around"
+            Way.ABOVE -> "Pinch to zoom, drag to move"
+            Way.FREE -> "Move on the left, look on the right"
+        }
+        if (seconds() < hintUntil) {
+            write(c, hint, width / 2f, bottom - dp(36f), 14f)
+            postInvalidateDelayed(300)
+        }
+    }
+
+    /** Draws a long button with what it is for, and what it is set to below that. */
+    private fun drawLong(c: Canvas, s: Spot, value: String, what: String, lit: Boolean) {
+        box.set(s.x - s.w - s.r, s.y - s.r, s.x + s.w + s.r, s.y + s.r)
+        paint.style = Paint.Style.FILL
+        paint.color = Color.argb(120, 10, 10, 30); c.drawRoundRect(box, s.r, s.r, paint)
+        paint.color = if (lit) BLUE_LIGHT else Color.WHITE
+        paint.alpha = if (lit) 90 else 28; c.drawRoundRect(box, s.r, s.r, paint)
+        paint.style = Paint.Style.STROKE; paint.strokeWidth = dp(1.5f)
+        paint.alpha = 150; c.drawRoundRect(box, s.r, s.r, paint)
+        write(c, what, s.x, s.y - dp(3f), 10f, Color.LTGRAY, heavy = false)
+        write(c, value, s.x, s.y + dp(12f), 14f)
+    }
+
+    /** Draws the name of the robot you follow, and what there is to say about it. */
+    private fun drawPlate(c: Canvas, hud: WatchHud) {
+        val mid = width / 2f; val y = bottom - dp(5f)
+        text.typeface = bold
+        text.textSize = dp(17f); val name = text.measureText(hud.name)
+        text.textSize = dp(13f); val note = if (hud.note.isEmpty()) 0f else text.measureText(hud.note) + dp(10f)
+        val half = (name + note) / 2
+        box.set(mid - half - dp(14f), y - dp(20f), mid + half + dp(14f), y + dp(9f))
+        paint.style = Paint.Style.FILL
+        paint.color = Color.argb(150, 6, 6, 20); c.drawRoundRect(box, dp(9f), dp(9f), paint)
+        // A bar in the colour of the team, or of the flag if it has one.
+        paint.color = if (hud.carries) FLAG_LIGHT else color(hud.team)
+        c.drawRect(mid - half, y - dp(20f), mid + half, y - dp(17.5f), paint)
+        write(c, hud.name, mid - half, y, 17f, if (hud.alive) color(hud.team) else Color.GRAY, Paint.Align.LEFT)
+        write(c, hud.note, mid + half, y, 13f, if (hud.carries) FLAG_LIGHT else Color.LTGRAY, Paint.Align.RIGHT)
     }
 
     private fun drawIcon(c: Canvas, s: Spot, alpha: Int = 255) {
@@ -328,8 +472,14 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         paint.strokeWidth = dp(2.5f)
         paint.style = Paint.Style.STROKE
         when (s.job) {
-            Job.JUMP, Job.CROUCH -> {
-                val way = if (s.job == Job.JUMP) -1 else 1
+            Job.PREVIOUS, Job.NEXT -> {
+                val way = if (s.job == Job.NEXT) 1 else -1
+                path.reset()
+                path.moveTo(s.x - way * u * 0.4f, s.y - u); path.lineTo(s.x + way * u * 0.6f, s.y); path.lineTo(s.x - way * u * 0.4f, s.y + u)
+                c.drawPath(path, paint)
+            }
+            Job.JUMP, Job.CROUCH, Job.UP, Job.DOWN -> {
+                val way = if (s.job == Job.JUMP || s.job == Job.UP) -1 else 1
                 for (n in 0..1) {
                     path.reset()
                     val y = s.y + way * (n - 0.75f) * u * 0.9f
@@ -355,6 +505,8 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
             else -> {}
         }
     }
+
+    private companion object { val WARNING = Color.rgb(255, 190, 70) }
 
     // ---------- Scores ----------
     private fun drawScores(c: Canvas, hud: HudState) {

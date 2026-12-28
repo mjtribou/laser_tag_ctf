@@ -24,6 +24,8 @@ import android.widget.FrameLayout
 import android.widget.ScrollView
 import ctf.lasertag.core.Controls
 import ctf.lasertag.core.GameClient
+import ctf.lasertag.core.Visit
+import ctf.lasertag.core.WatchControls
 import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.egl.EGLDisplay
@@ -31,15 +33,17 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.sign
 
-/** The game itself: the picture, the buttons over it, and the connection. */
+/** The game itself: the picture, the buttons over it, and the connection. With [WATCH] it only shows a match. */
 class PlayActivity : Activity() {
     private lateinit var settings: Settings
+    private val notes by lazy { notes(this) }
     private lateinit var surface: GLSurfaceView
     private lateinit var renderer: GameRenderer
     private lateinit var screen: TouchScreen
     private lateinit var root: FrameLayout
     private var menu: View? = null
     private val controls = Controls()
+    private var watch: WatchControls? = null
     private val later = Handler(Looper.getMainLooper())
     private var client: GameClient? = null
     private val leaveNow = Runnable { client?.leave(); client = null }
@@ -49,14 +53,15 @@ class PlayActivity : Activity() {
         settings = Settings(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        screen = TouchScreen(this, settings, controls) { openMenu() }
-        renderer = GameRenderer(assets, settings, controls, screen::show, ::feel)
+        if (intent.getBooleanExtra(WATCH, false)) watch = WatchControls()
+        screen = TouchScreen(this, settings, controls, watch) { openMenu() }
+        renderer = GameRenderer(assets, settings, controls, watch, screen::show, ::feel) { notes.add(it) }
         surface = GLSurfaceView(this).apply {
             setEGLContextClientVersion(3)
             setEGLConfigChooser(ChooseConfig(if (settings.quality > 0) 4 else 0))
             preserveEGLContextOnPause = true
             setRenderer(renderer)
-            addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ -> shrink(r - l, b - t) }
+            addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ -> shrink(r - l, b - t); renderer.screenHeight = (b - t) / resources.displayMetrics.density.toDouble() }
             holder.addCallback(object : SurfaceHolder.Callback {
                 override fun surfaceCreated(h: SurfaceHolder) = askForSpeed(h.surface)
                 override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, t: Int) {}
@@ -89,7 +94,7 @@ class PlayActivity : Activity() {
         super.onStart()
         later.removeCallbacks(leaveNow)
         if (client == null) {
-            client = GameClient(settings.host, settings.port, settings.name, renderer::loadArena).also {
+            client = GameClient(settings.host, settings.port, Visit(settings.name, watch != null, renderer.usualRules, notes::add), renderer::loadArena).also {
                 renderer.client = it
                 screen.client = it
                 it.start()
@@ -104,6 +109,7 @@ class PlayActivity : Activity() {
 
     override fun onPause() {
         letGo()
+        renderer.pause()
         surface.onPause()
         super.onPause()
     }
@@ -111,7 +117,7 @@ class PlayActivity : Activity() {
     override fun onStop() {
         super.onStop()
         // Keep the place for a moment, for a glance at something else. After that, make room: a
-        // phone that has gone to sleep does not read the server's updates, and holds up everyone.
+        // phone that has gone to sleep does not read the server's updates.
         if (isFinishing) leaveNow.run() else later.postDelayed(leaveNow, KEEP_PLACE)
     }
 
@@ -153,7 +159,7 @@ class PlayActivity : Activity() {
         val panel = column(
             label("Laser tag", 20f, Color.WHITE),
             button("Carry on", Color.rgb(38, 100, 220)) { closeMenu() },
-            button("Leave the game", Color.rgb(170, 45, 35)) { finish() },
+            button(if (watch != null) "Stop watching" else "Leave the game", Color.rgb(170, 45, 35)) { finish() },
             *playSettings(settings).toTypedArray(),
         ).apply {
             setPadding(dp(20f), dp(10f), dp(20f), dp(16f))
@@ -204,6 +210,7 @@ class PlayActivity : Activity() {
         val speed = 900.0 * settings.turning  // degrees a second with the stick all the way over
         renderer.padTurnYaw = -sign(turn) * abs(turn * turn) * speed
         renderer.padTurnPitch = sign(lift) * lift * lift * 0.6 * speed * (if (settings.invertPitch) -1 else 1)
+        if (watch != null) return true
         val fire = maxOf(e.getAxisValue(MotionEvent.AXIS_RTRIGGER), e.getAxisValue(MotionEvent.AXIS_GAS)) > 0.4f
         if (fire != padFire) { padFire = fire; if (fire) controls.pressFire() else controls.fire = false }
         val grenade = maxOf(e.getAxisValue(MotionEvent.AXIS_LTRIGGER), e.getAxisValue(MotionEvent.AXIS_BRAKE)) > 0.4f
@@ -218,6 +225,7 @@ class PlayActivity : Activity() {
         if (menu != null || !e.isFromSource(InputDevice.SOURCE_GAMEPAD)) return super.dispatchKeyEvent(e)
         val down = e.action == KeyEvent.ACTION_DOWN
         if (down && e.repeatCount > 0) return true
+        watch?.let { if (watchKey(it, e.keyCode, down)) return true }
         when (e.keyCode) {
             KeyEvent.KEYCODE_BUTTON_A -> if (down) controls.pressJump() else controls.jump = false
             KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_THUMBR -> if (down) controls.crouch = !controls.crouch
@@ -230,9 +238,25 @@ class PlayActivity : Activity() {
         return true
     }
 
-    private companion object {
-        const val KEEP_PLACE = 4000L  // milliseconds
-        const val DEAD = 0.14
+    /** Handles a key while watching. Returns false for those that do the same as in a game. */
+    private fun watchKey(watch: WatchControls, key: Int, down: Boolean): Boolean {
+        when (key) {
+            KeyEvent.KEYCODE_BUTTON_A -> watch.lift = if (down) 1.0 else 0.0
+            KeyEvent.KEYCODE_BUTTON_B -> watch.lift = if (down) -1.0 else 0.0
+            KeyEvent.KEYCODE_BUTTON_R1 -> if (down) watch.pick(1)
+            KeyEvent.KEYCODE_BUTTON_L1 -> if (down) watch.pick(-1)
+            KeyEvent.KEYCODE_BUTTON_X -> if (down) screen.changeWay()
+            KeyEvent.KEYCODE_BUTTON_THUMBR -> if (down) watch.toggleAuto()
+            KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_START -> return false
+        }
+        return true
+    }
+
+    companion object {
+        /** Whether to only watch, in the intent that starts this. */
+        const val WATCH = "watch"
+        private const val KEEP_PLACE = 4000L  // milliseconds
+        private const val DEAD = 0.14
     }
 }
 

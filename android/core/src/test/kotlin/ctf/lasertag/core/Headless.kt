@@ -7,12 +7,14 @@ import kotlin.math.hypot
 
 /**
  * Plays on a real server without a screen, with the code that the app uses, and reports how it went.
- * Runs about at random, jumps, shoots at whoever is in sight, and throws grenades.
+ * Runs about at random, jumps, shoots at whoever is in sight, and throws grenades. With "watch"
+ * after the other arguments it only watches, and changes the view now and then.
  */
 fun main(args: Array<String>) {
     val (host, port, length) = args
+    if (args.getOrNull(3) == "watch") return watch(host, port.toInt(), length.toDouble())
     val maps = File(System.getProperty("game")).resolve("configs/maps")
-    val client = GameClient(host, port.toInt(), "Headless") { name -> maps.resolve("$name.json").takeIf { it.exists() }?.let { Arena.parse(it.readText(), name) } }
+    val client = GameClient(host, port.toInt(), Visit("Headless", note = ::println)) { name -> maps.resolve("$name.json").takeIf { it.exists() }?.let { Arena.parse(it.readText(), name) } }
     client.start()
     val controls = Controls(); val random = Random(3)
     var session: Session? = null; var game: Game? = null
@@ -76,5 +78,49 @@ fun main(args: Array<String>) {
             .format(distance, worstJump) +
             "tags=${me?.tags} outs=${me?.outs} (seen $outs) ping=${me?.ping}ms delay=%.0fms arenaSeemsWrong=${g.arenaSeemsWrong}".format(1000 * g.timeline.delay),
     )
+    client.leave()
+}
+
+private fun watch(host: String, port: Int, length: Double) {
+    val maps = File(System.getProperty("game")).resolve("configs/maps")
+    val client = GameClient(host, port, Visit("Headless", watch = true, note = ::println)) { name -> maps.resolve("$name.json").takeIf { it.exists() }?.let { Arena.parse(it.readText(), name) } }
+    client.start()
+    val controls = Controls(); val watch = WatchControls(); val random = Random(3)
+    var session: Session? = null; var on: Spectator? = null
+    val begun = seconds(); var last = begun; var changedAt = begun; var nextTouch = begun + 60
+    var frames = 0; var blind = 0; var joined = 0; var changes = 0; var shortest = 999.0
+    var following: String? = null; var banner = ""; var said = ""
+    while (seconds() < begun + length) {
+        Thread.sleep(8)
+        val now = seconds(); val dt = now - last; last = now
+        val s = client.session
+        val status = client.status.javaClass.simpleName
+        if (status != said) { println("%6.1f %s".format(now - begun, client.status)); said = status }
+        if (s == null || s.closed) continue
+        if (s !== session) { session = s; on = Spectator(s, controls, watch); joined++ }
+        val v = on!!
+        v.update(now, dt)
+        if (v.view == null) continue
+        frames++
+        if (v.camera == null) blind++
+        val hud = v.hud(now); val plate = hud.watching!!
+        if (plate.way == Way.FOLLOW && plate.name != following) {
+            println("%6.1f %s %s %s".format(now - begun, if (plate.auto) "auto" else "picked", plate.name, plate.note))
+            if (following != null) { changes++; shortest = minOf(shortest, now - changedAt) }
+            following = plate.name; changedAt = now
+        }
+        hud.banner.firstOrNull().let { if (it != null && it != banner) println("%6.1f   ${hud.banner}".format(now - begun)); banner = it ?: "" }
+        if (now > nextTouch) {
+            nextTouch = now + 10
+            when (random.nextInt(4)) {
+                0 -> watch.nextWay()
+                1 -> { watch.pick(if (random.nextBoolean()) 1 else -1); changedAt = -999.0 }
+                2 -> if (!watch.auto) watch.toggleAuto()
+                else -> { controls.turn(60.0, 5.0); watch.move(0.1, 0.1, 1.3, 0.2, 0.0) }
+            }
+            println("%6.1f   way ${watch.way} auto ${watch.auto}".format(now - begun))
+        }
+    }
+    println("RESULT frames=$frames without a camera=$blind joined=$joined changes=$changes shortest=%.1fs".format(shortest))
     client.leave()
 }
