@@ -1,0 +1,185 @@
+package ctf.lasertag.app
+
+import android.content.res.AssetManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.opengl.GLES11Ext
+import android.opengl.GLES30.*
+import android.opengl.GLUtils
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** Pixels ready to give to the graphics chip. With [layers], a stack of pictures of the same size. */
+class Pixels(val name: String, val size: Int, val layers: Int, val format: Int, val data: ByteBuffer)
+
+/**
+ * Unpacks the game's textures on a thread of its own and packs several into one, to save memory
+ * and lookups. The graphics thread takes them one at a time, so that few are in memory at once.
+ */
+class PictureLoader(private val assets: AssetManager) {
+    val ready = ArrayBlockingQueue<Pixels>(1)
+    private val stopped = AtomicBoolean()
+    private val thread = Thread({ try { load() } catch (_: InterruptedException) {} }, "pictures").apply { start() }
+
+    fun stop() {
+        stopped.set(true)
+        thread.interrupt()
+    }
+
+    private fun read(name: String, shrink: Int): Bitmap {
+        if (stopped.get()) throw InterruptedException()
+        val options = BitmapFactory.Options().apply { inSampleSize = shrink; inPremultiplied = false }
+        return assets.open("models/textures/$name.jpg").use { BitmapFactory.decodeStream(it, null, options)!! }
+    }
+
+    private fun load() {
+        blocks("base", 1, GL_SRGB8_ALPHA8, "blocks_base", "blocks_rough")
+        blocks("normal", 2, GL_RGBA8, "blocks_normal", null)
+        blocks("glow", 2, GL_SRGB8_ALPHA8, "blocks_glow", null)
+        for (model in listOf("robot", "hats")) {
+            pack("$model.base", GL_SRGB8_ALPHA8, read("${model}_base", 2), read("${model}_team", 2)) { base, team -> (base and 0xffffff) or (team shl 16 and 0xff.shl(24)) }
+            // Roughness is in the green of its image, and metal in the blue.
+            pack("$model.detail", GL_RGBA8, read("${model}_normal", 2), read("${model}_rough", 2)) { normal, rough ->
+                (normal and 0xffff00) or (rough shr 8 and 0xff) or (rough and 0xff shl 24)
+            }
+            glow("$model.glow", read("${model}_glow", 2))
+        }
+    }
+
+    private fun give(p: Pixels) {
+        p.data.flip()
+        ready.put(p)
+    }
+
+    private fun ByteBuffer.putPixel(argb: Int) {
+        // Red comes first in memory.
+        putInt((argb and 0xff00ff00.toInt()) or (argb shr 16 and 0xff) or (argb and 0xff shl 16))
+    }
+
+    private fun room(bytes: Int) = ByteBuffer.allocateDirect(bytes).order(ByteOrder.LITTLE_ENDIAN)
+
+    /** Cuts the 4x4 sheet of tiles into layers, first the bottom left one, each from its bottom row up. */
+    private fun blocks(name: String, shrink: Int, format: Int, file: String, alphaFile: String?) {
+        val sheet = read(file, shrink)
+        val alpha = alphaFile?.let { read(it, shrink) }
+        val size = sheet.width / 4
+        val out = room(4 * 16 * size * size)
+        val row = IntArray(size); val alphaRow = IntArray(size)
+        for (tile in 0 until 16) for (y in size - 1 downTo 0) {
+            val left = tile % 4 * size; val top = (3 - tile / 4) * size + y
+            sheet.getPixels(row, 0, size, left, top, size, 1)
+            alpha?.getPixels(alphaRow, 0, size, left, top, size, 1)
+            for (x in 0 until size) out.putPixel((row[x] and 0xffffff) or (if (alpha != null) alphaRow[x] shl 16 and 0xff.shl(24) else 0xff.shl(24)))
+        }
+        sheet.recycle(); alpha?.recycle()
+        give(Pixels("blocks.$name", size, 16, format, out))
+    }
+
+    private fun pack(name: String, format: Int, a: Bitmap, b: Bitmap, mix: (Int, Int) -> Int) {
+        val size = a.width
+        val out = room(4 * size * size)
+        val rowA = IntArray(size); val rowB = IntArray(size)
+        for (y in 0 until size) {
+            a.getPixels(rowA, 0, size, 0, y, size, 1)
+            b.getPixels(rowB, 0, size, 0, y, size, 1)
+            for (x in 0 until size) out.putPixel(mix(rowA[x], rowB[x]))
+        }
+        a.recycle(); b.recycle()
+        give(Pixels(name, size, 1, format, out))
+    }
+
+    private fun glow(name: String, a: Bitmap) {
+        val size = a.width
+        val out = room(size * size)
+        val row = IntArray(size)
+        for (y in 0 until size) {
+            a.getPixels(row, 0, size, 0, y, size, 1)
+            for (x in 0 until size) out.put(row[x].toByte())
+        }
+        a.recycle()
+        give(Pixels(name, size, 1, GL_R8, out))
+    }
+
+    companion object { const val COUNT = 9 }
+}
+
+private fun smooth(target: Int, repeat: Boolean, mipmaps: Boolean) {
+    glTexParameteri(target, GL_TEXTURE_MIN_FILTER, if (mipmaps) GL_LINEAR_MIPMAP_LINEAR else GL_LINEAR)
+    glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+    val wrap = if (repeat) GL_REPEAT else GL_CLAMP_TO_EDGE
+    glTexParameteri(target, GL_TEXTURE_WRAP_S, wrap)
+    glTexParameteri(target, GL_TEXTURE_WRAP_T, wrap)
+    if (mipmaps) {
+        glGenerateMipmap(target)
+        if ("GL_EXT_texture_filter_anisotropic" in (glGetString(GL_EXTENSIONS) ?: "")) glTexParameterf(target, GLES11Ext.GL_TEXTURE_MAX_ANISOTROPY_EXT, 4f)
+    }
+}
+
+fun newTexture(target: Int): Int {
+    val id = IntArray(1)
+    glGenTextures(1, id, 0)
+    glBindTexture(target, id[0])
+    return id[0]
+}
+
+fun upload(p: Pixels): Int {
+    val kind = if (p.format == GL_R8) GL_RED else GL_RGBA
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1)
+    if (p.layers > 1) {
+        val id = newTexture(GL_TEXTURE_2D_ARRAY)
+        glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, p.format, p.size, p.size, p.layers, 0, kind, GL_UNSIGNED_BYTE, p.data)
+        smooth(GL_TEXTURE_2D_ARRAY, repeat = false, mipmaps = true)
+        return id
+    }
+    val id = newTexture(GL_TEXTURE_2D)
+    glTexImage2D(GL_TEXTURE_2D, 0, p.format, p.size, p.size, 0, kind, GL_UNSIGNED_BYTE, p.data)
+    smooth(GL_TEXTURE_2D, repeat = true, mipmaps = true)
+    return id
+}
+
+/** Makes a texture of one colour, given as red, green, blue and alpha. */
+fun plainTexture(r: Int, g: Int, b: Int, a: Int): Int {
+    val id = newTexture(GL_TEXTURE_2D)
+    val pixel = ByteBuffer.allocateDirect(4).put(r.toByte()).put(g.toByte()).put(b.toByte()).put(a.toByte())
+    pixel.flip()
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixel)
+    smooth(GL_TEXTURE_2D, repeat = true, mipmaps = false)
+    return id
+}
+
+/** Text on a picture, to hang in the arena. */
+class Sign(text: String, color: Int, size: Float, marker: Boolean) {
+    val id: Int
+    /** Its width for a height of 1. */
+    val shape: Float
+
+    init {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = size
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+            setShadowLayer(size * 0.08f, 0f, size * 0.04f, Color.BLACK)
+        }
+        val width = (paint.measureText(text) + size * 0.4f).toInt().coerceAtLeast(8)
+        val height = (size * (if (marker) 1.9f else 1.3f)).toInt()
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        paint.color = Color.WHITE
+        if (color != 0) paint.color = color
+        canvas.drawText(text, width / 2f, size, paint)
+        if (marker) canvas.drawText("▾", width / 2f, size * 1.75f, paint)
+        id = newTexture(GL_TEXTURE_2D)
+        GLUtils.texImage2D(GL_TEXTURE_2D, 0, bitmap, 0)
+        smooth(GL_TEXTURE_2D, repeat = false, mipmaps = true)
+        shape = width.toFloat() / height
+        bitmap.recycle()
+    }
+
+    fun delete() = glDeleteTextures(1, intArrayOf(id), 0)
+}
