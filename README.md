@@ -113,6 +113,22 @@ Choose them with `server.bot.commanders` in `configs/defaults.json`: a name, `ra
 ### Bot skills
 Every bot has its own wits (how soon it reacts), aim and eyes (how wide it sees). `server.bot.skill` in `configs/defaults.json` sets the average `level` and the `spread`, from 0 to 1. Give the teams different ones with `"skill": {"red": {...}, "blue": {...}}`. Commanders know how good their own bots are, but not the enemy's.
 
+### Training commanders
+Commanders can also be learned. Training needs PyTorch; the game itself does not. Everything goes to `training/runs/`.
+
+```bash
+python -m training.imitate --out training/runs/start.npz      # first, play like the scripted ones
+python -m training.league --run first --hours 6 --start training/runs/start.npz
+python -m training.report first                               # a page with ratings, progress and playing styles
+python -m training.watch first --who Viper --won              # turn a match into a replay
+python -m training.tournament scripted training/runs/first --arenas held-back
+```
+
+- A run can be stopped at any time. The same command goes on with it.
+- Matches vary in arena, team size and bot skills. Some arenas are held back, to see how well a commander plays where it never trained (`training/plan.py`).
+- Commanders are trained to win, and a little for playing in their own style (`training/rewards.py`).
+- A trained network placed in `configs/commanders/NAME.npz` can be chosen by name, or by `learned` or `random`.
+
 ### Watching bots
 `python tools/bot_replay.py` plays a bot match without the game client and adds a top-down replay to `replays/`. Open `replays/index.html` in a browser, on a computer or a phone, and pick a replay from the list. Play, pause and scrub, and pick a bot to see its job, path, field of view, who it can see and the options it weighed up. Useful options:
 - `--all`: record every arena and scenario

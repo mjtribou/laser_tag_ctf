@@ -66,23 +66,36 @@ def shot_direction(yaw: float, pitch: float, spread_deg: float, chance: Tuple[fl
 # ---------- Hits ----------
 def distance_to_wall(solid: Set[Cell], cube: float, start: Point, direction: Point, reach: float) -> Optional[float]:
     """Return how far a shot goes before it meets a block, or None. Walks the grid one cell at a time."""
-    cell = [math.floor(v / cube) for v in start]
-    step, following, width = [0, 0, 0], [math.inf] * 3, [math.inf] * 3
-    for axis, (at, d) in enumerate(zip(start, direction)):
-        if abs(d) > 1e-12:
-            step[axis] = 1 if d > 0 else -1
-            edge = (cell[axis] + (d > 0)) * cube
-            following[axis] = (edge - at) / d
-            width[axis] = cube / abs(d)
+    # One axis at a time, in the open rather than in loops: bots look around thousands of times a second.
+    (x, y, z), (dx, dy, dz) = start, direction
+    cx, cy, cz = math.floor(x / cube), math.floor(y / cube), math.floor(z / cube)
+    step_x, next_x, width_x = _crossings(x, dx, cx, cube)
+    step_y, next_y, width_y = _crossings(y, dy, cy, cube)
+    step_z, next_z, width_z = _crossings(z, dz, cz, cube)
     while True:
-        axis = following.index(min(following))
-        gone = following[axis]
+        if next_x <= next_y and next_x <= next_z:
+            gone = next_x
+            cx += step_x
+            next_x += width_x
+        elif next_y <= next_z:
+            gone = next_y
+            cy += step_y
+            next_y += width_y
+        else:
+            gone = next_z
+            cz += step_z
+            next_z += width_z
         if gone > reach:
             return None
-        cell[axis] += step[axis]
-        following[axis] += width[axis]
-        if tuple(cell) in solid:
+        if (cx, cy, cz) in solid:
             return max(0.0, gone)
+
+
+def _crossings(at: float, d: float, cell: int, cube: float) -> Tuple[int, float, float]:
+    """Return which way a shot crosses cells along one axis, how far to the first crossing, and between them."""
+    if abs(d) <= 1e-12:
+        return 0, math.inf, math.inf
+    return (1 if d > 0 else -1), ((cell + (d > 0)) * cube - at) / d, cube / abs(d)
 
 
 def nearest_player(

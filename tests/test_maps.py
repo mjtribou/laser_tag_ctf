@@ -78,6 +78,7 @@ def test_tactical_points_are_spread_out(make_server, path):
 @every_map
 def test_both_teams_have_matching_lookouts_that_can_be_reached(make_server, run_ticks, path):
     server = make_server(map_file=str(path), bots=1)
+    server.commander_desk.commanders = {0: None, 1: None}  # only bots without a commander need lookouts
     run_ticks(server, 0.1)
     nodes, m = {n.node_id: n.pos for n in server.mapdata.nav_nodes}, server.mapdata
     red, blue = ([nodes[n] for n in server.squad_coordinators[t].lookouts] for t in (0, 1))

@@ -1,0 +1,290 @@
+"""A league of commanders that learn from playing the scripted ones, each other and their own past.
+
+    python -m training.league --run first --hours 6 --start training/runs/start.npz
+    python -m training.league --run first --hours 2        # goes on where it stopped
+
+First comes school: one commander, without a style of its own, plays the
+scripted ones and itself. Once it holds its own, or its time is up, a copy with
+each style in training.rewards enters the league. There they play
+
+- the latest version of each other and of themselves, so that both sides learn,
+- frozen copies of what everyone used to be, so that old tricks keep failing,
+- the scripted commanders,
+
+and meet those they do badly against more often. Ctrl+C, or stopping the
+process, saves everything after the matches under way.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import signal
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+import numpy as np
+import torch
+
+from game.commander.policy import load, save
+from game.commander.scripted import PERSONALITIES
+from game.constants import TEAM_BLUE, TEAM_RED
+
+from . import journal
+from .learn import Recipe, improve
+from .net import Net
+from .plan import setup
+from .ratings import print_ratings, rate
+from .rewards import STYLES
+from .rollout import Crew, Game, Player, pack
+
+SCHOOL = "Rookie"
+LENGTHY = ("canyon", "frontier", "switchback")  # play these first, so that nobody waits for them
+
+
+@dataclass
+class Learner:
+    name: str
+    style: str = ""
+    file: str = ""  # its latest network
+    updates: int = 0
+    frozen: int = 0  # copies so far
+    frozen_at: int = 0  # updates by then
+
+
+@dataclass
+class State:
+    round: int = 0
+    seconds: float = 0.0  # spent so far, over all sessions
+    stage: str = "school"
+    learners: List[Learner] = field(default_factory=list)
+    past: List[Dict[str, str]] = field(default_factory=list)  # frozen copies: name, file and of whom
+    # Recent score of each learner against each opponent, and how many matches it is based on
+    scores: Dict[str, Dict[str, List[float]]] = field(default_factory=dict)
+
+    @classmethod
+    def read(cls, file: Path) -> "State":
+        raw = json.loads(file.read_text())
+        raw["learners"] = [Learner(**x) for x in raw["learners"]]
+        return cls(**raw)
+
+
+@dataclass
+class Plan:
+    matches: int = 120  # a round
+    school_share: float = 0.25  # of the time, at most
+    ready: float = 0.6  # score against the scripted ones to leave school early
+    live: float = 0.45  # share of matches against the latest versions
+    past: float = 0.3  # against frozen copies; the rest are against scripted commanders
+    freeze_after: int = 6  # updates, at the least
+    freeze_by: int = 18  # and at the most
+    better: float = 0.57  # score against its last copy that makes a new one worth keeping
+
+
+class League:
+    def __init__(self, folder: Path, plan: Plan, recipe: Recipe, seed: int = 1) -> None:
+        self.folder, self.plan, self.recipe = Path(folder), plan, recipe
+        self.weights = self.folder / "weights"
+        self.weights.mkdir(parents=True, exist_ok=True)
+        self.dice = random.Random(seed)
+        self.nets: Dict[str, Net] = {}
+        self.optimisers: Dict[str, torch.optim.Optimizer] = {}
+        self.state = State()
+        if (self.folder / "league.json").exists():
+            self.state = State.read(self.folder / "league.json")
+            memory = torch.load(self.folder / "learners.pt", weights_only=True)
+            for learner in self.state.learners:
+                self._seat(learner, load(learner.file)[0], memory[learner.name])
+            self.dice.seed(f"{seed}/{self.state.round}")
+
+    # ---------- Who is in it ----------
+    def _seat(self, learner: Learner, weights: Dict[str, np.ndarray], memory: Optional[Dict[str, Any]] = None) -> None:
+        net = Net()
+        net.set_weights(weights)
+        self.nets[learner.name] = net
+        self.optimisers[learner.name] = torch.optim.Adam(net.parameters(), self.recipe.rate, eps=1e-5)
+        if memory:
+            self.optimisers[learner.name].load_state_dict(memory)
+
+    def _enter(self, name: str, style: str, weights: Dict[str, np.ndarray]) -> None:
+        learner = Learner(name, style)
+        self.state.learners.append(learner)
+        self._seat(learner, weights)
+        self._write(learner)
+
+    def _write(self, learner: Learner) -> None:
+        file = self.weights / f"{learner.name}-{learner.updates:04d}.npz"
+        about = STYLES[learner.style].about if learner.style else "Learned from everyone, and copies no one"
+        save(file, self.nets[learner.name].weights(), {"name": learner.name, "about": about, "updates": learner.updates})
+        learner.file = str(file)
+
+    def begin(self, start: Optional[Path]) -> None:
+        self._enter(SCHOOL, "", load(start)[0] if start else Net().weights())
+        self.save()
+
+    def graduate(self) -> None:
+        """Everyone with a style of their own starts from what the first one has learned."""
+        rookie = self.state.learners[0]
+        self._freeze(rookie)
+        weights = self.nets[rookie.name].weights()
+        self.state.learners, self.state.stage = [], "league"
+        self.nets.clear()
+        self.optimisers.clear()
+        for style in STYLES.values():
+            self._enter(style.name, style.name, weights)
+        print(f"School is over after {rookie.updates} updates. In the league: {', '.join(STYLES)}", flush=True)
+
+    def _freeze(self, learner: Learner) -> None:
+        learner.frozen += 1
+        learner.frozen_at = learner.updates
+        name = f"{learner.name}-{learner.frozen}"
+        self.state.past.append({"name": name, "file": learner.file, "of": learner.name})
+        print(f"{name} is frozen, after {learner.updates} updates", flush=True)
+
+    def save(self) -> None:
+        torch.save({name: o.state_dict() for name, o in self.optimisers.items()}, self.folder / "learners.partial")
+        (self.folder / "learners.partial").replace(self.folder / "learners.pt")
+        partial = self.folder / "league.partial"
+        partial.write_text(json.dumps(asdict(self.state), indent=1))
+        partial.replace(self.folder / "league.json")
+
+    # ---------- Who plays whom ----------
+    def score(self, me: str, you: str) -> float:
+        return self.state.scores.get(me, {}).get(you, [0.5, 0])[0]
+
+    def _tough(self, me: str, names: List[str]) -> str:
+        """Pick an opponent, those that ``me`` does badly against most often."""
+        return self.dice.choices(names, [0.08 + (1.0 - self.score(me, n)) ** 2 for n in names])[0]
+
+    def _latest(self, learner: Learner) -> Player:
+        return Player(learner.name, learner.file, learner.style)
+
+    def opponent(self, learner: Learner) -> Tuple[Player, bool]:
+        """Return who to play next, and whether they learn from it as well."""
+        plan, roll = self.plan, self.dice.random()
+        if roll < plan.live:
+            rival = self.dice.choice(self.state.learners)
+            return self._latest(rival), True
+        if roll < plan.live + plan.past and self.state.past:
+            past = {p["name"]: p for p in self.state.past}
+            mine = f"{learner.name}-{learner.frozen}"
+            # A quarter against its own last copy, to see whether it has got better
+            pick = mine if mine in past and self.dice.random() < 0.25 else self._tough(learner.name, list(past))
+            return Player(pick, past[pick]["file"]), False
+        return Player(self._tough(learner.name, list(PERSONALITIES))), False
+
+    def draw(self) -> List[Game]:
+        """Draw up a round of matches."""
+        games = []
+        for i in range(self.plan.matches):
+            learner = self.state.learners[i % len(self.state.learners)]
+            me, (you, live) = self._latest(learner), self.opponent(learner)
+            home = self.dice.random() < 0.5
+            keep = (TEAM_RED, TEAM_BLUE) if live else (TEAM_RED if home else TEAM_BLUE,)
+            games.append(Game(setup(self.dice), *((me, you) if home else (you, me)), keep=keep))
+        return sorted(games, key=lambda g: g.setup.arena not in LENGTHY)
+
+    # ---------- Learning ----------
+    def _note(self, me: str, you: str, score: float) -> None:
+        cell = self.state.scores.setdefault(me, {}).setdefault(you, [0.5, 0])
+        cell[1] += 1
+        cell[0] += (score - cell[0]) * max(0.06, 1.0 / (cell[1] + 1))
+
+    def round(self, crew: Crew) -> None:
+        began, state = time.time(), self.state
+        state.round += 1
+        traces: Dict[str, list] = {x.name: [] for x in state.learners}
+        entries = []
+        for played in crew.play(self.draw()):
+            entry = journal.match_entry(played, round=state.round, stage=state.stage)
+            journal.add(self.folder / "matches.jsonl", entry)
+            entries.append(entry)
+            players = (played.game.red, played.game.blue)
+            for team, me, you in ((TEAM_RED, *players), (TEAM_BLUE, *players[::-1])):
+                if team in played.traces:
+                    traces[me.name].append(played.traces[team])
+                    if me.name != you.name:
+                        self._note(me.name, you.name, played.result.score(team))
+        waited = time.time() - began
+        for learner in state.learners:
+            self._teach(learner, traces[learner.name], entries)
+        state.seconds += time.time() - began
+        self.save()
+        print(f"round {state.round} ({state.stage}, {state.seconds / 3600:.2f} h): {len(entries) / waited * 60:.0f} matches a minute, "
+              + ", ".join(f"{x.name} {self.against_scripted(x):.2f}" for x in state.learners), flush=True)
+
+    def _teach(self, learner: Learner, traces: list, entries: List[Dict[str, Any]]) -> None:
+        if not traces:
+            return
+        log = improve(self.nets[learner.name], self.optimisers[learner.name], pack(traces), self.recipe)
+        learner.updates += 1
+        self._write(learner)
+        habits = [e["habits"][side == "blue"] for e in entries for side in ("red", "blue") if e[side]["name"] == learner.name]
+        scores = self.state.scores.get(learner.name, {})
+        mine = scores.get(f"{learner.name}-{learner.frozen}", [0.5, 0])
+        journal.add(self.folder / "updates.jsonl", {
+            "round": self.state.round, "hours": round(self.state.seconds / 3600, 3), "learner": learner.name, "update": learner.updates,
+            "file": Path(learner.file).name, "matches": len(traces), "decisions": sum(len(t.rewards) for t in traces),
+            "reward": round(float(np.mean([t.rewards.sum() for t in traces])), 4), "style": round(float(np.mean([t.style.sum() for t in traces])), 4),
+            "scripted": round(self.against_scripted(learner), 4), "last_copy": round(mine[0], 4), **log,
+            "habits": {h: round(float(np.mean([x[h] for x in habits])), 3) for h in habits[0]} if habits else {},
+        })
+        since = learner.updates - learner.frozen_at
+        if self.state.stage == "league" and (since >= self.plan.freeze_by or (since >= self.plan.freeze_after and mine[0] >= self.plan.better)):
+            self._freeze(learner)
+
+    def against_scripted(self, learner: Learner) -> float:
+        return float(np.mean([self.score(learner.name, n) for n in PERSONALITIES]))
+
+    def run(self, crew: Crew, hours: float, enough: Optional[int] = None) -> None:
+        """Go on for this many hours, counting only this session, or this many rounds."""
+        stopping = []
+        for sign in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(sign, lambda *_: stopping.append(1))
+        began, first, longest = time.time(), self.state.round, 0.0
+        while not stopping and (enough is None or self.state.round - first < enough):
+            spent = time.time() - began
+            if spent + longest > hours * 3600:
+                break
+            if self.state.stage == "school":
+                rookie = self.state.learners[0]
+                if spent > hours * 3600 * self.plan.school_share or (rookie.updates >= 15 and self.against_scripted(rookie) >= self.plan.ready):
+                    self.graduate()
+                    self.save()
+            start = time.time()
+            self.round(crew)
+            longest = max(longest, time.time() - start)
+        self.report()
+
+    def report(self) -> None:
+        entries = list(journal.read(self.folder / "matches.jsonl"))
+        ratings = rate(journal.results(entries[-4000:]), PERSONALITIES)
+        (self.folder / "ratings.json").write_text(json.dumps({k: list(v) for k, v in ratings.items()}, indent=1))
+        print(print_ratings(ratings), flush=True)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--run", required=True, help="a name; everything goes to training/runs/NAME")
+    parser.add_argument("--hours", type=float, default=1.0)
+    parser.add_argument("--rounds", type=int, help="stop after this many")
+    parser.add_argument("--start", type=Path, help="a network to start a new run from")
+    parser.add_argument("--workers", type=int, default=14)
+    parser.add_argument("--threads", type=int, default=8, help="for learning, while the workers rest")
+    parser.add_argument("--matches", type=int, default=Plan.matches, help="in a round")
+    parser.add_argument("--rate", type=float, default=Recipe.rate, help="how fast to learn")
+    parser.add_argument("--seed", type=int, default=1)
+    args = parser.parse_args()
+    torch.set_num_threads(args.threads)
+    torch.manual_seed(args.seed)
+    with Crew(args.workers) as crew:
+        league = League(journal.RUNS / args.run, Plan(matches=args.matches), Recipe(rate=args.rate), args.seed)
+        if not league.state.learners:
+            league.begin(args.start)
+        league.run(crew, args.hours, args.rounds)
+
+
+if __name__ == "__main__":
+    main()

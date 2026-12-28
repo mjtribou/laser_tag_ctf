@@ -14,6 +14,7 @@ class World:
         self._next_entity_id: int = 1
         self._components: Dict[Type[Any], Dict[int, Any]] = defaultdict(dict)
         self._entity_components: Dict[int, set[Type[Any]]] = defaultdict(set)
+        self._having: Dict[Tuple[Type[Any], ...], Tuple[int, ...]] = {}  # answers of entities_with, until something changes
 
     def create_entity(self) -> int:
         eid = self._next_entity_id
@@ -22,6 +23,7 @@ class World:
         return eid
 
     def remove_entity(self, entity: int) -> None:
+        self._having.clear()
         types = self._entity_components.pop(entity, set())
         for comp_type in types:
             self._components[comp_type].pop(entity, None)
@@ -29,9 +31,12 @@ class World:
     def add_component(self, entity: int, component: Any) -> None:
         comp_type = type(component)
         self._components[comp_type][entity] = component
+        if comp_type not in self._entity_components[entity]:
+            self._having.clear()
         self._entity_components[entity].add(comp_type)
 
     def remove_component(self, entity: int, comp_type: Type[T]) -> None:
+        self._having.clear()
         if entity in self._components.get(comp_type, {}):
             del self._components[comp_type][entity]
         if entity in self._entity_components:
@@ -44,10 +49,12 @@ class World:
         return comp_type in self._entity_components.get(entity, set())
 
     def entities_with(self, *comp_types: Type[Any]) -> Iterable[int]:
-        required = set(comp_types)
-        for entity, types in self._entity_components.items():
-            if required.issubset(types):
-                yield entity
+        found = self._having.get(comp_types)
+        if found is None:
+            required = set(comp_types)
+            found = tuple(e for e, types in self._entity_components.items() if required.issubset(types))
+            self._having[comp_types] = found
+        return found
 
     def query(self, *comp_types: Type[T]) -> Generator[Tuple[int, Tuple[Any, ...]], None, None]:
         for entity in self.entities_with(*comp_types):

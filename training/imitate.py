@@ -1,0 +1,60 @@
+"""Teach a network to play like the scripted commanders, as a start for the league.
+
+    python -m training.imitate --out training/runs/start.npz --matches 600
+"""
+from __future__ import annotations
+
+import argparse
+import random
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from game.commander.policy import save
+from game.commander.scripted import PERSONALITIES
+from game.constants import TEAM_BLUE, TEAM_RED
+
+from .learn import imitate
+from .net import Net
+from .plan import setup
+from .rollout import Crew, Game, Player, pack
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--matches", type=int, default=600)
+    parser.add_argument("--rounds", type=int, default=12)
+    parser.add_argument("--workers", type=int, default=14)
+    parser.add_argument("--seed", type=int, default=1)
+    args = parser.parse_args()
+
+    dice, names = random.Random(args.seed), list(PERSONALITIES)
+    torch.manual_seed(args.seed)
+    games = [Game(setup(dice), *(Player(n) for n in dice.sample(names, 2)), keep=(TEAM_RED, TEAM_BLUE)) for _ in range(args.matches)]
+    traces, start = [], time.time()
+    with Crew(args.workers) as crew:
+        for i, played in enumerate(crew.play(games), 1):
+            traces += played.traces.values()
+            if i % 50 == 0:
+                print(f"{i} matches, {i / (time.time() - start) * 60:.0f} a minute", flush=True)
+    split = max(1, len(traces) // 10)
+    data, unseen = pack(traces[split:]), pack(traces[:split])
+    print(f"{len(data['whole'])} decisions to learn from", flush=True)
+    np.savez_compressed(args.out.with_suffix(".data.npz"), **data)
+    net = Net()
+    optimiser = torch.optim.Adam(net.parameters(), 1e-3)
+    plan = torch.optim.lr_scheduler.CosineAnnealingLR(optimiser, args.rounds)
+    for i in range(args.rounds):
+        log = imitate(net, optimiser, data)
+        check = imitate(net, optimiser, unseen, train=False)
+        plan.step()
+        print(f"round {i + 1}: {log}, on unseen matches {check}", flush=True)
+    save(args.out, net.weights(), {"name": "Student", "about": "Plays like the scripted commanders"})
+    print(f"saved {args.out}")
+
+
+if __name__ == "__main__":
+    main()

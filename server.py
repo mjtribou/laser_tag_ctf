@@ -124,8 +124,11 @@ class Beat:
 
 # ---------- Server ----------
 class LaserTagServer:
-    def __init__(self, cfg: Dict[str, Any]):
+    built_arenas: Optional[Dict[str, Any]] = None  # a dict here keeps arenas for the next server, by file
+
+    def __init__(self, cfg: Dict[str, Any], headless: bool = False):
         self.cfg = cfg
+        self.headless = headless  # nobody is watching, so skip what is only for show
         self.next_pid = 1
 
         map_cfg = dict(self.cfg.get("map", {}))
@@ -135,8 +138,9 @@ class LaserTagServer:
 
         self.map_file = map_file
 
+        self._built = (self.built_arenas or {}).get(map_file)
         try:
-            self.mapdata = load_map_from_file(map_file)
+            self.mapdata = self._built[0] if self._built else load_map_from_file(map_file)
         except Exception as e:
             raise RuntimeError(f"Failed to load map file '{map_file}': {e}") from e
 
@@ -342,6 +346,11 @@ class LaserTagServer:
         Boxes are merged across the whole map because characters catch on
         edges inside flat surfaces, so fewer edges means fewer snags.
         """
+        if self._built:
+            _, self.nav_graph, self._voxel_query, self.nav, self._kill_z, boxes = self._built
+            self.nav.start_afresh()
+            self._attach_boxes(boxes)
+            return
         try:
             grid, registry, self.nav_graph = load_map_to_voxels(self.map_file)
         except Exception as exc:
@@ -378,11 +387,17 @@ class LaserTagServer:
         self._kill_z = min(z for _, _, z in solid_voxels) * cube_size - 8.0
 
         boxes = merge_voxels(solid_voxels)
+        self._attach_boxes(boxes)
+        if self.built_arenas is not None:
+            self.built_arenas[self.map_file] = (self.mapdata, self.nav_graph, self._voxel_query, self.nav, self._kill_z, boxes)
+        print(f"[perf] static colliders built boxes={len(boxes)} voxels={len(solid_voxels)}")
+
+    def _attach_boxes(self, boxes) -> None:
+        cube_size = self.nav.cube
         for index, (low, high) in enumerate(boxes):
             center = tuple(0.5 * (lo + hi) * cube_size for lo, hi in zip(low, high))
             size = tuple((hi - lo) * cube_size for lo, hi in zip(low, high))
             self._attach_static_box(center, size, f"box_{index}")
-        print(f"[perf] static colliders built boxes={len(boxes)} voxels={len(solid_voxels)}")
 
     def _create_character(self, entity: int, pid: int, pos: Tuple[float, float, float]):
         """Give a player a solid body, for grenades and fallen players to bump into.
@@ -1236,8 +1251,8 @@ class LaserTagServer:
 
         for team, bots in team_to_bots.items():
             coord = self.squad_coordinators.get(team)
-            if coord is None:
-                continue
+            if coord is None or self.commander_desk.commanders[team] is not None:
+                continue  # a commander gives the roles
             nav_index = None
             for bot_id in bots:
                 brain = self.bot_brains.get(bot_id)
@@ -1291,7 +1306,7 @@ class LaserTagServer:
                     inputs = brain.decide(self.gs.players[pid], self.gs, self.mapdata)
                     brain._last_inputs = inputs
                     self.inputs[pid] = inputs
-                    if hasattr(brain, "debug_payload"):
+                    if not self.headless and hasattr(brain, "debug_payload"):
                         try:
                             self.bot_debug[pid] = brain.debug_payload(self.gs.players[pid], tnow)
                         except Exception:
@@ -1309,7 +1324,7 @@ class LaserTagServer:
                     self.inputs[pid] = brain.steer(self.gs.players[pid])
                 elif hasattr(brain, "_last_inputs"):
                     self.inputs[pid] = brain._last_inputs
-                if hasattr(brain, "debug_payload"):
+                if not self.headless and hasattr(brain, "debug_payload"):
                     try:
                         self.bot_debug[pid] = brain.debug_payload(self.gs.players[pid], tnow)
                     except Exception:
