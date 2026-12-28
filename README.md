@@ -55,12 +55,28 @@ Mouse sensitivity, invert-Y, and similar controls tweaks live under `controls` i
 Key sections in `configs/defaults.json`:
 - `server`: ports, tick/snapshot rates, bot behaviour, victory conditions
 - `gameplay`: movement speeds, acceleration, spread/recoil, grenade tuning, respawn timers
-- `map`: select the arena layout JSON under `configs/maps/`
+- `map`: select the arena layout JSON under `configs/maps/` (see [Arenas](#arenas))
 - `theme`: the arena look, `night` or `sunset`. Themes (lights, fog, sky, trim colours) live in `configs/themes.json`; add an entry there to make your own
 - `cube_atlas`: which tiles each block type shows on its `top` and `sides`, plus the red/blue team tint. Use one tile number, a list to mix tiles, or a list of lists to give each 4x4 block area one of several mixes. Repeat a number to make it more common
 - `gameplay.character_collider`: choose `aabb` or `capsule` for player physics bodies
 - `colors`, `hud`, `audio`, `cosmetics`: team tinting, killfeed TTL, footsteps, nameplates
 - `ragdoll`, `laser_visual`: tweak knockback, beam rendering
+
+### Arenas
+Start the server with `python server.py --map skyline` to choose one. Players' games load the same arena by themselves.
+
+| Arena | |
+|---|---|
+| `reactor` | A ring of nothing surrounds the core. Cross a bridge, hop the stepping stones, or drop through the roof |
+| `skyline` | Rooftops far above the street, with gaps to jump and planks to run |
+| `ziggurat` | The flag lies inside a pyramid. Storm the tunnels, or climb the steps and drop in |
+| `pinball` | Weave between the bumpers, or take a pad to the upper deck. Side lanes shoot you across the table |
+| `trench` | The flag sits at the bottom of a canyon. Dropping in is easy, getting out is not |
+| `warp_works` | Sealed halls joined by portals |
+
+Green rings are launch pads, and columns of light are portals: step in, and you come out of the one in the same colour. Falling off the arena counts as being tagged, and a flag that falls goes back to its stand.
+
+The arenas are built by `tools/make_arenas.py`. Each is a short function there; edit it, or add your own, and run `python tools/make_arenas.py`.
 
 ### Block textures
 The tiles are drawn by `tools/make_block_textures.py`. Edit it and run `python tools/make_block_textures.py` to rebuild `models/textures/`. Tiles are numbered from the bottom-left of the 4x4 sheet, left to right.
@@ -81,6 +97,8 @@ Both take a `type` and a `skin`, and `any` leaves the choice to the game. These 
 - `--map`, `--seconds`, `--seed`: choose the match. The same seed always gives the same match, so you can compare before and after a change
 
 ### Map authoring
+Besides `blocks`, a map can have `pads`, such as `{"pos": [4, 0, 0], "speed": 10}` (10 lifts a player about 5 m), and `portals`, such as `{"a": [-20, 0, 0], "b": [20, 0, 4]}`. Positions are at floor height.
+
 Map JSON files now support constructive solid geometry style operations alongside simple axis-aligned blocks. Each entry inside `blocks` can be either a classic block with `pos`, `size`, and `box_type`, or an operation node with an `op` and nested `children`/`shapes`. Supported operations are `union`, `intersect`, and `subtract` (aliases: `add`, `merge`, `difference`, `minus`, `and`). Operations inherit the parent `box_type` by default, but any node can override it.
 
 Example snippet:
@@ -137,7 +155,9 @@ laser_tag_ctf/
     map_gen.py           # Map data schema + JSON helpers
     constants.py         # Shared gameplay constants/enums
     transform.py         # Math helpers (angles, movement deltas)
-    nav_grid.py          # Grid-building & pathfinding helpers for bots
+    surface_nav.py       # Finds routes over ledges, gaps, launch pads and portals
+    bot_movement.py      # Moves a bot along its route
+    arena_features.py    # Launch pads and portals
   render/                # Chunk meshes, block textures, arena themes
   tests/                 # Unit and integration tests
   tools/                 # Development scripts/utilities

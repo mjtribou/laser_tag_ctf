@@ -1,0 +1,175 @@
+"""Moving a bot along a route: walking, hopping, jumping gaps, launching and portals."""
+from __future__ import annotations
+
+import math
+import random
+from typing import Any, List, Optional, Sequence, Tuple
+
+from game.constants import PLAYER_HEIGHT
+from game.surface_nav import RUN_SPEED, Point, Step, SurfaceNav
+
+GRAVITY = 9.81
+COMMITTED = {"gap", "pad"}  # moves that must be finished before thinking again
+
+
+class RouteFollower:
+    """Keeps a route to a goal and turns it into movement, tick by tick."""
+
+    def __init__(self) -> None:
+        self.nav: Optional[SurfaceNav] = None
+        self.goal: Optional[Point] = None
+        self.steps: List[Step] = []
+        self.index = 0
+        self._start: Point = (0.0, 0.0, 0.0)
+        self._replan_at = 0.0
+        self._best = math.inf
+        self._best_at = 0.0
+        self._jump_until = 0.0
+        self.new_life()
+
+    def new_life(self) -> None:
+        """Forget the old route and pick a side of the arena to favour."""
+        self.goal, self.steps, self.index = None, [], 0
+        self.lane = random.choice((-1, 0, 1))
+
+    @property
+    def path(self) -> List[Tuple[float, float]]:
+        return [step.pos[:2] for step in self.steps[self.index:]]
+
+    # ---------- Planning ----------
+    def set_goal(self, me: Any, goal: Sequence[float], now: float) -> None:
+        """Head for ``goal``, planning again only when it is needed and safe to."""
+        goal = (float(goal[0]), float(goal[1]), float(goal[2]))
+        feet = self._feet(me)
+        if self.nav is None:
+            self.goal, self.steps, self.index = goal, [Step(goal, "walk")], 0
+            return
+        if self.goal is not None:
+            # A far goal that moves, such as a flag carrier, does not need a new route every metre.
+            slack = max(1.0, 0.15 * math.dist(goal[:2], (me.x, me.y)))
+            moved = math.dist(goal, self.goal) > slack
+            if not moved and now < self._replan_at and not self._lost(me, feet) and not self._stalled(me, now):
+                return
+        if not getattr(me, "on_ground", True) or self._committed(me):
+            return
+        start = (me.x, me.y, feet)
+        self.goal, self._start = goal, start
+        self.steps, self.index = self.nav.route(start, goal, self.lane), 0
+        # Finish at the goal itself rather than the middle of its cell, but never over an edge.
+        end = self.nav.nearest(goal)
+        if end is not None and (self.steps or self.nav.nearest(start) == end):
+            x, y, z = self.nav.point(end)
+            reach = 0.3 * self.nav.cube
+            x += max(-reach, min(reach, goal[0] - x))
+            y += max(-reach, min(reach, goal[1] - y))
+            self.steps = [*self.steps, Step((x, y, z), "walk")]
+        self._replan_at = now + 2.5
+        self._reset_progress(now)
+
+    @staticmethod
+    def _feet(me: Any) -> float:
+        return me.z - 0.5 * PLAYER_HEIGHT
+
+    def floor_ahead(self, me: Any, dx: float, dy: float) -> bool:
+        """Return True if there is floor close below a step in this direction."""
+        if self.nav is None:
+            return True
+        feet = self._feet(me)
+        floor = self.nav.floor_below(me.x + dx, me.y + dy, feet)
+        return floor is not None and feet - floor < 1.5
+
+    def _step(self) -> Optional[Step]:
+        return self.steps[self.index] if self.index < len(self.steps) else None
+
+    def _before(self) -> Point:
+        return self.steps[self.index - 1].pos if self.index > 0 else self._start
+
+    def _committed(self, me: Any) -> bool:
+        step = self._step()
+        return step is not None and step.move in COMMITTED and math.dist((me.x, me.y), self._before()[:2]) < 1.0
+
+    def _lost(self, me: Any, feet: float) -> bool:
+        """Return True if the bot is no longer on its route."""
+        step = self._step()
+        if step is None or not getattr(me, "on_ground", True):
+            return False
+        a, b = self._before(), step.pos
+        if feet < min(a[2], b[2]) - 0.7 or feet > max(a[2], b[2]) + 0.7:
+            return True
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        length2 = dx * dx + dy * dy
+        t = 0.0 if length2 < 1e-6 else max(0.0, min(1.0, ((me.x - a[0]) * dx + (me.y - a[1]) * dy) / length2))
+        return math.hypot(me.x - a[0] - dx * t, me.y - a[1] - dy * t) > 2.0
+
+    def _reset_progress(self, now: float) -> None:
+        self._best, self._best_at = math.inf, now
+
+    def _stalled(self, me: Any, now: float) -> bool:
+        step = self._step()
+        if step is None:
+            return False
+        left = math.dist((me.x, me.y, self._feet(me)), step.pos)
+        if left < self._best - 0.15:
+            self._best, self._best_at = left, now
+            return False
+        if now - self._best_at < 1.2:
+            return False
+        self._jump_until = now + 0.3  # a hop frees a bot caught on an edge
+        return True
+
+    # ---------- Steering ----------
+    def steer(self, me: Any, now: float) -> Tuple[float, float, bool]:
+        """Return the world direction to move in (length 0 to 1) and whether to jump."""
+        feet, grounded = self._feet(me), getattr(me, "on_ground", True)
+        while (step := self._step()) is not None and self._arrived(me, feet, grounded, step):
+            self.index += 1
+            self._reset_progress(now)
+        if step is None:
+            return 0.0, 0.0, False
+
+        x, y, z = step.pos
+        jump = now < self._jump_until
+        if step.move == "hop":
+            jump = jump or (feet < z - 0.3 and math.hypot(x - me.x, y - me.y) < 1.5)
+        elif step.move == "gap":
+            jump = math.dist((me.x, me.y), self._before()[:2]) < 1.0
+        elif step.move == "pad" and feet < z + 0.25:
+            x, y, _ = self._before()  # wait over the pad until high enough
+        dx, dy = x - me.x, y - me.y
+        distance = math.hypot(dx, dy)
+        if distance < 0.05:
+            return 0.0, 0.0, jump
+        effort = 1.0
+        if not grounded:
+            # Arrive over the landing spot just as the fall ends.
+            rise = getattr(me, "vz", 0.0)
+            airtime = (rise + math.sqrt(max(0.0, rise * rise + 2.0 * GRAVITY * (feet - z)))) / GRAVITY
+            effort = min(1.0, distance / (RUN_SPEED * max(airtime, 0.1)))
+        if step.move == "pad" and grounded:
+            effort = min(1.0, distance / 0.5)
+        elif step.move == "drop" and self._before()[2] - z > 2.0 and grounded:
+            effort = 0.4  # step off a high ledge rather than leaping
+        return dx / distance * effort, dy / distance * effort, jump and grounded
+
+    def _arrived(self, me: Any, feet: float, grounded: bool, step: Step) -> bool:
+        x, y, z = step.pos
+        away = math.hypot(x - me.x, y - me.y)
+        after = self.steps[self.index + 1].move if self.index + 1 < len(self.steps) else "walk"
+        if after in ("gap", "hop", "pad") and not grounded:
+            return False  # cannot jump again until properly landed
+        if step.move == "portal":
+            out = self.nav.portal_exit(step.pos)
+            return math.dist((me.x, me.y, feet), out) < 1.5
+        if step.move in ("gap", "pad", "drop"):
+            return grounded and away < 1.0 and abs(feet - z) < 0.4
+        if step.move == "hop":
+            return away < 0.6 and feet > z - 0.2
+        if abs(feet - z) > 0.7:
+            return False
+        last = self.index == len(self.steps) - 1
+        if away < (0.3 if last else 0.4):
+            return True
+        # Count a point as reached once it is level with or behind the bot.
+        a = self._before()
+        dx, dy = x - a[0], y - a[1]
+        return not last and away < 0.9 and (me.x - x) * dx + (me.y - y) * dy > 0.0

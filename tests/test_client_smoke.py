@@ -34,6 +34,7 @@ def _run_client(tmp_path):
         b.bind(("127.0.0.1", 0))
         port, udp = a.getsockname()[1], b.getsockname()[1]
     cfg = json.loads((ROOT / "configs" / "defaults.json").read_text())
+    cfg["map"]["file"] = "tests/maps/ai_test.json"
     cfg["server"]["bot"]["fill"] = False
     # Zero captures to win ends the match at once, so the banner shows throughout.
     cfg["server"].update(port=port, lan_discovery_port=udp, captures_to_win=0, match_restart_seconds=600)

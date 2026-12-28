@@ -80,7 +80,7 @@ def apply_lighting(render: NodePath, theme: Dict[str, Any], bounds: Sequence[flo
 
 
 # ---------- Geometry helpers ----------
-class _Mesh:
+class Mesh:
     def __init__(self, name: str) -> None:
         self._vdata = GeomVertexData(name, GeomVertexFormat.getV3c4(), Geom.UHStatic)
         self._vertex = GeomVertexWriter(self._vdata, "vertex")
@@ -120,7 +120,7 @@ class _Mesh:
 def make_sky(camera: NodePath, render: NodePath, theme: Dict[str, Any], radius: float) -> NodePath:
     """Attach a gradient dome, with optional stars, that follows the camera."""
     spec = theme["sky"]
-    mesh = _Mesh("sky")
+    mesh = Mesh("sky")
 
     def at(azimuth: float, elevation: float) -> Point:
         flat = radius * math.cos(elevation)
@@ -198,7 +198,7 @@ def make_trim(
 ) -> NodePath:
     """Attach glowing strips along block edges, and rings of (centre, radius, colour name)."""
     colors = theme["trim"]
-    mesh = _Mesh("trim")
+    mesh = Mesh("trim")
     gap = 0.015  # keeps strips clear of the surface so they do not flicker
     for (ax, ay, top), (bx, by, _), (dx, dy), side in find_top_edges(solid, cube):
         ox, oy = dx * gap, dy * gap

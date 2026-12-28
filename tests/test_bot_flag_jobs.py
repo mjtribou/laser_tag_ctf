@@ -3,7 +3,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from game import nav_grid as ng
 from game.bot_ai import AStarBotBrain, BotContext
 from game.constants import TEAM_BLUE, TEAM_NEUTRAL, TEAM_RED
 
@@ -79,50 +78,3 @@ def test_rounds_flag_at_a_base_is_guarded_and_attacked():
 def test_two_flag_mode_goes_for_the_enemy_flag():
     names = _names(_jobs([_player(1, TEAM_RED, 0.0)], team=TEAM_BLUE, x=70.0, at_base=True))
     assert names == {1: "get_flag"}
-
-
-def _grid(blocked=()):
-    occ = [[(x, y) in blocked for x in range(20)] for y in range(20)]
-    return ng.NavGrid(origin_x=0.0, origin_y=0.0, cell=1.0, nx=20, ny=20, occ=occ)
-
-
-def _brain_on(path, grid):
-    brain = AStarBotBrain(TEAM_RED, base_pos=(0, 0, 0), enemy_base=(20, 0, 0))
-    brain._nav, brain._path, brain._path_i = grid, path, 0
-    return brain
-
-
-def test_waypoints_behind_the_bot_are_skipped():
-    brain = _brain_on([(2.5, 5.5), (12.5, 5.5), (18.5, 5.5)], _grid())
-    brain._skip_passed_waypoints((5.0, 5.5))
-    assert brain._current_target() == (12.5, 5.5)
-
-
-def test_detours_that_double_back_are_skipped():
-    brain = _brain_on([(7.5, 5.5), (8.5, 5.5), (2.5, 5.5)], _grid())
-    brain._skip_passed_waypoints((6.0, 5.5))
-    assert brain._current_target() == (2.5, 5.5)
-
-
-def test_waypoints_ahead_are_kept():
-    brain = _brain_on([(7.5, 6.5), (12.5, 5.5)], _grid())
-    brain._skip_passed_waypoints((5.0, 5.5))
-    assert brain._current_target() == (7.5, 6.5)
-
-
-def test_waypoints_are_kept_when_a_wall_is_in_the_way():
-    brain = _brain_on([(2.5, 5.5), (12.5, 5.5)], _grid({(8, 7), (8, 8), (8, 6)}))
-    brain._skip_passed_waypoints((5.0, 9.5))
-    assert brain._current_target() == (2.5, 5.5)
-
-
-@pytest.mark.parametrize("map_name,most_blocked", [("ai_test", 0.25), ("csg_showcase", 0.25), ("arena_demo", 0.25)])
-def test_walkable_ground_matches_the_map(map_name, most_blocked):
-    from game.map_gen import load_from_file
-
-    mapdata = load_from_file(f"configs/maps/{map_name}.json")
-    grid = ng.build_navgrid(mapdata, cell=1.0, agent_radius=0.5)
-    blocked = sum(map(sum, grid.occ)) / (grid.nx * grid.ny)
-    assert 0.02 < blocked < most_blocked
-    for base in (mapdata.red_base, mapdata.blue_base):
-        assert grid.passable(grid.world_to_cell(*base[:2]))

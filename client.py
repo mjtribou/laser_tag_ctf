@@ -1,5 +1,6 @@
 # client.py
-import sys, asyncio, json, time, math, argparse, threading, random, os, queue
+import sys, asyncio, json, time, math, argparse, threading, random, os, queue, re, socket
+from pathlib import Path
 from typing import Dict, Any, List, Tuple, Optional, Set
 from bisect import bisect, bisect_right
 
@@ -85,6 +86,7 @@ from tools import perf_dump
 from world.map_adapter import load_map_to_voxels, TacticalGraph
 from world.chunks import ChunkIndex, ChunkKey
 from world.chunk_manager import WorldChunkManager
+from render.arena_props import ArenaProps
 from render.arena_theme import apply_lighting, load_theme, make_glow, make_sky, make_trim
 from render.block_textures import load_block_textures
 from render.hats import HatRack, choose_hat
@@ -1023,6 +1025,33 @@ class SpectatorRole(ClientRole):
     def update_post_render(self, dt: float, latest_snapshot: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         self.app._update_spectator_controls(dt)
         return None
+TELEPORT_DISTANCE = 3.0  # metres between two snapshots
+
+
+def _teleported(before: Dict[str, Any], after: Dict[str, Any]) -> bool:
+    """Return True if a player moved too far between two snapshots to have run or fallen."""
+    return math.dist([before[k] for k in "xyz"], [after[k] for k in "xyz"]) > TELEPORT_DISTANCE
+
+
+def map_file_from_server(host: str, port: int, timeout: float = 3.0) -> Optional[str]:
+    """Ask a server which arena it is playing. Returns None if it does not say or we do not have it."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout) as conn:
+            conn.sendall(b'{"type": "info"}\n')
+            name = json.loads(conn.makefile("rb").readline() or b"{}").get("map")
+    except (OSError, ValueError, AttributeError) as exc:
+        print(f"[map] could not ask the server for its arena: {exc}")
+        return None
+    # The name comes from another computer, so only accept the plain name of a map we have.
+    if not isinstance(name, str) or not re.fullmatch(r"[\w-]+", name):
+        return None
+    path = Path("configs/maps") / f"{name}.json"
+    if not path.is_file():
+        print(f"[map] the server is playing '{name}', which is not in configs/maps")
+        return None
+    return path.as_posix()
+
+
 def _angle_lerp_deg(a: float, b: float, t: float) -> float:
     """
     Shortest-path spherical (mod 360) interpolation for degrees.
@@ -1148,13 +1177,15 @@ class GameApp(ShowBase):
         for base_pos, side in ((self.mapdata.red_base, "red"), (self.mapdata.blue_base, "blue")):
             beacon = self.loader.loadModel("models/box")
             beacon.setScale(2, 2, 6)
-            beacon.setPos(base_pos[0], base_pos[1], 3)
+            beacon.setPos(base_pos[0] - 1, base_pos[1] - 1, base_pos[2] + 3)
             beacon.setColor(*self.theme["trim"][side], 0.25)
             beacon.setTextureOff(1)
             beacon.setTransparency(TransparencyAttrib.M_alpha)
             beacon.setDepthWrite(False)
             beacon.reparentTo(self.render)
             make_glow(beacon)
+
+        self.arena_props = ArenaProps(self.render, self.mapdata)
 
         # beams root (cleared and rebuilt each frame)
         self.beam_group = make_glow(self.render.attachNewNode("beams"))
@@ -2696,6 +2727,9 @@ class GameApp(ShowBase):
                 roll = p0["roll"]
                 pitch = p0["pitch"]
                 yaw = p0["yaw"]
+            elif _teleported(p0, p1):
+                px, py, pz = p1["x"], p1["y"], p1["z"]
+                roll, pitch, yaw = p1["roll"], p1["pitch"], p1["yaw"]
             else:
                 # Interpolate positions & yaw
                 px = (1 - a) * p0["x"] + a * p1["x"]
@@ -2830,6 +2864,7 @@ class GameApp(ShowBase):
 
 
         if latest:
+            self.arena_props.update(time.time(), latest)
             for e in latest.get("explosions", []):
                 node = self.loader.loadModel("models/box")
                 radius = float(self.cfg.get("gameplay", {}).get("grenade_radius", 5.0))
@@ -2854,6 +2889,8 @@ class GameApp(ShowBase):
                     px, py, pz = me1["x"], me1["y"], me1["z"]
                 elif me1 is None:
                     px, py, pz = me0["x"], me0["y"], me0["z"]
+                elif _teleported(me0, me1):
+                    px, py, pz = me1["x"], me1["y"], me1["z"]
                 else:
                     px = (1 - a) * me0["x"] + a * me1["x"]
                     py = (1 - a) * me0["y"] + a * me1["y"]
@@ -2955,6 +2992,8 @@ class GameApp(ShowBase):
                 vic_t = pid_team.get(ev.get('victim'))
                 if cause == 'grenade':
                     parts = [(att, att_t), " [grenade] ", (vic, vic_t)]
+                elif cause == 'fall':
+                    parts = [(vic, vic_t), " fell off the arena"]
                 else:
                     parts = [(att, att_t), " eliminated ", (vic, vic_t)]
                 # normalize to (text, team) tuples and add
@@ -3291,6 +3330,10 @@ def main():
             args.interp_delay = float(settings.get("network", {}).get("interp_delay", args.interp_delay))
         except Exception:
             pass
+
+    map_file = map_file_from_server(host, port)
+    if map_file:
+        cfg.setdefault("map", {})["file"] = map_file
 
     app = GameApp(
         cfg,

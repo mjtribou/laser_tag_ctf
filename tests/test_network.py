@@ -223,3 +223,32 @@ def test_server_program_starts_serves_and_stops_cleanly(tmp_path):
         proc.kill()
     assert proc.returncode == 0, output
     assert "Traceback" not in output, output
+
+
+def test_server_tells_clients_which_arena_to_load(monkeypatch):
+    monkeypatch.chdir(ROOT)
+    from client import map_file_from_server
+
+    async def scenario():
+        async with running_server() as (_, port):
+            return await asyncio.to_thread(map_file_from_server, "127.0.0.1", port)
+
+    assert asyncio.run(scenario()) == "configs/maps/reactor.json"
+
+
+@pytest.mark.parametrize("name", ["../../secrets", "/etc/passwd", "no_such_arena", None, ["reactor"]])
+def test_client_only_loads_arenas_it_has(monkeypatch, name):
+    monkeypatch.chdir(ROOT)
+    from client import map_file_from_server
+
+    async def scenario():
+        async def answer(reader, writer):
+            await reader.readline()
+            await send_json(writer, {"type": "info", "map": name})
+            writer.close()
+
+        async with await asyncio.start_server(answer, "127.0.0.1", 0) as fake:
+            port = fake.sockets[0].getsockname()[1]
+            return await asyncio.to_thread(map_file_from_server, "127.0.0.1", port)
+
+    assert asyncio.run(scenario()) is None

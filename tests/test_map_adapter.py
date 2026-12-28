@@ -15,17 +15,17 @@ def _count_solid(grid):
 
 
 def test_block_demo_voxel_counts():
-    grid, registry, nav = load_map_to_voxels("configs/maps/block_demo.json")
+    grid, registry, nav = load_map_to_voxels("tests/maps/block_demo.json")
     assert registry[1] == BlockDef(material="stone", atlas_tile="stone")
     assert not nav.nodes and not nav.links
 
-    mapdata = load_from_file("configs/maps/block_demo.json")
+    mapdata = load_from_file("tests/maps/block_demo.json")
     assert _count_solid(grid) == len(mapdata.blocks)
 
 
 def test_csg_showcase_voxel_counts():
-    grid, _, nav = load_map_to_voxels("configs/maps/csg_showcase.json")
-    mapdata = load_from_file("configs/maps/csg_showcase.json")
+    grid, _, nav = load_map_to_voxels("tests/maps/csg_showcase.json")
+    mapdata = load_from_file("tests/maps/csg_showcase.json")
     assert _count_solid(grid) == len(mapdata.blocks)
     # ensure grid is non-trivial in size
     _, maxs = grid.bounds()

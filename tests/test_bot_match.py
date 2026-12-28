@@ -3,6 +3,7 @@ import math
 import random
 import statistics
 import time
+from pathlib import Path
 
 import pytest
 
@@ -12,21 +13,14 @@ pytestmark = pytest.mark.slow
 real_clock = time.perf_counter
 
 
-@pytest.mark.parametrize(
-    "map_name",
-    [
-        "ai_test",
-        pytest.param(
-            "csg_showcase",
-            marks=pytest.mark.xfail(strict=True, reason="bots get stuck at ledges (#36)"),
-        ),
-    ],
-)
-def test_bots_play_without_errors(make_server, run_ticks, capsys, map_name):
+ROOT = Path(__file__).resolve().parents[1]
+MAPS = sorted((ROOT / "configs" / "maps").glob("*.json")) + [ROOT / "tests" / "maps" / "csg_showcase.json"]
+
+
+@pytest.mark.parametrize("path", MAPS, ids=lambda p: p.stem)
+def test_bots_play_without_errors(make_server, run_ticks, capsys, path):
     random.seed(7)
-    server = make_server(
-        bots=4, map_file=f"configs/maps/{map_name}.json", server={"captures_to_win": 100}
-    )
+    server = make_server(bots=4, map_file=str(path), server={"captures_to_win": 100})
     bounds = [0.5 * b + 5.0 for b in server.mapdata.bounds]
     travelled = {}
 
@@ -43,6 +37,8 @@ def test_bots_play_without_errors(make_server, run_ticks, capsys, map_name):
     assert len(players) == 8
     assert min(travelled.values()) > 50.0
     assert sum(p.tags for p in players) > 5
+    falls = sum(1 for event in server.killfeed if event["cause"] == "fall")
+    assert falls <= 2, "bots keep falling off"
 
 
 def test_bots_play_for_the_flag(make_server, run_ticks):

@@ -1,7 +1,6 @@
 """Neutral flag capture-the-flag game mode."""
 from __future__ import annotations
 
-import math
 import time
 from typing import Dict, Any, TYPE_CHECKING
 
@@ -51,7 +50,7 @@ class NeutralFlagGameMode(GameMode):
                 if self.on_neutral_flag_delivered(player, flag):
                     continue
                 base = self.server.mapdata.red_base if player.team == TEAM_RED else self.server.mapdata.blue_base
-                if math.hypot(player.x - base[0], player.y - base[1]) <= BASE_CAPTURE_RADIUS:
+                if self.server.within_reach(player, base, BASE_CAPTURE_RADIUS):
                     self._award_neutral_capture(player, flag)
                 continue
 
@@ -60,7 +59,7 @@ class NeutralFlagGameMode(GameMode):
             if not flag or flag.carried_by != pid:
                 continue
             base = self.server.mapdata.red_base if player.team == TEAM_RED else self.server.mapdata.blue_base
-            if math.hypot(player.x - base[0], player.y - base[1]) <= BASE_CAPTURE_RADIUS:
+            if self.server.within_reach(player, base, BASE_CAPTURE_RADIUS):
                 self._award_team_capture(player, flag)
 
     def _award_neutral_capture(self, player: "PlayerView", flag: "FlagView") -> None:

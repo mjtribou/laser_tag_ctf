@@ -11,6 +11,9 @@ PLAYER_HEIGHT = 1.8
 
 FLAG_PICKUP_RADIUS = 1.2
 FLAG_RETURN_RADIUS = 1.5
+OBJECTIVE_REACH_Z = 1.6  # flags and bases work this far above or below a player's feet
+PAD_RADIUS = 0.7
+PORTAL_RADIUS = 0.7
 BASE_CAPTURE_RADIUS = 2.0
 
 WORLD_FLOOR_Y = 0.0

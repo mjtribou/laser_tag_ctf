@@ -11,6 +11,7 @@ if str(ROOT) not in sys.path:
 
 from game.bot_ai import AStarBotBrain, BotDecision
 from game.constants import TEAM_RED, TEAM_BLUE
+from game.surface_nav import Step
 
 
 def _make_map(blocks):
@@ -99,15 +100,6 @@ def test_decide_strafes_when_aiming_off_path():
 
     brain._evaluate_behaviors = lambda ctx: BotDecision("advance", 0.0, target_pos)
 
-    def fake_plan(mapdata_arg, me_xy, goal_xy):
-        brain._path = [me_xy, goal_xy]
-        brain._path_i = 0
-        brain._last_goal_xy = goal_xy
-        brain._last_progress_t = 0.0
-        brain._last_progress_dist = float("inf")
-
-    brain._plan = fake_plan
-
     inputs = brain.decide(me, gs, mapdata)
 
     assert inputs["fire"] is True
@@ -129,15 +121,6 @@ def test_decide_keeps_yaw_on_path_when_enemy_blocked():
 
     brain._evaluate_behaviors = lambda ctx: BotDecision("advance", 0.0, target_pos)
 
-    def fake_plan(mapdata_arg, me_xy, goal_xy):
-        brain._path = [me_xy, goal_xy]
-        brain._path_i = 0
-        brain._last_goal_xy = goal_xy
-        brain._last_progress_t = 0.0
-        brain._last_progress_dist = float("inf")
-
-    brain._plan = fake_plan
-
     inputs = brain.decide(me, gs, mapdata)
 
     assert inputs["fire"] is False
@@ -150,12 +133,12 @@ def test_decide_keeps_yaw_on_path_when_enemy_blocked():
 
 def test_debug_payload_includes_path_nodes():
     brain = AStarBotBrain(TEAM_RED, base_pos=(0.0, 0.0, 0.0), enemy_base=(10.0, 0.0, 0.0))
-    brain._path = [(float(i), 0.0) for i in range(8)]
-    brain._path_i = 2
+    brain.mover.steps = [Step((float(i), 0.0, 0.0), "walk") for i in range(8)]
+    brain.mover.index = 2
     brain.last_decision = BotDecision("test", 1.0, (10.0, 0.0, 0.0))
     me = SimpleNamespace(pid=1, team=TEAM_RED, x=0.0, y=0.0, z=0.0, carrying_flag=None)
 
     payload = brain.debug_payload(me, now=0.0)
 
     assert "path_nodes" in payload
-    assert payload["path_nodes"] == [(2.0, 0.0), (3.0, 0.0), (4.0, 0.0), (5.0, 0.0), (6.0, 0.0), (7.0, 0.0)]
+    assert payload["path_nodes"] == [[float(i), 0.0] for i in range(2, 8)]

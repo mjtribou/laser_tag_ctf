@@ -1,11 +1,11 @@
 {
   "about": "Red runs home with the flag. B1 is between the carrier and the red base and should step into the way.",
-  "map": "ai_test",
+  "map": "pinball",
   "seconds": 15,
   "players": [
-    { "name": "R1", "team": "red", "x": 5, "y": 0 },
-    { "name": "B1", "team": "blue", "x": -45, "y": 14 },
-    { "name": "B2", "team": "blue", "x": 40, "y": 0 }
+    { "name": "R1", "team": "red", "x": 3, "y": -2 },
+    { "name": "B1", "team": "blue", "x": -20, "y": 4 },
+    { "name": "B2", "team": "blue", "x": 22, "y": 0 }
   ],
   "flag": { "carrier": "R1" }
 }

@@ -37,7 +37,7 @@ def make_server(clock, monkeypatch):
 
     base = json.loads((ROOT / "configs" / "defaults.json").read_text())
 
-    def _make(server=None, gameplay=None, bots=0, map_file="configs/maps/ai_test.json"):
+    def _make(server=None, gameplay=None, bots=0, map_file="tests/maps/ai_test.json"):
         cfg = copy.deepcopy(base)
         cfg["map"]["file"] = map_file
         cfg["server"]["bot"].update(fill=bots > 0, per_team_target=bots)
