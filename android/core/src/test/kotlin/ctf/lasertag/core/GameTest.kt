@@ -140,10 +140,10 @@ class GameTest {
     }
 
     @Test fun movesAlongWithTheUsualServer() {
-        val s = UsualServer("new.example:50007", "old.example")
+        val s = UsualServer("new.example:50007", "old.example,old:50007")
         assertEquals("new.example" to 50007, s.host to s.port)
         assertTrue("never been anywhere", s.isMeant(null, 50007))
-        assertTrue(s.isMeant("new.example", 50007)); assertTrue(s.isMeant("Old.example", 50007))
+        assertTrue(s.isMeant("new.example", 50007)); assertTrue(s.isMeant("Old.example", 50007) && s.isMeant("old", 50007))
         assertFalse("another game there", s.isMeant("old.example", 50100)); assertFalse(s.isMeant("10.0.0.5", 50007))
         assertFalse(UsualServer("new.example", "").isMeant("", 50007))
     }

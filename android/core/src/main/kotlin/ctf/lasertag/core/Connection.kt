@@ -8,14 +8,18 @@ import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.LinkedBlockingQueue
 
-/** The server that an app starts with, given as an address that may have a port after it. */
-class UsualServer(now: String, private val former: String) {
+/**
+ * The server that an app starts with, given as an address that may have a port after it. [former]
+ * has the addresses it had before, with commas between them.
+ */
+class UsualServer(now: String, former: String) {
+    private val before = former.split(',').filter { it.isNotEmpty() }
     val host = now.substringBefore(':')
     val port = portOf(now)
 
     /** Returns whether to go to the usual server, for someone who last went to this one, if to any. */
     fun isMeant(host: String?, port: Int) = host == null || same(host, port, this.host, this.port) ||
-        (former.isNotEmpty() && same(host, port, former.substringBefore(':'), portOf(former)))
+        before.any { same(host, port, it.substringBefore(':'), portOf(it)) }
 
     private fun same(host: String, port: Int, other: String, otherPort: Int) = host.equals(other, ignoreCase = true) && port == otherPort
     private fun portOf(address: String) = address.substringAfter(':', "").toIntOrNull() ?: DEFAULT_PORT

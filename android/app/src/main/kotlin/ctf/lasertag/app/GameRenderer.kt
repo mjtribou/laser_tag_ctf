@@ -600,15 +600,15 @@ class GameRenderer(
             // The metres, digit by digit. Below it, but above an arrow to the side, as the buttons are below those.
             val metres = Math.round(guide.distance).toInt().coerceIn(0, 999)
             val high = 15 * dp; val count = if (metres >= 100) 3 else if (metres >= 10) 2 else 1
-            val step = 0.6 * high; val off = 0.5 * size + 0.6 * high
+            val step = 0.47 * high; val off = 0.5 * size + 0.6 * high
             val row = if (pointer.onScreen) y - off else if (abs(pointer.angle) > 50.0) y + off + 0.15 * size else y - off
-            var at = x - 0.5 * step * (count + 0.35)
+            var at = x - 0.5 * step * (count + 0.5)
             var place = if (count == 3) 100 else if (count == 2) 10 else 1
             while (place > 0) {
                 pin(marks.digits[metres / place % 10], at, row, high, 0.0, alpha, aspect, x)
                 at += step; place /= 10
             }
-            pin(marks.digits[10], at + 0.35 * step, row, high, 0.0, alpha, aspect, x)
+            pin(marks.digits[10], at + 0.5 * step, row, high, 0.0, alpha, aspect, x)
         }
         endSigns()
     }
