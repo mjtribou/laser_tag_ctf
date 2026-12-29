@@ -193,11 +193,11 @@ def test_a_copy_is_kept_when_it_beats_the_last_one(league):
     traces = [play(g).traces for g in [next(iter(league.draw()))]]
     trace = next(iter(traces[0].values()))
     lessons = lambda: Lessons(1, {"Viper": [trace]}, [], {"Viper": 1.0})  # noqa: E731
-    league._teach(viper, lessons())
+    league._teach([viper], lessons())
     assert viper.frozen == 1  # no better than its last copy
     for _ in range(40):
         league._note("Viper", "Viper-1", 1.0)
-    league._teach(viper, lessons())
+    league._teach([viper], lessons())
     assert viper.frozen == 2 and State.read  # and now it is
 
 

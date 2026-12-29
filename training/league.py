@@ -36,8 +36,8 @@ from game.constants import TEAM_BLUE, TEAM_RED
 
 from . import journal
 from .drills import DRILLS, Collection
-from .learn import Recipe, improve
-from .net import network
+from .learn import Pupil, Recipe, improve_all
+from .net import all_parameters, network, share, shared
 from .plan import KINDS, Kind, setup
 from .ratings import print_ratings, rate
 from .rewards import Style, styles
@@ -47,6 +47,7 @@ from .rollout import Game, Player, pack
 from .taste import head_start
 
 SCHOOL = "Rookie"
+TOGETHER = "everyone"  # the optimiser of those who share weights
 
 
 @dataclass
@@ -66,6 +67,7 @@ class State:
     stage: str = "school"
     kind: str = "classic"  # of game, in training.plan
     learners: List[Learner] = field(default_factory=list)
+    shared: bool = False  # whether their networks have the same weights, and learn from everyone's matches
     past: List[Dict[str, str]] = field(default_factory=list)  # frozen copies: name, file and of whom
     # Recent score of each learner against each opponent, and how many matches it is based on
     scores: Dict[str, Dict[str, List[float]]] = field(default_factory=dict)
@@ -117,9 +119,10 @@ class Teacher:
 
     def _work(self) -> None:
         try:
-            for learner in self._learners:
-                self._league._teach(learner, self._lessons)
-                self._done[learner.name] = learner
+            shared = self._league.state.shared
+            for some in [self._learners] if shared else [[x] for x in self._learners]:
+                self._league._teach(some, self._lessons)
+                self._done.update({x.name: x for x in some})
                 if self._crew:
                     self._crew.look_again()
         except BaseException as error:
@@ -165,7 +168,9 @@ class League:
             self.state = State.read(self.folder / "league.json")
             memory = torch.load(self.folder / "learners.pt", weights_only=True)
             for learner in self.state.learners:
-                self._seat(learner, load(learner.file)[0], memory[learner.name])
+                self._seat(learner, load(learner.file)[0], memory.get(learner.name))
+            if self.state.shared:
+                self._join(memory[TOGETHER])
             self.dice.seed(f"{seed}/{self.state.round}")
 
     @property
@@ -186,6 +191,14 @@ class League:
         if memory:
             self.optimisers[learner.name].load_state_dict(memory)
 
+    def _join(self, memory: Optional[Dict[str, Any]] = None) -> None:
+        """Have everyone share weights from now on, and learn as one."""
+        nets = [self.nets[x.name] for x in self.state.learners]
+        share(nets)
+        self.optimisers = {TOGETHER: torch.optim.Adam(all_parameters(nets), self.recipe.rate, eps=1e-5)}
+        if memory:
+            self.optimisers[TOGETHER].load_state_dict(memory)
+
     def _enter(self, name: str, style: str, weights: Dict[str, np.ndarray]) -> None:
         learner = Learner(name, style)
         self.state.learners.append(learner)
@@ -202,7 +215,7 @@ class League:
         self._enter(SCHOOL, "", load(start)[0] if start else network(self.kind.layout).weights())
         self.save()
 
-    def take_over(self, folder: Path, olds: int = 3, steady: float = 0.0) -> None:
+    def take_over(self, folder: Path, olds: int = 3, steady: float = 0.0, together: bool = False) -> None:
         """Go on with the commanders of another league, given a map if they had none.
 
         They meet those they were, some from before, and the very first.
@@ -210,6 +223,7 @@ class League:
         find out what it is worth. Commanders who gave new orders 96% of the
         time won as much against each other with a push of 6, which made it 57%,
         but two or three rounds in a hundred less against the scripted ones.
+        ``together`` is for those who share weights already, see training.unite.
         """
         before = State.read(folder / "league.json")
         for x in before.learners:
@@ -222,6 +236,11 @@ class League:
             weights["orders.bias"] = np.array(weights["orders.bias"])
             weights["orders.bias"][self.kind.layout.slices["keep"].start + 1] += steady
             self._enter(x.name, x.style, weights)
+        if together:
+            if not shared([net.weights() for net in self.nets.values()]):
+                raise ValueError(f"The commanders in {folder} do not share weights. training.unite makes a run of some who do")
+            self.state.shared = True
+            self._join()
         self.state.stage = "league"
         self.save()
 
@@ -344,11 +363,19 @@ class League:
         Teacher(self).finish()
         self.save()
 
-    def _teach(self, learner: Learner, lessons: "Lessons") -> None:
-        traces, entries = lessons.traces.pop(learner.name, None), lessons.entries
-        if not traces:
+    def _teach(self, learners: List[Learner], lessons: "Lessons") -> None:
+        """Have one commander learn, or several who share weights."""
+        found = [(x, lessons.traces.pop(x.name)) for x in learners if lessons.traces.get(x.name)]
+        if not found:
             return
-        log = improve(self.nets[learner.name], self.optimisers[learner.name], pack(traces), self.recipe, self.styles.get(learner.style), lessons.indulge[learner.name])
+        pupils = [Pupil(self.nets[x.name], pack(traces), self.styles.get(x.style), lessons.indulge[x.name]) for x, traces in found]
+        logs = improve_all(pupils, self.optimisers[TOGETHER if self.state.shared else learners[0].name], self.recipe)
+        for (learner, traces), log in zip(found, logs):
+            self._graded(learner, traces, lessons, log)
+
+    def _graded(self, learner: Learner, traces: list, lessons: "Lessons", log: Dict[str, float]) -> None:
+        """Save what a commander has become, and write down how it did."""
+        entries = lessons.entries
         learner.updates += 1
         self._write(learner)
         habits = [e["habits"][side == "blue"] for e in entries for side in ("red", "blue") if e[side]["name"] == learner.name]
@@ -429,6 +456,7 @@ def main() -> None:
     parser.add_argument("--rate", type=float, default=Recipe.rate, help="how fast to learn")
     parser.add_argument("--taste", type=float, default=Recipe.taste, help="how much their styles matter")
     parser.add_argument("--steady", type=float, default=0.0, help="with --upgrade: how much likelier they are to keep an order to begin with")
+    parser.add_argument("--shared", action="store_true", help="with --upgrade of a run from training.unite: everyone learns from all matches")
     parser.add_argument("--effort", type=float, default=Recipe.effort, help="what a new order costs, when winning a round is worth 1")
     parser.add_argument("--arenas", default="", help="only play on these, with commas between them")
     parser.add_argument("--drills", type=float, default=Plan.drills, help="share of matches that are short drills, for rounds only")
@@ -448,7 +476,7 @@ def main() -> None:
     league = League(journal.RUNS / args.run, Plan(matches=args.matches, live=args.live, past=args.past, arenas=arenas, drills=args.drills, drill=args.drill), Recipe(rate=args.rate, taste=args.taste, effort=args.effort), args.seed, args.kind, args.device)
     with Crew(args.workers, kind=league.state.kind, door=league.folder / "helpers.sock" if args.helpers else None) as crew:
         if not league.state.learners:
-            league.take_over(args.upgrade, steady=args.steady) if args.upgrade else league.begin(args.start)
+            league.take_over(args.upgrade, steady=args.steady, together=args.shared) if args.upgrade else league.begin(args.start)
         league.run(crew, args.hours, args.rounds)
 
 
