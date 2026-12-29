@@ -263,6 +263,36 @@ class SurfaceNav:
                 return False
         return True
 
+    # ---------- Distances ----------
+    @property
+    def run_speed(self) -> float:
+        return self._run_speed
+
+    @property
+    def portal_cells(self) -> List[Cell]:
+        return sorted(self._portals)
+
+    def distances(self, places: Sequence[Sequence[float]]) -> List[List[float]]:
+        """Return how far it is from each place to each other, by the quickest way, in metres of walking."""
+        if not self._ids:
+            self._prepare()
+        cells = [self._index[self.nearest(p)] for p in places]
+        out = []
+        for start in cells:
+            far, left, ends = [math.inf] * len(self._ids), [(0.0, start)], set(cells)
+            far[start] = 0.0
+            while left and ends:
+                gone, here = heapq.heappop(left)
+                if gone > far[here]:
+                    continue
+                ends.discard(here)
+                for after, cost, _ in self._links[here]:
+                    if gone + cost < far[after]:
+                        far[after] = gone + cost
+                        heapq.heappush(left, (gone + cost, after))
+            out.append([far[c] for c in cells])
+        return out
+
     # ---------- Routes ----------
     def route(self, start: Sequence[float], goal: Sequence[float], lane: int = 0) -> List[Step]:
         """Return the steps from one position to another; empty if there is no way.

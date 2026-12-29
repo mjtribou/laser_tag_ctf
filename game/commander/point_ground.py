@@ -15,6 +15,7 @@ from game.constants import CAPTURE_POINT_RADIUS, PLAYER_HEIGHT, TEAM_RED
 from game.shooting import EYE_HEIGHT
 
 from .orders import SPOTS, Job, Lane, Order, Stance
+from .spots import SpotMap
 
 Point = Tuple[float, float, float]
 
@@ -68,6 +69,7 @@ class Route(IntEnum):
 FRONT, SIDE, BACK = 0.35, 11.0, 8.0  # share of the way to the middle, metres to a side, metres behind
 FAR = 16.0  # metres
 STRETCH = 20  # steps of 2 m before a flag or a point to keep an eye on
+LOOK_AT = 1.2  # metres above the floor, where most of a robot is
 NEAREST = 7.0  # metres; watching anything closer means looking away from where enemies come from
 
 
@@ -94,6 +96,8 @@ class PointGround:
         cover = [tuple(p) for p in cover]
         self._all, self._seen = cover, {}
         self._traits: Dict[int, Tuple[float, float, float, float]] = {}
+        self._kept: Dict[Any, Any] = {}  # worked out when first needed, and shared by all copies
+        self._worth: List[Sequence[Sequence[Point]]] = []  # for every place, the ways to keep an eye on
         self._spots: List[List[Point]] = []
         self._centres: List[Point] = []
         self._watch: List[List[List[Tuple[Point, Sequence[Point]]]]] = []  # what to keep an eye on from each spot
@@ -116,6 +120,7 @@ class PointGround:
                 cell = nav.nearest((x, y, 0.0), reach=20)
                 spots = [nav.point(cell) if cell is not None else self.base]
             self._spots.append(spots)
+            self._worth.append(worth)
             self._watch.append([self._outlooks(p, worth) for p in spots])
             self._centres.append((x, y, spots[0][2]))
 
@@ -146,15 +151,40 @@ class PointGround:
 
         ``coming`` is where the enemy with the flag is thought to be. Every other bot looks that way.
         """
-        options = self._watch[number][turn % len(self._watch[number])]
+        return self._pick(team, self._watch[number][turn % len(self._watch[number])], number + turn, coming)
+
+    def _pick(self, team: int, options: Sequence[Tuple[Point, Sequence[Point]]], turn: int, coming: Optional[Sequence[float]]) -> Optional[Point]:
         if not options:
             return None
-        if coming is not None and (number + turn) % 2 == 0:
+        if coming is not None and turn % 2 == 0:
             seen = self.seen_by(team, *coming)
             x, y, z = min(options, key=lambda o: min(math.dist(p[:2], seen[:2]) for p in o[1]))[0]
         else:
-            x, y, z = options[(number + turn) % len(options)][0]
+            x, y, z = options[turn % len(options)][0]
         return (x if team == TEAM_RED else -x), y, z
+
+    # ---------- Spot by spot ----------
+    @property
+    def spots(self) -> SpotMap:
+        if "spots" not in self._kept:
+            self._kept["spots"] = SpotMap(self.nav, self)
+        return self._kept["spots"]
+
+    def stand(self, team: int, order: Order, turn: int) -> Point:
+        """Return where an order sends a bot, to the metre if it says so."""
+        return self.spots.stand(team, order.spot, turn) if order.spot >= 0 else self.spot(team, order.place, turn)
+
+    def look_out(self, team: int, order: Order, turn: int, coming: Optional[Sequence[float]] = None) -> Optional[Point]:
+        """Return what to keep an eye on from there: what the order says, or else where enemies would come into sight."""
+        if order.watch >= 0:
+            x, y, z = self.spots.stand(team, order.watch)
+            return x, y, z + LOOK_AT
+        if order.spot < 0:
+            return self.watch(team, order.place, turn, coming)
+        key = order.spot, order.place
+        if key not in self._kept:
+            self._kept[key] = self._outlooks(self.spots.stand(TEAM_RED, order.spot), self._worth[order.place])
+        return self._pick(team, self._kept[key], order.place + turn, coming)
 
     def _sheltered(self, point: Point) -> Point:
         """Return where on a capture point someone who keeps low is seen from the fewest places around."""
@@ -265,7 +295,7 @@ class PointGround:
         letter = end.name if end is not None else "?"
         if order.job is Job.GO:
             name = Place(order.place).name.lower().replace("_", " ")
-            what = f"go to {name[:-1] + letter if end is not None else name}"
+            what = f"go to {name[:-1] + letter if end is not None else name}" + (f", spot {order.spot}" if order.spot >= 0 else "")
         else:
             what = {Job.TAKE: f"flag {letter}, or bring it to {letter}", Job.ESCORT: f"escort towards {letter}", Job.HUNT: f"stop them on the way to {letter}"}[order.job]
         way = {Route.OURS: "our side", Route.MIDDLE: "the middle", Route.THEIRS: "their side"}[Route(int(order.lane))]

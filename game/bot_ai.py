@@ -13,7 +13,7 @@ from .bot_coordination import SquadRole
 from .bot_grenades import SAME_TIME, STANDING, WARM, Hands, forget_grenades
 from .bot_movement import RouteFollower
 from .bot_skill import PERFECT, BotSkill
-from .commander.orders import Ground, Job, Order, Stance
+from .commander.orders import Fire, Ground, Job, Order, Stance
 from .bot_vision import Clear, best_outlook, eye_of, open_between, visible_part
 from .surface_nav import RUN_SPEED, SurfaceNav
 from world.map_adapter import TacticalGraph, TacticalNode, TacticalLink
@@ -271,6 +271,9 @@ FAR_AWAY = 60.0  # metres; it takes twice as long to notice someone there
 FORGET_SECONDS = 1.0  # out of view, before someone has to be noticed again
 STRAY_SECONDS = 0.35  # before an unsteady aim drifts elsewhere
 KEEP_WITHIN = 5.0  # metres of way that those who go together may be ahead of the last of them
+POINT_BLANK = 6.0  # metres; closer than this, holding fire is no use
+COVER_LEAVES = 8  # shots
+SET_PACE = 0.85  # of running speed, that bots keep up along a way
 PATIENCE = 6.0  # seconds that they wait, for each place they go to
 ESCORT_PLACES = ((-3.0, 0.0), (5.0, 1.5), (0.0, -4.0), (0.0, 4.0))  # ahead and to the left of the carrier, on the way home
 ALARM_SECONDS = 3.0  # how long defenders react to an enemy nobody sees any more
@@ -838,14 +841,14 @@ class AStarBotBrain:
         return BotDecision(name, 100.0, tuple(target), focus=focus, metadata={"tactic": "hold" if steady else name, "order": self._told})
 
     def _go_there(self, ctx: BotContext, order: Order) -> BotDecision:
-        spot = self._ground.spot(self.team, order.place, self._order_turn)
+        spot = self._ground.stand(self.team, order, self._order_turn)
         there = math.dist((ctx.me.x, ctx.me.y), spot[:2]) < 3.0
         watch = None
         if there:
             flag = ctx.objective_flag()
             carrier = ctx.gs.players.get(flag.carried_by) if flag is not None and flag.carried_by is not None else None
             coming = self._carrier_spot(ctx, carrier) if carrier is not None and carrier.team != self.team else None
-            watch = self._ground.watch(self.team, order.place, self._order_turn, coming)
+            watch = self._ground.look_out(self.team, order, self._order_turn, coming)
         self._steady = watch is not None
         focus = (watch or self._outlook_from(ctx, spot)) if there else None
         decision = self._as_ordered("hold_place" if there else "go_to_place", spot, focus)
@@ -1325,7 +1328,7 @@ class AStarBotBrain:
         )
         self._update_micro_state(ctx)
 
-        decision = self._dodge(ctx) or self._keep_together(ctx, self._evaluate_behaviors(ctx))
+        decision = self._dodge(ctx) or self._be_on_time(ctx, self._keep_together(ctx, self._evaluate_behaviors(ctx)))
         self._consider_a_throw(ctx, decision)
         self.last_decision = decision
 
@@ -1367,13 +1370,17 @@ class AStarBotBrain:
             if decision.name == "hold_place" and self.order is not None and self.order.stance is Stance.AMBUSH:
                 self._may_fire = away <= AMBUSH_RANGE or enemy.carrying_flag is not None or _faces(enemy, me)
                 inputs["crouch"] = not self._may_fire
+            if self._may_fire and self._holds_fire(me, enemy, away, now):
+                self._may_fire = False
+                inputs["crouch"] = decision.crouch
         elif self._micro_state == "peek" and self._micro_target:
             inputs["crouch"] = False
             self._aim_point = (self._micro_target[0], self._micro_target[1], eye_of(me)[2])
             self._aim_rate = self._turn_rate_engaged
         elif decision.focus is not None:
             self._aim_point = tuple(decision.focus)
-        self._on_guard = enemy is None
+            self._may_fire = self._covers(me, decision)
+        self._on_guard = enemy is None and not self._may_fire
 
         inputs["interact"] = self._flag_interact_needed(me, gs)
         if self._micro_state == "retreat" and self._micro_retreat_vec is not None:
@@ -1440,7 +1447,7 @@ class AStarBotBrain:
             points = getattr(ctx.mapdata, "capture_points", None)
             if points and self._ground.at_point(order.place):
                 return self._ground_at_point(ctx, end, self._enemy_team())
-            return self._ground.spot(self.team, order.place, 0)
+            return self._ground.stand(self.team, order, 0)
         flag = ctx.objective_flag(end)
         if order.job is Job.TAKE and flag is not None and flag.carried_by is None:
             # If it is away, the grenade should go off as it comes back, when everyone is waiting for it.
@@ -1448,6 +1455,31 @@ class AStarBotBrain:
             return (flag.x, flag.y, flag.z) if back_in is None or abs(back_in - fuse - 0.6) < 0.5 else None
         known = self._last_known_enemy(ctx.now) if order.job is Job.HUNT else None
         return (*known[0][:2], known[0][2] - 0.5 * PLAYER_HEIGHT) if known is not None and known[1] < SAME_TIME else None
+
+    def _holds_fire(self, me, enemy, away: float, now: float) -> bool:
+        """Return whether orders are not to shoot at an enemy yet. Whoever has been found out may always shoot."""
+        order = self.order
+        if order is None or order.fire not in (Fire.CLOSE, Fire.HOLD) or enemy.carrying_flag is not None or _faces(enemy, me):
+            return False
+        if order.fire is Fire.CLOSE:
+            return away > AMBUSH_RANGE
+        return away > POINT_BLANK and not 0.0 < order.at <= now
+
+    def _covers(self, me, decision: BotDecision) -> bool:
+        """Return whether to shoot at a place with nobody in sight, which keeps some shots for whoever turns up."""
+        order = self.order
+        return (order is not None and order.fire is Fire.COVER and order.watch >= 0 and decision.name == "hold_place"
+                and me.shots_remaining > COVER_LEAVES)
+
+    def _be_on_time(self, ctx: BotContext, decision: BotDecision) -> BotDecision:
+        """Set off late if the order says when to arrive. Waiting is safer here than there."""
+        order, nav = self.order, self.mover.nav
+        if order is None or order.at <= ctx.now or nav is None or ctx.visible_enemies or decision.name not in ("go_to_place", "get_flag"):
+            return decision
+        left = self.mover.left(ctx.me)
+        if left and ctx.now + left / (SET_PACE * nav.run_speed) < order.at:
+            decision.metadata = {**(decision.metadata or {}), "waits": True}
+        return decision
 
     def _keep_together(self, ctx: BotContext, decision: BotDecision) -> BotDecision:
         """Wait a moment if others who are to come along are far behind."""
