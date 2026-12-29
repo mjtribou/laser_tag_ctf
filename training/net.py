@@ -61,7 +61,12 @@ class Net(nn.Module):
 
 
 def judge(outputs: torch.Tensor, actions: torch.Tensor, may_keep: torch.Tensor, layout: Layout = CLASSIC) -> Tuple[torch.Tensor, torch.Tensor]:
-    """Return how likely each bot's action was, and how open its choice, both as in policy.choose."""
+    """Return how likely each bot's action was, and how open its choice, both as in policy.choose.
+
+    There is more to choose for a new order than for keeping one. That must not
+    be a reason to give new orders, or commanders keep changing their minds, so
+    an open choice counts for what is chosen and not for choosing anew.
+    """
     slices = layout.slices
     logs = {name: outputs[..., part].log_softmax(-1) for name, part in slices.items()}
     likely = {name: logs[name].gather(-1, actions[..., i:i + 1]).squeeze(-1) for i, name in enumerate(slices)}
@@ -78,7 +83,7 @@ def judge(outputs: torch.Tensor, actions: torch.Tensor, may_keep: torch.Tensor, 
     keep = torch.where(may_keep, likely["keep"], torch.zeros_like(likely["keep"]))
     total = keep + (1 - actions[..., 0].float()) * rest
     p_new = torch.where(may_keep, logs["keep"][..., 0].exp(), torch.ones_like(keep))
-    return total, may_keep.float() * open_["keep"] + p_new * choice
+    return total, may_keep.float() * open_["keep"] + p_new.detach() * choice
 
 
 class MapNet(Net):
@@ -164,7 +169,7 @@ def judge_spots(net: MapNet, r: Reading, m: Maps, actions: torch.Tensor, may_kee
         return r.outputs[..., slices[head]].softmax(-1)[..., option]
 
     open_goto, open_eye = (-(lg.exp() * lg.clamp(min=-50.0)).sum(-1) for lg in (goto, eye))
-    new = torch.where(may_keep, chance("keep", 0), torch.ones_like(sure))
+    new = torch.where(may_keep, chance("keep", 0), torch.ones_like(sure)).detach()  # as in judge
     finer = open_goto + chance("eyes", 1) * some.float() * open_eye
     likely, choice = likely + going * sure, choice + OPEN_SPOTS * new * chance("job", int(Job.GO)) * finer
     if r.plans is not None:  # the first bot stands for the team

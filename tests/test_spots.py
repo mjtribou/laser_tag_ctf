@@ -229,3 +229,8 @@ def test_a_league_goes_on_with_the_commanders_of_another(tmp_path):
     assert log and {"timed", "watching", "fire_hold"} <= set(log[0]["finer"])
     again = League(tmp_path / "new", Plan(), Recipe(), kind="spots")
     assert again.state.round == 1 and len(again.nets) == 4
+    third = League(tmp_path / "third", Plan(), Recipe(), kind="spots")  # these have a map already
+    third.take_over(tmp_path / "new")
+    assert all((third.nets[n].weights()[k] == v).all() for n, net in again.nets.items() for k, v in net.weights().items())
+    assert {"Viper-old", "Viper-old-old"} <= {p["name"] for p in third.state.past} | {f"{p['name']}-old" for p in new.state.past}
+    assert all((tmp_path / "third" / "olds" / p["file"].split("/")[-1]).exists() for p in third.state.past)

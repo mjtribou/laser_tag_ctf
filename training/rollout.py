@@ -41,6 +41,7 @@ class Trace:
     values: List[float] = field(default_factory=list)
     times: List[float] = field(default_factory=list)
     rounds: List[int] = field(default_factory=list)  # the round that each was in, if there are rounds
+    sent: List[int] = field(default_factory=list)  # new orders to bots that had one already
     rewards: Optional[np.ndarray] = None  # for winning
     style: Optional[np.ndarray] = None  # for style, kept apart
 
@@ -120,6 +121,7 @@ def play(game: Game) -> Played:
             return
         trace.times.append(match.elapsed)
         trace.rounds.append(situation.round)
+        trace.sent.append(sum(m.alive and m.order is not None and orders.get(m.pid, m.order) != m.order for m in situation.bots))
         if not isinstance(commander, PolicyCommander):
             # Learn from a scripted commander what its orders would be as actions, seen both ways.
             mirror = bool((game.setup.seed + team) % 2)
@@ -155,8 +157,10 @@ def _record(commander, trace: Trace) -> None:
     commander.note = note
 
 
-def pack(traces: List[Trace], gamma: float = 0.99, smooth: float = 0.95) -> Dict[str, np.ndarray]:
+def pack(traces: List[Trace], gamma: float = 0.99, smooth: float = 0.95, effort: float = 0.0) -> Dict[str, np.ndarray]:
     """Put traces together for learning, padded to the largest team, with how much better than expected each decision went.
+
+    ``effort`` is what every new order costs, when winning a round is worth 1.
 
     What happens in one round has nothing to do with the orders of another.
     """
@@ -181,7 +185,7 @@ def pack(traces: List[Trace], gamma: float = 0.99, smooth: float = 0.95) -> Dict
     }
     gains, returns = [], []
     for t in traces:
-        reward = t.rewards + t.style
+        reward = t.rewards + t.style - effort * np.array(t.sent or np.zeros(len(t.rewards)), np.float32)
         values = np.array(t.values or np.zeros(len(reward)), np.float32)
         rounds = t.rounds or [0] * len(reward)
         last = [i + 1 == len(reward) or rounds[i] != rounds[i + 1] for i in range(len(reward))]

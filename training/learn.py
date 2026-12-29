@@ -24,6 +24,7 @@ class Recipe:
     value: float = 0.5
     taste: float = 0.15  # how much a style matters; 0.02 is lost in the noise, 0.4 takes over
     staffing: float = 0.25  # how much it matters that the right bots do the right jobs
+    effort: float = 0.01  # what it costs to give a bot another order, when winning a round is worth 1 and losing it as much less
     enough: float = 0.03  # stop early once the network has changed this much
 
 

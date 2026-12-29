@@ -4,7 +4,7 @@ import random
 
 import pytest
 
-from game.commander.desk import CommanderDesk, make_commander
+from game.commander.desk import DECIDE_SECONDS, SOONEST, CommanderDesk, make_commander
 from game.commander.orders import PLACES, Job, Lane, Order, Stance, go, lane_of, place, place_name, turns
 from game.commander.scripted import PERSONALITIES
 from game.commander.situation import FlagState
@@ -120,16 +120,20 @@ def test_an_enemy_carrier_is_where_the_team_believes_and_not_where_they_are(play
 
 
 # ---------- When it decides ----------
-def test_decides_every_two_seconds_and_when_the_flag_changes_hands(play, run_ticks):
-    red = Fixed(go(0, Lane.LEFT))
-    server = play(red, bots=1, seconds=6.1)
-    assert 3 <= len(red.told) <= 5
-    gaps = [b.now - a.now for a, b in zip(red.told[1:], red.told[2:])]
-    assert all(gap == pytest.approx(2.0, abs=0.05) for gap in gaps)
-    run_ticks(server, 0.7)
+def test_decides_once_in_every_two_seconds_and_when_the_flag_changes_hands(play, run_ticks):
+    red, blue = Fixed(go(0, Lane.LEFT)), Fixed(go(0, Lane.LEFT))
+    server = play(red, blue, bots=1, seconds=20.1)
+    for told in (red.told, blue.told):
+        since = [s.now - told[0].now for s in told]
+        assert [int(t / DECIDE_SECONDS) for t in since if t < 20.0] == list(range(len([t for t in since if t < 20.0])))
+        gaps = [b - a for a, b in zip(since, since[1:])]
+        assert min(gaps) >= SOONEST - 0.02 and max(gaps) - min(gaps) > 0.5  # nobody can predict them
+    assert sum(abs(a.now - b.now) > 0.05 for a, b in zip(red.told[1:], blue.told[1:])) >= 6  # nor do they keep step
+    server.commander_desk._next[TEAM_RED] = server.commander_desk._last[TEAM_RED] + 3.0
+    run_ticks(server, 0.6)
     before, flag = len(red.told), server.gs.flags[TEAM_NEUTRAL]
     flag.at_base, flag.carried_by, flag.x, flag.y = False, None, 40.0, 0.0
-    run_ticks(server, 0.1)
+    run_ticks(server, 0.55)
     assert len(red.told) == before + 1 and red.told[-1].flag is FlagState.LOOSE
 
 
@@ -149,7 +153,7 @@ def test_people_are_teammates_but_not_ordered_about(play, run_ticks):
     red = Fixed(go(0, Lane.LEFT))
     server = play(red, bots=2)
     pid = server.add_player("Ann", team=TEAM_RED)
-    run_ticks(server, 2.5)
+    run_ticks(server, 4.1)
     s = red.told[-1]
     ann = next(m for m in s.mates if m.pid == pid)
     assert not ann.ours_to_order and ann not in s.bots and pid not in server.commander_desk.orders[TEAM_RED]
