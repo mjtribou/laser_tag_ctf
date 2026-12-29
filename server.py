@@ -1,9 +1,10 @@
 # server.py — Authoritative server. Players move with game/player_movement.py; Bullet handles
 # grenades, ragdolls and laser ray tests against the block-built world.
 import gc
+import itertools
 import asyncio, json, math, time, random, argparse, signal, importlib, weakref
 from functools import partial
-from typing import Dict, Any, List, MutableMapping, Tuple, Optional, Set, Type
+from typing import Callable, Dict, Any, List, MutableMapping, Tuple, Optional, Set, Type
 from pathlib import Path
 
 from common.link import Link
@@ -174,6 +175,7 @@ class LaserTagServer:
         self.winner: Optional[int] = None
         self.start_time: float = now()
         self._match_restart_at: Optional[float] = None
+        self.after_match: Optional[Callable[[], None]] = None  # called instead of starting another match here
 
         # networking / gameplay
         self.clients: Dict[int, asyncio.StreamWriter] = {}
@@ -1466,6 +1468,9 @@ class LaserTagServer:
             self._match_restart_at = now() + max(0.0, delay)
         if now() < self._match_restart_at:
             return
+        if self.after_match is not None:
+            self.after_match()
+            return
         self.match_over = False
         self.winner = None
         self._match_restart_at = None
@@ -1483,14 +1488,19 @@ class LaserTagServer:
             await beat.wait()
 
 # ---------- Entrypoint ----------
-async def main_async(args):
+def arena_file(name: str) -> str:
+    path = Path(name if name.endswith(".json") else f"configs/maps/{name}.json")
+    if not path.is_file():
+        names = ", ".join(sorted(p.stem for p in Path("configs/maps").glob("*.json")))
+        raise SystemExit(f"There is no arena '{name}'. Choose from: {names}")
+    return path.as_posix()
+
+
+async def main_async(args, arena: Optional[str] = None, only: bool = True) -> bool:
+    """Serve an arena until told to stop, or for one match if it is not the ``only`` one. Returns whether that was all."""
     cfg = load_config(args.config)
-    if args.map:
-        path = Path(args.map if args.map.endswith(".json") else f"configs/maps/{args.map}.json")
-        if not path.is_file():
-            names = ", ".join(sorted(p.stem for p in Path("configs/maps").glob("*.json")))
-            raise SystemExit(f"There is no arena '{args.map}'. Choose from: {names}")
-        cfg.setdefault("map", {})["file"] = path.as_posix()
+    if arena:
+        cfg.setdefault("map", {})["file"] = arena
     if args.commanders:
         cfg["server"]["bot"]["commanders"] = {"red": args.commanders[0], "blue": args.commanders[-1]}
     server = LaserTagServer(cfg)
@@ -1502,7 +1512,12 @@ async def main_async(args):
     print(f"[tcp] listening on :{cfg['server']['port']}")
 
     loop = asyncio.get_running_loop()
-    stop = asyncio.Event()
+    stop, played = asyncio.Event(), []
+    if not only:
+        def move_on() -> None:
+            played.append(True)
+            stop.set()
+        server.after_match = move_on
     for sig in (getattr(signal, "SIGINT", None), getattr(signal, "SIGTERM", None)):
         if sig is not None:
             try:
@@ -1529,27 +1544,38 @@ async def main_async(args):
     for t in (disc_task, bcast_task, run_task):
         t.add_done_callback(_report_done)
 
-    async with srv:
-        tcp_task = asyncio.create_task(srv.serve_forever(), name="tcp_server")
-        try:
-            await stop.wait()          # run until a signal or a task fails
-        finally:
-            tcp_task.cancel()
-            for t in (disc_task, bcast_task, run_task):
-                t.cancel()
-            await asyncio.gather(tcp_task, disc_task, bcast_task, run_task, return_exceptions=True)
+    try:
+        await stop.wait()          # run until a signal or a task fails
+    finally:
+        srv.close()  # without waiting for everyone to leave, which could take forever
+        for t in (disc_task, bcast_task, run_task):
+            t.cancel()
+        await asyncio.gather(disc_task, bcast_task, run_task, return_exceptions=True)
+        for writer in list(server.links):  # players come back by themselves, and ask which arena it is
+            writer.close()
+        await asyncio.sleep(0.1)
+    return not played
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default="configs/defaults.json")
-    ap.add_argument("--map", help="arena to play: a name from configs/maps, or a path to a map file")
+    ap.add_argument("--map", nargs="+", metavar="NAME", help="arena to play: a name from configs/maps, or a path to a map file. With several, each match is on the next one")
     ap.add_argument("--commanders", nargs="+", metavar="NAME", help="who commands the bots: one for both teams, or red's and then blue's. A name, random, scripted, learned or none")
     args = ap.parse_args()
     if args.commanders and len(args.commanders) > 2:
         ap.error("there are only two teams to command")
+    arenas = [arena_file(name) for name in args.map or ()]
     try:
-        asyncio.run(main_async(args))
+        if len(arenas) < 2:
+            asyncio.run(main_async(args, *arenas))
+            return
+        LaserTagServer.built_arenas = {}  # each is only built once
+        for arena in itertools.cycle(arenas):
+            print(f"[match] on to {Path(arena).stem}")
+            if asyncio.run(main_async(args, arena, only=False)):
+                return
+            gc.unfreeze()  # let go of the last match
     except KeyboardInterrupt:
         pass
 
