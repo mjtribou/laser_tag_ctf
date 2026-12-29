@@ -224,6 +224,7 @@ def test_a_league_goes_on_with_the_commanders_of_another(tmp_path):
     assert [x.name for x in new.state.learners] == ["Viper", "Mantis", "Phalanx", "Mirage"] and "Viper-old" in {p["name"] for p in new.state.past}
     with Crew(2, kind=None) as crew:
         new.round(crew)
+        new.learn()
     log = [json.loads(line) for line in (tmp_path / "new" / "updates.jsonl").read_text().splitlines()]
     assert log and {"timed", "watching", "fire_hold"} <= set(log[0]["finer"])
     again = League(tmp_path / "new", Plan(), Recipe(), kind="spots")

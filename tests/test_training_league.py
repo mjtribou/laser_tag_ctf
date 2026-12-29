@@ -1,6 +1,7 @@
 """The league: who plays whom, what is kept, and that it goes on where it stopped."""
 import json
 import random
+import time
 from collections import Counter
 
 import pytest
@@ -12,7 +13,7 @@ from training.ratings import rate, table
 from training.rollout import Player, play
 
 torch = pytest.importorskip("torch")
-from training.league import League, Plan, State  # noqa: E402
+from training.league import League, Lessons, Plan, State  # noqa: E402
 from training.learn import Recipe  # noqa: E402
 from training.rewards import ROUND_STYLES, STYLES  # noqa: E402
 from training.tournament import schedule  # noqa: E402
@@ -24,11 +25,16 @@ class HereAndNow:
     def __init__(self, seconds=6.0, arena="trench"):
         self.seconds, self.arena, self.games = seconds, arena, []
 
-    def play(self, games):
+    def look_again(self):
+        pass
+
+    def play(self, games, ready=lambda g: g):
         from dataclasses import replace
 
         for g in games:
-            g = replace(g, setup=replace(g.setup, arena=self.arena, seconds=self.seconds, per_team=2))
+            while (now := ready(g)) is None:
+                time.sleep(0.01)
+            g = replace(now, setup=replace(g.setup, arena=self.arena, seconds=self.seconds, per_team=2))
             self.games.append(g)
             yield play(g)
 
@@ -116,10 +122,15 @@ def league(tmp_path):
 def test_from_school_to_the_league_and_back_after_a_stop(league):
     crew = HereAndNow()
     league.round(crew)
+    assert league.state.learners[0].updates == 0  # that comes while the next round is played
+    league.learn()
     assert [x.name for x in league.state.learners] == ["Rookie"] and league.state.learners[0].updates == 1
+    league.learn()
+    assert league.state.learners[0].updates == 1  # once is enough
     league.graduate()
     assert [x.name for x in league.state.learners] == list(STYLES) and [p["name"] for p in league.state.past] == ["Rookie-1"]
     league.round(crew)
+    league.learn()
     assert all(x.updates == 1 for x in league.state.learners)
 
     again = League(league.folder, league.plan, league.recipe, seed=1)
@@ -128,6 +139,7 @@ def test_from_school_to_the_league_and_back_after_a_stop(league):
         assert all((again.nets[name].weights()[k] == v).all() for k, v in net.weights().items())
         assert again.optimisers[name].state_dict()["state"][0]["step"] == league.optimisers[name].state_dict()["state"][0]["step"]
     again.round(crew)
+    again.learn()
     assert again.state.round == 3
     entries = list(journal.read(league.folder / "matches.jsonl"))
     assert len(entries) == 12 and {e["round"] for e in entries} == {1, 2, 3}
@@ -135,6 +147,24 @@ def test_from_school_to_the_league_and_back_after_a_stop(league):
     assert len(updates) == 9 and {"reward", "style", "openness", "explained", "habits"} <= set(updates[0])
     again.report()
     assert "Hammer" in json.loads((league.folder / "ratings.json").read_text()) or entries
+
+
+def test_nobody_plays_before_they_have_learned_from_the_last_round(league):
+    league.graduate()
+    league.round(HereAndNow(4.0))
+    crew = HereAndNow(4.0)
+    league.round(crew)
+    latest = {x.name: x.file for x in league.state.learners}
+    met = [p for g in crew.games for p in (g.red, g.blue) if p.name in latest]
+    assert met and all(p.file == latest[p.name] and p.file.endswith("-0001.npz") for p in met)
+    assert {u["round"] for u in journal.read(league.folder / "updates.jsonl")} == {1}
+
+
+def test_an_error_while_learning_is_not_lost(league, monkeypatch):
+    league.round(HereAndNow(4.0))
+    monkeypatch.setattr(league, "_teach", lambda *_: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        league.round(HereAndNow(4.0))
 
 
 def test_tough_opponents_come_up_more_often(league):
@@ -160,11 +190,12 @@ def test_a_copy_is_kept_when_it_beats_the_last_one(league):
     viper.updates = 10
     traces = [play(g).traces for g in [next(iter(league.draw()))]]
     trace = next(iter(traces[0].values()))
-    league._teach(viper, [trace], [])
+    lessons = lambda: Lessons(1, {"Viper": [trace]}, [], {"Viper": 1.0})  # noqa: E731
+    league._teach(viper, lessons())
     assert viper.frozen == 1  # no better than its last copy
     for _ in range(40):
         league._note("Viper", "Viper-1", 1.0)
-    league._teach(viper, [trace], [])
+    league._teach(viper, lessons())
     assert viper.frozen == 2 and State.read  # and now it is
 
 
@@ -172,8 +203,10 @@ def test_the_report_is_one_page_with_everything_in_it(league):
     from training import report
 
     league.round(HereAndNow(4.0))
+    league.learn()
     league.graduate()
     league.round(HereAndNow(4.0))
+    league.learn()
     page = report.write(league.folder, league.folder / "report.html").read_text()
     data = report.collect(league.folder)
     assert "/*DATA*/null" not in page and "://" not in page.replace("http://www.w3.org/2000/svg", "")
@@ -210,6 +243,7 @@ def test_a_league_for_rounds(tmp_path):
     league = League(tmp_path / "run", Plan(matches=4), Recipe(rounds=1, size=64), seed=1, kind="rounds")
     league.begin(None)
     league.round(crew)
+    league.learn()
     league.graduate()
     assert [x.name for x in league.state.learners] == list(ROUND_STYLES)
     again = League(league.folder, league.plan, league.recipe, seed=1)  # the kind of game is written down
