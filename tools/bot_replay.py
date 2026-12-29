@@ -149,7 +149,7 @@ class Recorder:
                            [round(float(v), 1) for v in ground.look_out(team, o, 0)[:2]] if o.job is Job.GO and o.watch >= 0 else None]
         known = [[e.pid, *(round(float(v), 1) for v in ground.seen_by(team, *e.spot)[:2]), round(e.seen_ago, 1)] for e in s.known_enemies(12.0)]
         self.commanders.setdefault(team, self._introduce(commander))["decisions"].append({
-            "f": self.frames, "fresh": d.fresh, "orders": told, "changed": list(d.changed), "known": known,
+            "f": self.frames, "fresh": d.fresh, "why": list(self.server.commander_desk.why[team]), "orders": told, "changed": list(d.changed), "known": known,
             "facts": [[f.group, f.text, round(f.weight, 2)] for f in d.facts],
             **({"value": round(d.value, 2)} if d.value is not None and told else {}), **({"weights": d.weights} if d.weights else {}),
         })

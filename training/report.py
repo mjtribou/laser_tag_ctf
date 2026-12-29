@@ -15,7 +15,7 @@ import time
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -94,7 +94,7 @@ def collect(folder: Path, recent: int = RECENT) -> Dict[str, Any]:
     ranked = sorted(ratings, key=lambda n: -ratings[n].rating)
     lines: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     for u in updates:
-        lines[u["learner"]].append({k: u.get(k) for k in ("hours", "update", "scripted", "last_copy", "reward", "style", "openness", "change", "explained", "habits")})
+        lines[u["learner"]].append({k: u.get(k) for k in ("hours", "update", "scripted", "last_copy", "reward", "style", "openness", "change", "explained", "new_orders", "habits")})
     return {
         "name": folder.name, "made": time.time(), "kind": "rounds" if rounds else "classic", "scripted": {n: p.about for n, p in scripted.items()},
         "played": (folder / "updates.jsonl").stat().st_mtime if updates else time.time(), "school": hours.get(max(school) + 1) if school else None,
@@ -117,12 +117,13 @@ def _put(file: Path, text: str) -> None:
     partial.replace(file)
 
 
-def write(folder: Path, out: Path, recent: int = RECENT, live: Optional[Dict[str, Any]] = None) -> Path:
+def write(folder: Path, out: Path, recent: int = RECENT, live: Optional[Dict[str, Any]] = None, marks: Sequence[Tuple[Any, str]] = ()) -> Path:
     """Make the page. If it is ``live``, its numbers also go into a file beside it, with what else is known."""
     page = (Path(__file__).with_name("report.html")).read_text(encoding="utf-8")
     numbers = collect(folder, recent)
     if live is not None:
         numbers["live"] = {**live, "file": out.with_suffix(".json").name}
+    numbers["marks"] = [[float(hours), text] for hours, text in marks]
     data = json.dumps(numbers, separators=(",", ":"))
     out.parent.mkdir(parents=True, exist_ok=True)
     if live is not None:
@@ -139,6 +140,7 @@ def main() -> None:
     parser.add_argument("--every", type=float, help="make it again after so many seconds, for as long as this runs")
     parser.add_argument("--before", help="a command to run each time first, for example to fetch the run from another computer")
     parser.add_argument("--ends", help="when the run should be over, for the page to show, as in 2026-05-31T18:30")
+    parser.add_argument("--mark", nargs=2, action="append", default=[], metavar=("HOURS", "TEXT"), help="something that changed during the run, for the page to show")
     args = parser.parse_args()
     folder = Path(args.run) if Path(args.run).is_dir() else journal.RUNS / args.run
     out = args.out or folder / "report.html"
@@ -147,7 +149,7 @@ def main() -> None:
         if args.before:
             subprocess.run(args.before, shell=True, timeout=300)
         try:
-            print(write(folder, out, args.recent, live), flush=True)
+            print(write(folder, out, args.recent, live, args.mark), flush=True)
         except Exception as error:
             if not args.every:
                 raise

@@ -227,6 +227,7 @@ function line(c, team) {  // how well the commander thinks it is going, through 
   const now = add('line', { y1: 0, y2: 34, stroke: '#fff', 'vector-effect': 'non-scaling-stroke' }); svg.move = () => { const x = 200 * at / last; now.setAttribute('x1', x); now.setAttribute('x2', x); };
   svg.style.cursor = 'pointer'; svg.onclick = e => { const r = svg.getBoundingClientRect(); at = last * (e.clientX - r.left) / r.width; refresh(); }; return svg;
 }
+const WHY = { flag: 'a flag changed hands', out: 'a robot was eliminated', enemy: 'found an enemy it had lost' };
 let cards = [];
 function fillMinds() {
   const box = $('minds'); box.replaceChildren(); cards = minds().map(([team, c]) => {
@@ -246,6 +247,7 @@ function showMinds() {
     if (!d.weights && !k.c.version) { const said = k.c.plans.findLast(p => p[0] <= d.f + 1)?.[1]; if (said) say(`Plan: ${said}`); }  // scripted ones say so themselves
     if (d.fresh) say('A new round: first orders', 'dim');
     else {
+      if (d.why) say(d.why.length ? `Decided at once: ${d.why.map(w => WHY[w]).join(', ')}` : 'Decided as it was time to', 'dim');
       const top = cause(d), asked = !!d.weights;
       for (const [, text, weight] of [...d.facts].sort((a, b) => b[2] - a[2])) say(asked ? `${text[0].toUpperCase() + text.slice(1)}: changes ${percent(weight)} of its orders` : text[0].toUpperCase() + text.slice(1), weight >= STRONG ? 'why' : '');
       if (!d.changed.length) say('Sticks to its orders', 'dim');

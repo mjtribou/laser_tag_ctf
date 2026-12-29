@@ -113,6 +113,7 @@ def test_finding_an_enemy_again_is_news_but_seeing_one_all_the_time_is_not():
     forget_all_enemies()
     try:
         assert soon(100.0) and not soon(100.1) and not soon(102.0) and not soon(103.0, seen=False)
+        assert desk._news == {0: ["enemy"], 1: []}
         assert not soon(102.0 + LOST - 0.1) and not soon(110.0, seen=False)
         assert soon(110.0 + LOST)
         desk.new_round()

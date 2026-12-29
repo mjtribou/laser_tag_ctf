@@ -216,6 +216,8 @@ def test_the_report_is_one_page_with_everything_in_it(league):
     out = report.write(league.folder, league.folder / "live.html", live={"every": 60.0, "ends": None})
     assert json.loads((league.folder / "live.json").read_text())["live"] == {"every": 60.0, "ends": None, "file": "live.json"}
     assert '"file":"live.json"' in out.read_text()
+    marked = report.write(league.folder, league.folder / "marked.html", marks=[["0.5", "new rules"]]).read_text()
+    assert '"marks":[[0.5,"new rules"]]' in marked and all("new_orders" in u for us in data["lines"].values() for u in us)
 
 
 def test_the_report_shows_rounds_won_through_time():
