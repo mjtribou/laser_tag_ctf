@@ -67,6 +67,8 @@ class Snapshot(
     val rounds: Rounds?,
     /** Null while you cannot move: when you are out, or a round is about to start. */
     val you: OwnState?,
+    /** What the commander would have you do, if there is one. */
+    val hint: Hint? = null,
 ) {
     private val byPid = players.associateBy { it.pid }
     fun player(pid: Int?): PlayerState? = byPid[pid]
@@ -99,6 +101,7 @@ class Snapshot(
             restartIn = m["match_restart_in"] as? Double,
             rounds = m["rounds"].asMap().takeIf { it.isNotEmpty() }?.let(::rounds),
             you = m["you"].asMap().takeIf { it.isNotEmpty() }?.let(::own),
+            hint = m["hint"].asMap().takeIf { it.isNotEmpty() }?.let(Hint::parse),
         )
 
         private fun Map<String, Any?>.xyz() = Vec(num("x"), num("y"), num("z"))

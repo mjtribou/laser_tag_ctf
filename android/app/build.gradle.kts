@@ -11,7 +11,8 @@ val gameRoot = (findProperty("laserTag.game") as String?)?.let { file(it) } ?: r
 val local = Properties().apply {
     rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
 }
-val server = (findProperty("laserTag.server") as String?) ?: local.getProperty("laserTag.server") ?: ""
+// If it has moved, laserTag.formerServer=OLD_ADDRESS moves those along who never chose another.
+fun address(name: String) = ((findProperty(name) as String?) ?: local.getProperty(name) ?: "").replace(Regex("[^\\w.:-]"), "")
 
 // The arenas, models and textures come straight from the game, so that they are never out of step with it.
 abstract class CopyGameFiles : DefaultTask() {
@@ -45,9 +46,10 @@ android {
         applicationId = "ctf.lasertag.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2"
-        buildConfigField("String", "SERVER", "\"${server.replace(Regex("[^\\w.:-]"), "")}\"")
+        versionCode = 4
+        versionName = "1.3"
+        buildConfigField("String", "SERVER", "\"${address("laserTag.server")}\"")
+        buildConfigField("String", "FORMER_SERVER", "\"${address("laserTag.formerServer")}\"")
     }
     buildFeatures { buildConfig = true }
     buildTypes {

@@ -11,7 +11,7 @@ cd android
 ```
 The app is then in `app/build/outputs/apk/release/app-release.apk`.
 
-- To have your server filled in from the start, put `laserTag.server=ADDRESS:PORT` in `android/local.properties`. Git ignores that file.
+- To have your server filled in from the start, put `laserTag.server=ADDRESS:PORT` in `android/local.properties`. Git ignores that file. When the server moves, add `laserTag.formerServer=OLD_ADDRESS:PORT`, and everyone who has never entered another address moves along.
 - The app is signed with the debug key of the computer that builds it. Keep building on the same computer, or Android will refuse the update until you remove the old app.
 - **The arenas are part of the app.** Build and install it again after changing anything in `configs/maps`.
 
@@ -31,6 +31,8 @@ Copy the APK to the phone and open it there. Android asks once whether that app 
 | Menu | Top left, or go back | Start |
 
 A tap fires one shot at what was in the crosshair when your finger came down, also while other fingers move and aim. It has to be shorter than 0.2 seconds and hardly move, or it is a slide. **Tap to fire** and **Show fire buttons** in the settings turn either way of firing off, though the buttons stay if you turn tapping off. While you are out of a round, a tap goes on to the next teammate.
+
+In a round, the commander of your team may show what it would have you do: a line at the top, and a marker where to go with the metres to it, or an arrow if you have to turn. The pictures are a flag to take, a shield for a teammate to escort, a crosshair to hunt, an eye for a place to hold and an arrow for where to bring the flag. Beside the text, a grenade means to throw one ahead first, two arrows down to stay low and wait, and a clock when to be there. Once you are there, an eye marks what to watch. You may ignore all of it, or turn off **Commander hints** in the settings.
 
 If you leave the app for more than a few seconds it leaves the match, and joins again when you return. If the game stutters, set Graphics to Fast.
 

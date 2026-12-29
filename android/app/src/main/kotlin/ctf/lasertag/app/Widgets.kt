@@ -84,6 +84,7 @@ fun Context.playSettings(s: Settings): List<View> {
         tick("Tap to fire", s.tapFire) { s.tapFire = it; see() },
         show,
         left,
+        tick("Commander hints", s.hints) { s.hints = it },
         tick("Vibrate", s.vibrate) { s.vibrate = it },
         tick("Show frame rate and ping", s.showRate) { s.showRate = it },
     )

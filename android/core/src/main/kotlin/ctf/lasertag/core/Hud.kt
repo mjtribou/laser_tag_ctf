@@ -17,6 +17,8 @@ data class HudState(
     /** How much of a capture is done, from 0 to 1. */
     val capturing: Float? = null,
     val hint: String = "",
+    /** What the commander would have you do. */
+    val orders: HintLine? = null,
     val alive: Boolean = true,
     val ammo: Int = 0,
     val magazine: Int = 1,

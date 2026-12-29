@@ -78,6 +78,9 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
     private val mover = PlayerMover(arena.blocks, rules)
     val predictor = Predictor(mover, ArenaFeatures(arena, mover.height))
     val watching = Watching()
+    /** The commander's hints, and whether you want them. */
+    val guide = Guide()
+    var hints = true
 
     var yaw = 0.0
         private set
@@ -162,6 +165,7 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
             pulled.clear()
             session.send(message)
         }
+        followHints(now, dt)
         showEvents()
         readFeeds(now)
         if (alive) taggedBy = null
@@ -182,6 +186,15 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
         nextGrenadeAt = if (state.grenadeIn > 0.0) latest.time + state.grenadeIn - timeline.serverTime(0.0) else 0.0
         // By our clock, this is when the server will be done or a little later.
         if (state.reload > 0.0) reloadUntil = latest.time + state.reload - timeline.serverTime(0.0)
+    }
+
+    private fun followHints(now: Double, dt: Double) {
+        val newest = timeline.latest!!
+        val at = me
+        // Not a moment longer than you are in the round.
+        if (!hints || !alive || at == null || newest.matchOver || newest.player(pid)?.alive != true) { guide.stop(); return }
+        guide.hear(newest.hint, newest.time - timeline.serverTime(0.0), now)
+        guide.update(dt, at, 0.5 * rules.height)
     }
 
     /** Remembers when you were pulled back, to tell the server for its log. */
@@ -335,11 +348,13 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
         val s = view?.after ?: return HudState(team = team, ammo = ammo, magazine = rules.magazine)
         val watched = s.player(watching.pid)
         val left = reloadUntil - now
+        val orders = guide.line(now)
         return matchHud(now, s, team).copy(
             hint = when {
                 watched != null -> "Watching ${watched.name}. Tap for the next"
                 !alive && taggedBy != null -> "Tagged by $taggedBy"
                 !alive && s.rounds != null && s.rounds.phase == "live" -> "You are out until the next round"
+                orders?.icon == Hint.Icon.POINT -> ""  // the commander says the same
                 alive && s.flags.any { it.carriedBy == pid } -> when (arena.capturePoints.size) {
                     0 -> "You have the flag! Take it to your base"
                     1 -> "You have the flag! Take it to the capture point"
@@ -348,7 +363,7 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
                 arenaSeemsWrong -> "This app's copy of the arena may be out of date"
                 else -> ""
             },
-            alive = alive, ammo = ammo, magazine = rules.magazine,
+            orders = orders, alive = alive, ammo = ammo, magazine = rules.magazine,
             reloading = if (alive && left > 0.0) (1.0 - left / rules.reloadSeconds).coerceIn(0.0, 1.0).toFloat() else null,
             grenade = grenadeSince?.let { min(1.0, (now - it) / rules.grenadeCharge).toFloat() },
             hasGrenade = hasGrenade,
