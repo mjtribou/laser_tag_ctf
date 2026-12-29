@@ -77,6 +77,9 @@ def improve(net: Net, optimiser: torch.optim.Optimizer, data: Dict[str, np.ndarr
     took over: only the best bots ever got the flag, and commanders got weaker.
     """
     gain = data["gain"]
+    # What new orders cost is known when they are given. Taken from the reward it would be the
+    # same on average, but next to the luck of winning and losing it takes too long to notice.
+    price = recipe.effort / (float(gain.std()) + 1e-6)
     data = {**data, "gain": (gain - gain.mean()) / (gain.std() + 1e-6)}
     log: Dict[str, list] = {k: [] for k in ("policy", "value_miss", "openness", "change", "clipped", "taste", "staffing")}
     done, device = 0, next(net.parameters()).device
@@ -92,9 +95,11 @@ def improve(net: Net, optimiser: torch.optim.Optimizer, data: Dict[str, np.ndarr
             miss = (values - b["returns"]).pow(2).mean()
             openness = (choice * bots).sum() / n
             liking = taste(outputs, b["is_bot"], style.likes, net.layout) if style else torch.zeros((), device=device)
+            fresh = outputs[..., net.layout.slices["keep"]].softmax(-1)[..., 0]
+            effort = price * (fresh * b["may_keep"] * bots).sum() / n
             staffed = staffing(outputs, b["is_bot"], b["mates"], net.layout)
             optimiser.zero_grad()
-            (policy + recipe.value * miss - recipe.openness * openness - recipe.taste * indulge * liking.clamp(max=style.plenty if style else 0.0)
+            (policy + effort + recipe.value * miss - recipe.openness * openness - recipe.taste * indulge * liking.clamp(max=style.plenty if style else 0.0)
              - recipe.staffing * staffed.clamp(max=WELL_STAFFED)).backward()
             torch.nn.utils.clip_grad_norm_(net.parameters(), 0.5)
             optimiser.step()

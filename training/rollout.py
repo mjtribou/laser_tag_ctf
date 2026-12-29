@@ -157,10 +157,8 @@ def _record(commander, trace: Trace) -> None:
     commander.note = note
 
 
-def pack(traces: List[Trace], gamma: float = 0.99, smooth: float = 0.95, effort: float = 0.0) -> Dict[str, np.ndarray]:
+def pack(traces: List[Trace], gamma: float = 0.99, smooth: float = 0.95) -> Dict[str, np.ndarray]:
     """Put traces together for learning, padded to the largest team, with how much better than expected each decision went.
-
-    ``effort`` is what every new order costs, when winning a round is worth 1.
 
     What happens in one round has nothing to do with the orders of another.
     """
@@ -185,7 +183,7 @@ def pack(traces: List[Trace], gamma: float = 0.99, smooth: float = 0.95, effort:
     }
     gains, returns = [], []
     for t in traces:
-        reward = t.rewards + t.style - effort * np.array(t.sent or np.zeros(len(t.rewards)), np.float32)
+        reward = t.rewards + t.style
         values = np.array(t.values or np.zeros(len(reward)), np.float32)
         rounds = t.rounds or [0] * len(reward)
         last = [i + 1 == len(reward) or rounds[i] != rounds[i + 1] for i in range(len(reward))]

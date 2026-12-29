@@ -333,7 +333,7 @@ class League:
         traces, entries = lessons.traces.pop(learner.name, None), lessons.entries
         if not traces:
             return
-        log = improve(self.nets[learner.name], self.optimisers[learner.name], pack(traces, effort=self.recipe.effort), self.recipe, self.styles.get(learner.style), lessons.indulge[learner.name])
+        log = improve(self.nets[learner.name], self.optimisers[learner.name], pack(traces), self.recipe, self.styles.get(learner.style), lessons.indulge[learner.name])
         learner.updates += 1
         self._write(learner)
         habits = [e["habits"][side == "blue"] for e in entries for side in ("red", "blue") if e[side]["name"] == learner.name]
