@@ -112,7 +112,7 @@ Every player gets a hat in their team's colours: `ballcap`, `top_hat`, `headband
 Both take a `type` and a `skin`, and `any` leaves the choice to the game. Shapes and skins are made by `tools/make_hat_textures.py`; run it again after editing (it takes about 20 seconds).
 
 ### Commanders
-Each team of bots has a commander, who can give every bot a new order about every 2 seconds, at moments nobody can predict, and whenever the flag changes hands. Bots find their own way, look, aim and shoot. A commander only knows what its team has seen.
+Each team of bots has a commander, who can give every bot a new order about every 2 seconds, at moments nobody can predict, and whenever a flag changes hands or, in rounds, a robot is eliminated. Bots find their own way, look, aim and shoot. A commander only knows what its team has seen.
 
 | Commander | |
 |---|---|
