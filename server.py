@@ -21,7 +21,7 @@ from game.prediction import MoveQueue, own_state
 from game.rewind import SentUpdates
 from game.surface_nav import SurfaceNav
 from game.transform import wrap_pi, deg_to_rad, rad_to_deg, forward_vector, heading_forward_xy
-from game.bot_ai import Lookout, SimpleBotBrain, forget_all_enemies
+from game.bot_ai import Lookout, SimpleBotBrain, forget_all_enemies, report_enemy
 from game.bot_coordination import SquadCoordinator
 from game.bot_grenades import Grenade
 from game.bot_vision import lookout_spots, open_between
@@ -759,6 +759,8 @@ class LaserTagServer:
                     dx, dy, dz = pl.x - pos.x, pl.y - pos.y, pl.z - pos.z
                     dist = (dx*dx + dy*dy + dz*dz) ** 0.5
                     if dist <= radius and self._blast_reaches((pos.x, pos.y, pos.z), pl):
+                        if not self._blast(pid):
+                            continue
                         k = float(self.cfg["gameplay"].get("grenade_knockback", 3.0))
                         self._handle_player_death(pid, attacker=g["owner"], hit_point=(pl.x, pl.y, pl.z), shot_dir=(dx, dy, dz), cause="grenade", impulse_mult=k)
                         print(f'[grenade] kill gid={gid} victim={pid} by={g["owner"]}')
@@ -851,6 +853,9 @@ class LaserTagServer:
             if victim_pid is None:
                 continue
             attacker_pid = self.entity_to_pid.get(event.attacker_entity) if event.attacker_entity is not None else None
+            if not event.out:
+                self._feel_hit(victim_pid, attacker_pid)
+                continue
             self._handle_player_death(
                 victim_pid,
                 attacker=attacker_pid,
@@ -858,6 +863,22 @@ class LaserTagServer:
                 shot_dir=event.shot_dir,
                 cause=event.cause,
             )
+
+    def _feel_hit(self, victim_pid: int, attacker_pid: Optional[int]) -> None:
+        """Let a robot that can take more know where a shot came from."""
+        attacker = self.gs.players.get(attacker_pid)
+        if attacker is None:
+            return
+        report_enemy(self.gs.players[victim_pid].team, attacker, now())
+        brain = self.bot_brains.get(victim_pid)
+        if brain is not None:
+            brain.hit_from = ((attacker.x, attacker.y, attacker.z), now())
+
+    def _blast(self, pid: int) -> bool:
+        """Take off what a grenade costs, and return whether that was the last of it."""
+        health = self.ecs.get_component(self.pid_to_entity[pid], Health)
+        health.hp -= max(1, int(self.cfg["gameplay"].get("grenade_hits", health.max_hp)))
+        return health.hp <= 0
 
     def _handle_player_death(self, victim_pid: int, attacker: Optional[int] = None,
                              hit_point: Optional[Tuple[float,float,float]] = None,

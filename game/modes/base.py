@@ -130,7 +130,8 @@ class GameMode:
         )
 
     def create_health(self, team: int, is_bot: bool) -> Health:
-        return Health(hp=1, max_hp=1, alive=True, respawn_at=0.0)
+        hits = max(1, int(self.server.cfg.get("gameplay", {}).get("hits_to_tag", 1)))
+        return Health(hp=hits, max_hp=hits, alive=True, respawn_at=0.0)
 
     def create_player_stats(self) -> PlayerStats:
         return PlayerStats()

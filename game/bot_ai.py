@@ -295,6 +295,7 @@ AIM_TOLERANCE = math.radians(1.5)  # how far off a shot at a distant enemy may b
 MAX_TURN_STEP = 0.1  # seconds of turning at most in one go
 LOOK_AROUND = math.radians(40.0)  # either way, while standing guard
 WATCHING = math.radians(8.0)  # the same, for a bot that knows which way to look
+TURN_TO_HIT = 1.5  # seconds after being hit, without an enemy in view, spent looking where that came from
 AMBUSH_RANGE = 14.0  # metres; how close enemies may come before an ambush opens fire
 SPOTTED = math.radians(8.0)  # an ambush is over once an enemy in sight faces it this closely
 FAR_AWAY = 60.0  # metres; it takes twice as long to notice someone there
@@ -526,6 +527,7 @@ class AStarBotBrain:
         self._steady = False
         self._glance = random.uniform(0.0, 2.0 * math.pi)
         self.order: Optional[Order] = None  # from the team's commander; without one, bots choose for themselves
+        self.hit_from: Optional[Tuple[Tuple[float, float, float], float]] = None  # where a shot came from that did not take it out, and when
         self._told = ""  # the order in words
         self._order_turn = 0  # among bots with the same order
         self._ground: Optional[Ground] = None
@@ -1403,6 +1405,8 @@ class AStarBotBrain:
             inputs["crouch"] = False
             self._aim_point = (self._micro_target[0], self._micro_target[1], eye_of(me)[2])
             self._aim_rate = self._turn_rate_engaged
+        elif self.hit_from is not None and now - self.hit_from[1] < TURN_TO_HIT:
+            self._aim_point, self._aim_rate = self.hit_from[0], self._turn_rate_engaged
         elif decision.focus is not None:
             self._aim_point = tuple(decision.focus)
             self._may_fire = self._covers(me, decision)
