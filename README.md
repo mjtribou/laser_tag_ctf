@@ -65,7 +65,7 @@ Key sections in `configs/defaults.json`:
 - `ragdoll`, `laser_visual`: tweak knockback, beam rendering
 
 ### Arenas
-Start the server with `python server.py --map skyline` to choose one. Players' games load the same arena by themselves.
+Start the server with `python server.py --map skyline` to choose one. Players' games load the same arena by themselves. Add `--commanders learned` to have only trained commanders lead the bots, or `--commanders Viper Comet` to pick red's and blue's.
 
 | Arena | |
 |---|---|
