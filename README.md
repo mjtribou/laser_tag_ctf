@@ -150,7 +150,11 @@ python -m training.skill_use training/runs/first            # do they allow for 
 - A trained network placed in `configs/commanders/NAME.npz` can be chosen by name, or by `learned` or `random`.
 
 ### Watching bots
-`python tools/bot_replay.py` plays a bot match without the game client and adds a top-down replay to `replays/`. Open `replays/index.html` in a browser, on a computer or a phone, and pick a replay from the list. Play, pause and scrub, and pick a bot to see its job, path, field of view, who it can see and the options it weighed up. Useful options:
+`python tools/bot_replay.py` plays a bot match without the game client and adds a top-down replay to `replays/`. Open `replays/index.html` in a browser, on a computer or a phone, and pick a replay from the list. Play, pause and scrub, and pick a bot to see its job, path, field of view, who it can see and the options it weighed up.
+
+In rounds, the panel beside the map also shows what each commander ordered at every decision, what had just happened, and how much of its orders that changed. For a learned commander that is not a guess: it is asked what it would have ordered if the thing had not happened (`training/insight.py`). `python -m training.triggers training/runs/NAME --out replays/triggers_3.js` measures the same over hundreds of matches, for the table of what they react to; the number is the version of the commanders' layout.
+
+Useful options:
 - `--all`: record every arena and scenario
 - `--scenario escort_home`: play a set-up situation from `configs/scenarios/` instead of a full match. Copy one of those files to make your own
 - `--red Hammer --blue Spider`: choose the commanders
