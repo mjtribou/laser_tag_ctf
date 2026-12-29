@@ -21,7 +21,7 @@ from game.prediction import MoveQueue, own_state
 from game.rewind import SentUpdates
 from game.surface_nav import SurfaceNav
 from game.transform import wrap_pi, deg_to_rad, rad_to_deg, forward_vector, heading_forward_xy
-from game.bot_ai import SimpleBotBrain, forget_all_enemies
+from game.bot_ai import Lookout, SimpleBotBrain, forget_all_enemies
 from game.bot_coordination import SquadCoordinator
 from game.bot_grenades import Grenade
 from game.bot_vision import lookout_spots, open_between
@@ -234,6 +234,9 @@ class LaserTagServer:
         self.commander_desk: Optional[CommanderDesk] = None  # the mode is first
         self.game_mode.setup()
         bot_cfg = server_cfg.get("bot", {})
+        self.lookouts: Dict[int, Optional[Lookout]] = {}  # for people, by pid
+        self.people_see: Dict[int, int] = {}  # how many enemies
+        self._next_look = 0.0
         self.commander_desk = CommanderDesk(self, bot_cfg.get("commanders") if self.game_mode.uses_commanders else None)
 
     def _create_game_mode(self, server_cfg: Dict[str, Any]) -> GameMode:
@@ -1223,7 +1226,7 @@ class LaserTagServer:
             bot_debug = {"bot_debug": s.pop("bot_debug", {})}
             shared = json.dumps(s)
             for pid, w in list(self.clients.items()):
-                extra = {"you": self.own_state(pid), **(bot_debug if w in self._bot_debug_viewers else {})}
+                extra = {"you": self.own_state(pid), "hint": self.commander_desk.adviser.tell(pid, s["time"]), **(bot_debug if w in self._bot_debug_viewers else {})}
                 if self._send_update(w, shared, extra, s["time"]):
                     self._note_link(pid, w)
                 else:
@@ -1255,10 +1258,26 @@ class LaserTagServer:
                 for name in free[:per_team - len(members)]:
                     self.add_player(name=name, is_bot=True, team=team)
 
+    def _look_for_people(self, tnow: float) -> None:
+        """Let teams know whom the people in them can see, ten times a second, as with bots."""
+        if tnow < self._next_look or self._voxel_query is None:
+            return
+        self._next_look = tnow + 0.1
+        people = [p for pid, p in self.gs.players.items() if pid not in self.bot_brains]
+        self.lookouts = {p.pid: self.lookouts.get(p.pid) for p in people}
+        self.people_see = {}
+        for p in people:
+            eyes = self.lookouts[p.pid]
+            if eyes is None or eyes.team != p.team:
+                fov = self.cfg["server"].get("bot", {}).get("fov_deg", (90.0, 60.0))
+                eyes = self.lookouts[p.pid] = Lookout(p.team, partial(open_between, self._voxel_query.solid, self._voxel_query.cube), fov)
+            self.people_see[p.pid] = eyes.look(p, self.gs.players.values(), tnow)
+
     def _update_bots(self):
         THINK_HZ = 10.0
         THINK_DT = 1.0 / THINK_HZ
         tnow = now()
+        self._look_for_people(tnow)
         self.commander_desk.update(tnow)
 
         team_to_bots: Dict[int, List[int]] = {}
