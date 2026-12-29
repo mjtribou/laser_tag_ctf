@@ -20,7 +20,7 @@ fun main(all: Array<String>) {
     val maps = File(System.getProperty("game")).resolve("configs/maps")
     val tapping = args.getOrNull(3) == "tap"
     var tap: Aim? = null; var nextTap = 0.0; var tapped = 0
-    val client = GameClient(host, port.toInt(), Visit("Headless", note = ::println)) { name -> maps.resolve("$name.json").takeIf { it.exists() }?.let { Arena.parse(it.readText(), name) } }
+    val client = GameClient(host, port.toInt(), Visit("Headless", note = ::println)) { (name) -> maps.resolve("$name.json").takeIf { it.exists() }?.let { Arena.parse(it.readText(), name) } }
     client.start()
     val controls = Controls(); val random = Random(3)
     var session: Session? = null; var game: Game? = null
@@ -138,7 +138,7 @@ private class Recording(private val file: File) {
 
 private fun watch(host: String, port: Int, length: Double, recording: Recording?) {
     val maps = File(System.getProperty("game")).resolve("configs/maps")
-    val client = GameClient(host, port, Visit("Headless", watch = true, note = ::println)) { name -> maps.resolve("$name.json").takeIf { it.exists() }?.let { Arena.parse(it.readText(), name) } }
+    val client = GameClient(host, port, Visit("Headless", watch = true, note = ::println)) { (name) -> maps.resolve("$name.json").takeIf { it.exists() }?.let { Arena.parse(it.readText(), name) } }
     client.start()
     val controls = Controls(); val watch = WatchControls(); val random = Random(3)
     var session: Session? = null; var on: Spectator? = null

@@ -400,13 +400,13 @@ VISOR = "Cube.001"
 VISOR_CENTRE_Y = -0.08
 
 
-def paint_atlas(charts: Dict[str, Chart]) -> Dict[str, Image.Image]:
+def paint_atlas(charts: Dict[str, Chart], size: int = SIZE) -> Dict[str, Image.Image]:
     sheets = {
-        "base": np.zeros((SIZE, SIZE, 3)),
-        "team": np.zeros((SIZE, SIZE)),
-        "normal": np.zeros((SIZE, SIZE, 3)) + (0.5, 0.5, 1.0),
-        "rough": np.zeros((SIZE, SIZE, 3)) + (1.0, 0.6, 0.0),
-        "glow": np.zeros((SIZE, SIZE)),
+        "base": np.zeros((size, size, 3)),
+        "team": np.zeros((size, size)),
+        "normal": np.zeros((size, size, 3)) + (0.5, 0.5, 1.0),
+        "rough": np.zeros((size, size, 3)) + (1.0, 0.6, 0.0),
+        "glow": np.zeros((size, size)),
     }
     for index, chart in enumerate(charts.values()):
         px, py, w, h = chart.rect
@@ -437,7 +437,7 @@ def paint_atlas(charts: Dict[str, Chart]) -> Dict[str, Image.Image]:
 
 
 # ---------- Geometry ----------
-def place(chart: Chart, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+def place(chart: Chart, x: np.ndarray, y: np.ndarray, size: int = SIZE) -> np.ndarray:
     """Map chart coordinates (turns or metres across, metres up) to atlas coordinates."""
     px, py, w, h = chart.rect
     low, high = chart.span
@@ -445,7 +445,7 @@ def place(chart: Chart, x: np.ndarray, y: np.ndarray) -> np.ndarray:
     up = (y - low) / (high - low)
     edge = 1.0
     return np.stack(
-        [(px + np.clip(across * w, edge, w - edge)) / SIZE, (py + np.clip((1 - up) * h, edge, h - edge)) / SIZE], axis=1
+        [(px + np.clip(across * w, edge, w - edge)) / size, (py + np.clip((1 - up) * h, edge, h - edge)) / size], axis=1
     )
 
 
@@ -584,9 +584,9 @@ def build_model() -> bytes:
     return pack_glb("tools/make_robot_textures.py", "Robot", scene, meshes)
 
 
-def save_sheets(prefix: str, charts: Dict[str, Chart]) -> None:
+def save_sheets(prefix: str, charts: Dict[str, Chart], size: int = SIZE) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    for name, sheet in paint_atlas(charts).items():
+    for name, sheet in paint_atlas(charts, size).items():
         path = OUT / f"{prefix}_{name}.jpg"
         sheet.save(path, quality=92, subsampling=0)
         print(f"{path.relative_to(ROOT)}: {path.stat().st_size // 1024} KB")

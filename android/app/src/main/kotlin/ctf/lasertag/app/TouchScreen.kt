@@ -632,10 +632,10 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         val wide = min(dp(680f), right - left - dp(120f)); val from = width / 2f - wide / 2
         val teams = listOf(RED, BLUE).map { t -> players.filter { it.team == t }.sortedByDescending { it.tags } }
         val rows = teams.maxOf { it.size }.coerceAtLeast(1)
-        val line = min(dp(24f), (bottom - top - dp(110f)) / (rows + 2)); val y0 = top + dp(58f)
+        val line = min(dp(24f), (bottom - top - dp(110f)) / (rows + 2.3f)); val y0 = top + dp(58f)
         paint.style = Paint.Style.FILL
         paint.color = Color.argb(205, 10, 10, 28)
-        box.set(from - dp(12f), y0, from + wide + dp(12f), y0 + line * (rows + 2) + dp(10f))
+        box.set(from - dp(12f), y0, from + wide + dp(12f), y0 + line * (rows + 2.3f) + dp(10f))
         c.drawRoundRect(box, dp(10f), dp(10f), paint)
         val me = client?.session?.pid
         for ((t, team) in teams.withIndex()) {
@@ -643,8 +643,10 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
             val columns = listOf("Tags" to 0.52f, "Outs" to 0.66f, "Caps" to 0.8f, "Ping" to 0.95f)
             write(c, if (t == RED) "RED  ${hud.score[RED]}" else "BLUE  ${hud.score[BLUE]}", x, y0 + line, 15f, color(t), Paint.Align.LEFT)
             for ((name, at) in columns) write(c, name, x + w * at, y0 + line, 10f, Color.LTGRAY, heavy = false)
+            // Below the score, who leads them.
+            hud.commanders[t]?.let { write(c, "Commander $it", x, y0 + line * 2, 13f, Color.WHITE, Paint.Align.LEFT) }
             for ((i, p) in team.withIndex()) {
-                val y = y0 + line * (i + 2)
+                val y = y0 + line * (i + 3)
                 if (p.pid == me) {
                     paint.color = Color.argb(60, 255, 255, 255)
                     c.drawRect(x - dp(4f), y - line * 0.72f, x + w + dp(4f), y + line * 0.28f, paint)

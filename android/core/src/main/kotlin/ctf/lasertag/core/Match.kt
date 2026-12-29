@@ -23,6 +23,10 @@ abstract class Match(protected val session: Session, val timeline: Timeline = Ti
     var players: List<ShownPlayer> = emptyList()
         protected set
 
+    /** The commander's hints for you or whom you watch, and whether you want them. */
+    val guide = Guide()
+    var hints = true
+
     // What happened since the last frame, for the screen to show.
     val shots = ArrayList<Shot>()
     val explosions = ArrayList<Vec>()
@@ -138,6 +142,18 @@ abstract class Match(protected val session: Session, val timeline: Timeline = Ti
         for (n in shown.news) newsFeed.add(now, listOf(n.time, n.actor, n.event)) { Words.news(n, arena.capturePoints.size, teamOf) }
     }
 
+    /** Shows the [hint] for someone who appears [at] a place, for as long as they are in the round. */
+    protected fun follow(hint: Hint?, who: Int?, at: Vec?, now: Double, dt: Double) {
+        val newest = timeline.latest
+        if (!hints || at == null || newest == null || newest.matchOver || newest.player(who)?.alive != true) { guide.stop(); return }
+        guide.hear(hint, newest.time - timeline.serverTime(0.0), now)
+        guide.update(dt, at, 0.5 * rules.height)
+    }
+
+    /** The same for someone you watch. */
+    protected fun followOther(who: Int?, now: Double, dt: Double) =
+        follow(timeline.latest?.hints?.get(who), who, players.firstOrNull { it.state.pid == who }?.at, now, dt)
+
     /** Called once for everyone who is tagged out. */
     protected open fun tagged(t: Tag) {}
 
@@ -146,7 +162,7 @@ abstract class Match(protected val session: Session, val timeline: Timeline = Ti
         val (banner, bannerTeam) = Words.banner(s, arena.capturePoints.size)
         val (timer, below, hurry) = Words.clock(s)
         return HudState(
-            team = team, score = s.rounds?.wins ?: s.captures, timer = timer, hurry = hurry, below = below,
+            team = team, score = s.rounds?.wins ?: s.captures, commanders = s.commanders, timer = timer, hurry = hurry, below = below,
             banner = banner, bannerTeam = bannerTeam,
             capturing = s.rounds?.capture?.let { (1.0 - it.seconds / maxOf(0.1, it.of)).coerceIn(0.0, 1.0).toFloat() },
             tags = tagFeed.shown(now), news = newsFeed.shown(now),

@@ -142,6 +142,7 @@ uniform sampler2D uBase;    // colour, and how much of the team's colour to mix 
 uniform sampler2D uDetail;  // normal x and y, roughness, metal
 uniform sampler2D uGlow;
 uniform vec3 uTeam;
+uniform float uShine;  // of what glows
 uniform float uFlash;
 uniform float uAlpha;
 in vec2 vTexture;
@@ -158,7 +159,7 @@ void main() {
         n = normalize(t * bump.x + cross(n, t) * vTangent.w * bump.y + n * sqrt(max(0.05, 1.0 - dot(bump, bump))));
     }
     if (dot(n, uEye - vPlace) < 0.0) n = reflect(n, normalize(uEye - vPlace));  // both sides are drawn
-    vec3 glow = pow(texture(uGlow, vTexture).r, 2.2) * pow(uTeam, vec3(1.7)) + uFlash * paint;
+    vec3 glow = pow(texture(uGlow, vTexture).r, 2.2) * pow(uTeam, vec3(1.7)) * uShine + uFlash * paint;
     color = vec4(shade(paint, detail.a, detail.b, n, glow), uAlpha);
 }
 """

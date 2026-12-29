@@ -1,5 +1,5 @@
 # client.py
-import sys, asyncio, json, time, math, argparse, threading, random, os, queue, re, socket
+import sys, asyncio, json, time, math, argparse, threading, random, os, queue, re, socket, subprocess, tempfile
 from pathlib import Path
 from typing import Dict, Any, List, Tuple, Optional, Set
 from bisect import bisect, bisect_right
@@ -90,7 +90,7 @@ from game.prediction import CROUCH, JUMP, WALK, Move, Predictor
 from game.map_gen import load_from_file as load_map_from_file
 from game.rewind import shown_between, teleported
 from game.shooting import (
-    EYE_HEIGHT, recoil_after_shot, recoil_after_time, shot_chance, shot_direction, spread_degrees, trace,
+    EYE_HEIGHT, distance_to_wall, recoil_after_shot, recoil_after_time, shot_chance, shot_direction, spread_degrees, trace,
 )
 from engine.config import get as engine_config_get
 from tools import perf_dump
@@ -101,6 +101,7 @@ from render.arena_props import ArenaProps
 from render.arena_theme import apply_lighting, load_theme, make_glow, make_sky, make_trim
 from render.blast import Blast
 from render.block_textures import load_block_textures
+from render.grenades import Grenades
 from render.hats import HatRack
 from render.robot_skin import RobotSkin
 from render.sounds import Ear, MatchSounds, SoundBoard, music_for, set_up_openal
@@ -886,6 +887,10 @@ class ServerBrowserApp(ShowBase):
         except Exception:
             pass
 
+class Refused(ConnectionError):
+    """The server does not want us. The message says why."""
+
+
 class NetworkClient:
     def __init__(self, cfg, name="Player", team_pref: str = "auto", spectator: bool = False, hat: Any = None, code: str = ""):
         self.cfg = cfg
@@ -923,7 +928,7 @@ class NetworkClient:
         welcome = await read_json(self.reader)
         if welcome.get("type") == "refused":
             wrong = "The server does not accept this join code" if self.code else "The server asks for a join code. Give it with --code"
-            raise ConnectionError({"full": "The server is full", "code": wrong}.get(welcome.get("why"), "The server refused"))
+            raise Refused({"full": "The server is full", "code": wrong}.get(welcome.get("why"), "The server refused"))
         self.pid = welcome.get("pid")
         self.team = welcome.get("team")
         self.gameplay = welcome.get("gameplay")
@@ -1096,23 +1101,25 @@ class SpectatorRole(ClientRole):
         return None
 
 
-def map_file_from_server(host: str, port: int, timeout: float = 3.0) -> Optional[str]:
-    """Ask a server which arena it is playing. Returns None if it does not say or we do not have it."""
+def arena_from_server(host: str, port: int, timeout: float = 3.0) -> Tuple[Optional[str], Optional[str]]:
+    """Ask a server which arena it is playing, and in what light. Gives None for what it does not say or we do not have."""
     try:
         with socket.create_connection((host, port), timeout=timeout) as conn:
             conn.sendall(b'{"type": "info"}\n')
-            name = json.loads(conn.makefile("rb").readline() or b"{}").get("map")
+            about = json.loads(conn.makefile("rb").readline() or b"{}")
+        name, theme = about.get("map"), about.get("theme")
     except (OSError, ValueError, AttributeError) as exc:
         print(f"[map] could not ask the server for its arena: {exc}")
-        return None
-    # The name comes from another computer, so only accept the plain name of a map we have.
+        return None, None
+    # The names come from another computer, so only accept the plain name of a map we have.
+    theme = theme if isinstance(theme, str) and re.fullmatch(r"[\w-]+", theme) else None
     if not isinstance(name, str) or not re.fullmatch(r"[\w-]+", name):
-        return None
+        return None, theme
     path = Path("configs/maps") / f"{name}.json"
     if not path.is_file():
         print(f"[map] the server is playing '{name}', which is not in configs/maps")
-        return None
-    return path.as_posix()
+        return None, theme
+    return path.as_posix(), theme
 
 
 def _angle_lerp_deg(a: float, b: float, t: float) -> float:
@@ -1313,7 +1320,6 @@ class GameApp(ShowBase):
                 print(f"[init] Could not make the first-person blaster: {e}")
         self._prev_pos = {}     # pid -> (x, y)
         self._last_base_h = {}  # pid -> float last computed base heading
-        self.grenade_nodes = {}  # gid -> NodePath
         self._seen_explosions = set()  # their numbers
         self._grenade_hold_start = None
         self.blasts = []
@@ -1339,6 +1345,8 @@ class GameApp(ShowBase):
             self._neutral_flag_color = LColor(*col)
         except Exception:
             self._neutral_flag_color = LColor(1.0, 0.92, 0.25, 1.0)
+
+        self.grenades = self._make_grenades()
 
         # cosmetics
         self.local_team = None  # filled post-handshake
@@ -1466,6 +1474,9 @@ class GameApp(ShowBase):
             self.ammo_text.hide()
             self.grenade_text.hide()
         self.scoreboard = Scoreboard(self)
+        self.notice = ""  # about the connection. Set on the network's thread, and shown by update_task
+        self.server_is_back = False  # after it hung up. Then this match is over, and another can begin
+        self.notice_text = OnscreenText(text="", pos=(0, 0.1), fg=(1, 1, 1, 1), shadow=(0, 0, 0, 1), scale=0.07, mayChange=True)
         self._bot_debug_state: Dict[str, Any] = {}
         self._bot_debug_enabled = bool(int(os.environ.get("BOT_DEBUG", "0")))
         self.bot_debug_overlay: Optional[OnscreenText] = OnscreenText(
@@ -2621,6 +2632,15 @@ class GameApp(ShowBase):
         self.sound_board.play_music(music_for(latest))
         self.sound_board.update(dt)
 
+    def _make_grenades(self) -> Grenades:
+        model = skin = None
+        try:
+            model, skin = self.loader.loadModel("models/grenade.glb"), RobotSkin("models/textures/grenade")
+        except Exception as e:
+            print(f"[init] Could not load the grenade model: {e}. Showing only its light.")
+            model = None
+        return Grenades(self.render, self.camera, model, skin, {team: self._get_flag_color(team) for team in (TEAM_RED, TEAM_BLUE)})
+
     def _get_flag_color(self, team: int) -> LColor:
         colors = self.cfg.get("colors", {})
         if team == TEAM_RED:
@@ -2821,6 +2841,11 @@ class GameApp(ShowBase):
     # legacy helpers replaced by HudFeed
 
     def update_task(self, task):
+        if self.server_is_back:
+            self.taskMgr.stop()  # ends run(), so that main() can go on
+            return task.cont
+        if self.notice_text.getText() != self.notice:
+            self.notice_text.setText(self.notice)
         # Update camera orientation based on relative mouse input
         dx = dy = 0.0
         if (
@@ -3005,26 +3030,12 @@ class GameApp(ShowBase):
                     del self._last_base_h[pid]
 
         # --- Grenades ---
-        g_present = set()
         latest = s1 or s0
         if latest:
-            for g in latest.get("grenades", []):
-                gid = g.get("id")
-                node = self.grenade_nodes.get(gid)
-                if node is None:
-                    node = self.loader.loadModel("models/misc/sphere")
-                    node.setScale(0.2)
-                    node.setColor(*((1.0, 0.25, 0.2, 1.0) if g.get("team") == TEAM_RED else (0.25, 0.5, 1.0, 1.0)))
-                    make_glow(node)
-                    node.reparentTo(self.render)
-                    self.grenade_nodes[gid] = node
-                node.setPos(g.get("x",0.0), g.get("y",0.0), g.get("z",0.0))
-                g_present.add(gid)
-        for gid in list(self.grenade_nodes.keys()):
-            if gid not in g_present:
-                self.grenade_nodes[gid].removeNode()
-                del self.grenade_nodes[gid]
-
+            self.grenades.update(
+                self.render_time, dt, s0 or latest, latest, a, float((self.client.gameplay or self.cfg["gameplay"]).get("grenade_fuse", 3.0)),
+                lambda at: distance_to_wall(self._solid_cells, self._cube, at, (0.0, 0.0, -1.0), 6.0) if self._solid_cells else None,
+            )
 
         if latest:
             self.arena_props.update(time.time(), latest)
@@ -3238,15 +3249,31 @@ class GameApp(ShowBase):
                         print(f"[net] retrying via LAN discovery: {alt_host}:{alt_port}")
                         self.host, self.port = alt_host, alt_port
                         self._initiate_connection(alt_host, alt_port, skip_last=True)
+                        return
+                if isinstance(e, Refused):
+                    self.notice = str(e)
+                else:
+                    self.net_runner.run_coro(self._look_for_next_match("Cannot reach the server. Trying again..."))
                 return
 
             self.host, self.port = host, port
             self.role.on_connected({"pid": self.client.pid, "team": self.client.team})
             if self._bot_debug_enabled:
                 self.net_runner.run_coro(self.client.ask_for_bot_debug(True))
-            self.net_runner.run_coro(self.client.recv_state_loop(self.on_state))
+            receiving = self.net_runner.run_coro(self.client.recv_state_loop(self.on_state))
+            receiving.add_done_callback(lambda _: self.net_runner.run_coro(self._look_for_next_match()))
 
         future.add_done_callback(_after_connect)
+
+    async def _look_for_next_match(self, notice: str = "Waiting for the server...") -> None:
+        """Wait for the server to come back after it hung up. It does so to go on to another arena."""
+        self.notice = notice
+        while True:
+            await asyncio.sleep(0.5)
+            arena, _ = await asyncio.to_thread(arena_from_server, self.host, self.port)
+            if arena:
+                self.server_is_back = True
+                return
 
 
 def _load_client_state(path: str) -> Dict[str, Any]:
@@ -3358,7 +3385,35 @@ def _forget_last_server_state(path: str | None = None) -> bool:
     return False
 
 
-def main():
+GO_ON = 75  # exit code of a match after which there is another
+NEXT_SERVER = "LASERTAG_NEXT_SERVER"  # environment variable with the file to write in where that is
+
+
+def main() -> None:
+    """Play match after match, each in a process of its own: what an arena takes in memory is only sure to be freed that way."""
+    if NEXT_SERVER in os.environ:
+        play()
+        return
+    where: List[str] = []
+    with tempfile.TemporaryDirectory(prefix="lasertag-") as folder:
+        note = Path(folder) / "server.json"
+        while True:
+            match = subprocess.Popen([sys.executable, *sys.argv, *where], env={**os.environ, NEXT_SERVER: str(note)})
+            while True:
+                try:
+                    code = match.wait()
+                    break
+                except KeyboardInterrupt:
+                    pass  # the match hears it too, and ends
+            if code != GO_ON:
+                break
+            server = json.loads(note.read_text(encoding="utf-8"))
+            where = ["--host", server["host"], "--port", str(server["port"])]
+    sys.exit(code)
+
+
+def play() -> None:
+    """Choose a server and play one match on it."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default="configs/defaults.json")
     ap.add_argument("--settings", default="configs/client_settings.json")
@@ -3432,10 +3487,21 @@ def main():
         except Exception:
             pass
 
-    map_file = map_file_from_server(host, port)
-    if map_file:
-        cfg.setdefault("map", {})["file"] = map_file
+    # Save last server for convenience
+    try:
+        prefs = settings.get("server_prefs", {}) if settings else {}
+        if bool(prefs.get("remember_last_server", True)) and host and port:
+            state = _load_client_state(os.path.join("configs", "client_state.json"))
+            state["last_server"] = {"host": host, "port": int(port)}
+            _save_client_state(os.path.join("configs", "client_state.json"), state)
+    except Exception:
+        pass
 
+    arena, theme = arena_from_server(host, port)
+    if arena:
+        cfg.setdefault("map", {})["file"] = arena
+    if theme:
+        cfg["theme"] = theme
     app = GameApp(
         cfg,
         host=host,
@@ -3448,32 +3514,26 @@ def main():
         manual_host=manual_host_flag,
         spectator=args.spectator,
     )
+    _limit_frames(app, settings)
+    app.run()
+    if app.server_is_back:
+        Path(os.environ[NEXT_SERVER]).write_text(json.dumps({"host": app.host, "port": app.port}), encoding="utf-8")
+        sys.exit(GO_ON)
 
-    # FPS meter and cap
+
+def _limit_frames(app: GameApp, settings: Optional[Dict[str, Any]]) -> None:
+    """Apply the frame rate settings."""
     try:
         vid = settings.get("video", {}) if settings else {}
         if bool(vid.get("show_fps", False)):
             app.setFrameRateMeter(True)
-        if "max_fps" in vid:
-            fps = float(vid.get("max_fps", 0))
-            if fps and fps > 0:
-                gc = ClockObject.getGlobalClock()
-                gc.setMode(ClockObject.MLimited)
-                gc.setFrameRate(fps)
+        fps = float(vid.get("max_fps", 0))
+        if fps > 0:
+            clock = ClockObject.getGlobalClock()
+            clock.setMode(ClockObject.MLimited)
+            clock.setFrameRate(fps)
     except Exception:
         pass
-
-    # Save last server for convenience
-    try:
-        prefs = settings.get("server_prefs", {}) if settings else {}
-        if bool(prefs.get("remember_last_server", True)) and host and port:
-            state = _load_client_state(os.path.join("configs", "client_state.json"))
-            state["last_server"] = {"host": host, "port": int(port)}
-            _save_client_state(os.path.join("configs", "client_state.json"), state)
-    except Exception:
-        pass
-
-    app.run()
 
 
 if __name__ == "__main__":

@@ -187,7 +187,7 @@ class WatchTest {
                     for (i in 0 until 30) { out.write((json(5.0 + i / 30.0, who = who, carrier = 12) + "\n").toByteArray()); Thread.sleep(33) }
                 }
             }
-            val client = GameClient("127.0.0.1", server.localPort, Visit("me", watch = true, usualRules = mapOf("player_height" to 1.7))) { arena(it) }
+            val client = GameClient("127.0.0.1", server.localPort, Visit("me", watch = true, usualRules = mapOf("player_height" to 1.7))) { arena(it.arena) }
             client.start()
             val controls = Controls(); val watch = WatchControls()
             var on: Spectator? = null; var session: Session? = null

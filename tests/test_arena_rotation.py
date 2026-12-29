@@ -1,5 +1,6 @@
 """A server that plays each match on another arena."""
 import asyncio
+import itertools
 import json
 import socket
 from types import SimpleNamespace
@@ -41,11 +42,12 @@ def test_players_go_on_to_the_next_arena(tmp_path, monkeypatch):
     monkeypatch.setattr(game_server.LaserTagServer, "__init__", note)
 
     async def evening():
-        for number, arena in enumerate(("crossroads", "bearpit"), 1):
-            serving = asyncio.create_task(game_server.main_async(args, game_server.arena_file(arena), only=False))
+        for number, (arena, theme) in enumerate((("crossroads", "dawn"), ("bearpit", "aurora")), 1):
+            serving = asyncio.create_task(game_server.main_async(args, game_server.arena_file(arena), only=False, theme=theme))
             await _until(lambda: len(made) == number)
             await asyncio.sleep(0.2)
-            assert (await _say(port, {"type": "info"}))[0]["map"] == arena
+            about = (await _say(port, {"type": "info"}))[0]
+            assert (about["map"], about["theme"]) == (arena, theme)
             welcome, reader, writer = await _say(port, {"type": "hello", "name": "me"})
             assert welcome["type"] == "welcome" and welcome["pid"] is not None
             idle = await asyncio.open_connection("127.0.0.1", port)  # someone who never says a word does not hold things up
@@ -65,3 +67,11 @@ def test_an_arena_has_to_exist():
     assert game_server.arena_file("wormhole") == "configs/maps/wormhole.json"
     with pytest.raises(SystemExit, match="wormhole"):
         game_server.arena_file("nowhere")
+
+
+@pytest.mark.parametrize("arenas, themes", [(5, 4), (4, 4), (2, 4), (1, 3), (6, 4)])
+def test_every_arena_gets_every_lighting(arenas, themes):
+    seen = list(itertools.islice(game_server.programme(list(range(arenas)), list("abcdefg"[:themes])), 60))
+    assert len(set(seen[: arenas * themes])) == arenas * themes
+    for (arena, theme), (next_arena, next_theme) in zip(seen, seen[1:]):
+        assert next_arena == (arena + 1) % arenas and (next_theme != theme)

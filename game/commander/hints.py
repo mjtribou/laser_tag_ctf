@@ -11,7 +11,7 @@ import math
 from dataclasses import replace
 from typing import Any, Dict, Optional, Tuple
 
-from .orders import Job, Order, Stance
+from .orders import Job, Order, Stance, turns
 from .point_ground import End, Place, end_of
 from .situation import FlagState, Situation
 
@@ -64,15 +64,24 @@ class Hint:
         else:
             self._next = order
 
+    def follow(self, order: Order, plan: str) -> None:
+        """Take over an order just as it is."""
+        if self.order is None or self._gist(order) != self._gist(self.order):
+            self.number = next(_NUMBERS)
+        self.order, self.plan = order, plan
+
 
 class Adviser:
     """Gives the people in each team hints, from the commander of that team."""
 
     def __init__(self, desk: Any) -> None:
-        self._desk, self.hints = desk, {}
+        self._desk = desk
+        self.forget()
 
     def forget(self) -> None:
         self.hints: Dict[int, Hint] = {}
+        self._orders: Dict[int, Hint] = {}  # what the bots are doing, for those who watch them
+        self._told: Dict[int, Tuple[float, Dict[int, Dict[str, Any]]]] = {}  # to all who watch a team, and when
 
     def advise(self, commander: Any, s: Situation) -> None:
         """Work out what every living person in a team could do, now that the bots have their orders."""
@@ -99,9 +108,38 @@ class Adviser:
             return None
         if getattr(server.game_mode, "phase", "live") not in ("ready", "live"):
             return None  # the round has been decided
+        order = hint.order
+        same = sum(o.job is Job.GO and (o.place, o.spot) == (order.place, order.spot) for o in self._desk.orders[me.team].values())
+        return self._words(me, hint, same, now)  # next to the bots who are sent there, too
+
+    def tell_all(self, team: int, now: float) -> Dict[int, Dict[str, Any]]:
+        """Return what everyone in a team who is still in the round is asked to do, for those who watch them. Bots have their orders."""
+        then, told = self._told.get(team, (None, {}))
+        if then == now:
+            return told
+        server, commander, orders = self._desk.server, self._desk.commanders[team], self._desk.orders[team]
+        told, turn = {}, turns(orders)
+        if commander is not None and server.mapdata.capture_points and not server.match_over and getattr(server.game_mode, "phase", "live") in ("ready", "live"):
+            plan = str(getattr(commander, "plan", ""))
+            for pid, player in server.gs.players.items():
+                if player.team != team or not player.alive:
+                    continue
+                if pid not in orders:
+                    hint = self.tell(pid, now)
+                    if hint is not None:
+                        told[pid] = hint
+                    continue
+                doing = self._orders.setdefault(pid, Hint())
+                doing.follow(orders[pid], plan.split(":")[0] if ":" in plan else "")
+                told[pid] = self._words(player, doing, turn[pid], now)
+        self._told[team] = now, told
+        return told
+
+    def _words(self, me: Any, hint: Hint, same: int, now: float) -> Dict[str, Any]:
+        """Put a hint in words. ``same`` is how many others are sent to the same spot, and get there first."""
         order, ground = hint.order, self._desk.ground
         end = ground.end_of(order.place)
-        job, at, text, more = self._now(me, order, ground, end, now)
+        job, at, text, more = self._now(me, order, ground, end, same, now)
         out = {"n": hint.number, "job": job, "text": text, "at": [round(float(v), 1) for v in at], **more}
         if job in ("take", "go"):
             if order.at > now:
@@ -117,7 +155,7 @@ class Adviser:
             out["plan"] = hint.plan[0].upper() + hint.plan[1:]
         return out
 
-    def _now(self, me: Any, order: Order, ground: Any, end: Optional[int], now: float) -> Tuple[str, Any, str, Dict[str, Any]]:
+    def _now(self, me: Any, order: Order, ground: Any, end: Optional[int], same: int, now: float) -> Tuple[str, Any, str, Dict[str, Any]]:
         """Return the job as things are at this moment: orders are a little old, and flags change hands. As in the bots' heads."""
         gs, desk = self._desk.server.gs, self._desk
         flags = list(gs.flags.values())
@@ -130,8 +168,7 @@ class Adviser:
         if order.job is Job.GO:
             place = Place(order.place)
             words = _PLACES[place.name[:-2] if end is not None else place.name].format(letter)
-            same = sum(o.job is Job.GO and (o.place, o.spot) == (order.place, order.spot) for o in desk.orders[me.team].values())
-            return "go", ground.stand(me.team, order, same), words, {}  # next to the bots who are sent there, too
+            return "go", ground.stand(me.team, order, same), words, {}
         if holder is None and order.job is not Job.HUNT:
             if order.job is Job.TAKE:
                 return "take", (flag.x, flag.y, flag.z), f"Take flag {letter}", {}

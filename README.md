@@ -58,14 +58,14 @@ Key sections in `configs/defaults.json`:
 - `server`: ports, tick/snapshot rates, bot behaviour, victory conditions
 - `gameplay`: movement speeds, acceleration, spread/recoil, grenade tuning, respawn timers. Everyone, bots included, carries `grenade_supply` grenades and gets a new one `grenade_wait_seconds` after throwing
 - `map`: select the arena layout JSON under `configs/maps/` (see [Arenas](#arenas))
-- `theme`: the arena look, `night` or `sunset`. Themes (lights, fog, sky, trim colours) live in `configs/themes.json`; add an entry there to make your own
+- `theme`: the arena look, `night`, `sunset`, `aurora` or `dawn`. Themes (lights, fog, sky, trim colours) live in `configs/themes.json`; add an entry there to make your own
 - `cube_atlas`: which tiles each block type shows on its `top` and `sides`, plus the red/blue team tint. Use one tile number, a list to mix tiles, or a list of lists to give each 4x4 block area one of several mixes. Repeat a number to make it more common
 - `gameplay.character_collider`: the shape grenades and fallen players bump into, `aabb` or `capsule`. It does not affect how players move
 - `colors`, `hud`, `cosmetics`: team tinting, killfeed TTL, nameplates
 - `ragdoll`, `laser_visual`: tweak knockback, beam rendering
 
 ### Arenas
-Start the server with `python server.py --map skyline` to choose one. Players' games load the same arena by themselves. With several names, like `--map crossroads bearpit wormhole`, each match is on the next one. The Android app follows along; the desktop client has to join again. Add `--commanders learned` to have only trained commanders lead the bots, or `--commanders Viper Comet` to pick red's and blue's.
+Start the server with `python server.py --map skyline` to choose one. Players' games load the same arena by themselves. With several names, like `--map crossroads bearpit wormhole`, each match is on the next one, and in the next kind of light: `--theme night dawn` picks which take turns. Players' games follow along. Add `--commanders learned` to have only trained commanders lead the bots, or `--commanders Viper Comet` to pick red's and blue's.
 
 | Arena | |
 |---|---|
@@ -110,6 +110,8 @@ Every player gets a hat in their team's colours: `ballcap`, `top_hat`, `headband
 - for any player by name, on your own computer only: `cosmetics.headgear.assignments` in `configs/defaults.json`, such as `{"Ann": {"type": "crown", "skin": "camo"}}`
 
 Both take a `type` and a `skin`, and `any` leaves the choice to the game. Shapes and skins are made by `tools/make_hat_textures.py`; run it again after editing (it takes about 20 seconds).
+
+The grenade's shape and paint come from `tools/make_grenade.py`. `render/grenades.py` gives it its light.
 
 ### Sounds
 You hear where things happen, best with headphones: to your left or right, in front or behind (duller), near or far, and behind a wall (much duller and quieter). Motors give away how fast someone moves. Running carries about 30 m, walking 15 m, and crouching next to nothing.

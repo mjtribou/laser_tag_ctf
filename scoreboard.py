@@ -75,6 +75,11 @@ class Scoreboard:
                 scale=0.05,
             )
             self.nodes.append(team_line)
+            leader = (state.get("commanders") or {}).get(str(team))
+            if leader:
+                self.nodes.append(OnscreenText(
+                    f"Commander {leader}", pos=(base_x + 0.6, y), align=TextNode.ALeft, fg=self.team_colors[team], scale=0.045,
+                ))
             y -= line
             for p in by_team.get(team, []):
                 name_color = self.team_colors[team]

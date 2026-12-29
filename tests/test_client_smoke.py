@@ -92,3 +92,33 @@ def test_client_connects_plays_and_draws_the_world(tmp_path):
     # Untextured or unlit surfaces draw as one flat colour.
     assert _spread(seen["red_floor"]) > 0.004, "floor has no texture"
     assert _spread(seen["block_wall"]) > 0.01, "blocks have no texture"
+
+
+def test_the_client_goes_on_to_the_next_arena_with_the_server(tmp_path):
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    cfg = json.loads((ROOT / "configs" / "defaults.json").read_text())
+    cfg["server"].update(port=port, lan_discovery_port=0, match_restart_seconds=1)
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps(cfg))
+    with open(tmp_path / "server.log", "w") as log:
+        server = subprocess.Popen(
+            [sys.executable, "tests/hasty_server.py", "--config", str(config), "--map", "crossroads", "bearpit", "wormhole"], cwd=ROOT, stdout=log, stderr=log
+        )
+        try:
+            _wait_for_port(port, server)
+            client = subprocess.run(
+                ["xvfb-run", "-a", sys.executable, "tests/client_follow_driver.py", str(port), str(config), "3", str(tmp_path / "seen.jsonl")],
+                cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=80,
+            )
+        finally:
+            server.kill()
+            server.wait()
+    assert client.returncode == 0 and "Traceback" not in client.stdout, client.stdout[-3000:]
+    seen = [json.loads(line) for line in (tmp_path / "seen.jsonl").read_text().splitlines()]
+    arenas = ["crossroads", "bearpit", "wormhole"]
+    first = arenas.index(seen[0]["arena"])
+    assert [s["arena"] for s in seen] == [arenas[(first + i) % 3] for i in range(3)], "one after the other, without missing any"
+    assert len({s["theme"] for s in seen}) == 3
+    assert all(s["pid"] is not None and s["players"] >= 9 for s in seen)

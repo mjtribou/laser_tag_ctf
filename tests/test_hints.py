@@ -116,3 +116,56 @@ def test_a_team_knows_whom_a_person_sees_but_not_through_walls_or_behind():
         eyes.look(me, everyone, 101.0)
         eyes.look(me, everyone, 102.0)
         assert foe.pid not in sightings(TEAM_RED)
+
+
+@pytest.mark.parametrize("name", ["Warden", "Viper", "Drifter", "Comet", "Phalanx"])
+@pytest.mark.parametrize("arena", ["wormhole", "bearpit"])
+def test_those_who_watch_see_what_everyone_is_to_do(name, arena):
+    match = Match(Setup(arena=arena, red=name, blue="Mirage", seconds=30.0, seed=4))
+    server, told, moves = match.server, [], {}
+    with match.world():
+        ann = server.add_player("Ann", team=TEAM_RED)
+        server._ensure_bot_fill()
+        everyone = server.gs.players
+        while match.elapsed < 14.0 and not match.over:
+            match.tick()
+            both = json.loads(json.dumps(server._hints_for(None, match.clock)))["hints"]
+            for pid, hint in both.items():
+                who = everyone[int(pid)]
+                assert who.alive and 0 < len(hint["text"]) <= 40 and all(math.isfinite(v) for v in hint["at"])
+                told.append(pid)
+                moves.setdefault(pid, []).append(hint["n"])
+            mine = server._hints_for(ann, match.clock)
+            if everyone[ann].alive:
+                assert list(mine) == ["hint"]  # nothing about the others while you play
+                assert mine["hint"] is None or both[str(ann)]["text"] == mine["hint"]["text"]
+            else:
+                assert mine["hint"] is None and all(everyone[p].team == TEAM_RED and p != ann for p in mine["hints"])
+    assert len(set(told)) >= 9 and all(n == sorted(n) for n in moves.values())
+    assert all(len(set(n)) < 0.2 * len(n) for n in moves.values()), "a hint keeps its number while it says the same"
+
+
+def test_those_who_are_out_only_hear_about_their_own_team():
+    match, pid = _match(red="Viper", blue="Mantis")
+    server = match.server
+    with match.world():
+        for _ in range(300):
+            match.tick()
+        server.gs.players[pid].alive = False
+        told = server._hints_for(pid, match.clock)
+        assert told["hint"] is None and len(told["hints"]) >= 2
+        assert {server.gs.players[p].team for p in told["hints"]} == {TEAM_RED}
+        server.match_over = True
+        assert server._hints_for(pid, match.clock + 1.0)["hints"] == {}
+
+
+def test_nothing_to_tell_without_commanders_or_points():
+    match, pid = _match(red="none", blue="none")
+    with match.world():
+        for _ in range(30):
+            match.tick()
+        assert match.server._hints_for(None, match.clock) == {"hints": {}}
+        assert match.server.build_snapshot()["commanders"] == {TEAM_RED: None, TEAM_BLUE: None}
+    match, pid = _match(red="Viper", blue="Comet")
+    with match.world():
+        assert match.server.build_snapshot()["commanders"] == {TEAM_RED: "Viper", TEAM_BLUE: "Comet"}

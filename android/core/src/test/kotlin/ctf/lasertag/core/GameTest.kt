@@ -128,7 +128,7 @@ class GameTest {
                 }
             }
             val text = game.resolve("configs/maps/reactor.json").readText()
-            val client = GameClient("127.0.0.1", server.localPort, Visit("me")) { if (it == "flat") Arena.parse(text) else null }
+            val client = GameClient("127.0.0.1", server.localPort, Visit("me")) { if (it.arena == "flat") Arena.parse(text) else null }
             client.start()
             val end = seconds() + 15
             while (seconds() < end && client.session?.pid != 2) Thread.sleep(20)
