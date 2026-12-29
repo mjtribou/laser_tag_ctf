@@ -4,7 +4,7 @@ import gc
 import itertools
 import asyncio, json, math, time, random, argparse, signal, importlib, secrets, socket, traceback, weakref
 from functools import partial
-from typing import Callable, Dict, Any, List, MutableMapping, Tuple, Optional, Set, Type
+from typing import Callable, Dict, Any, Iterator, List, MutableMapping, Tuple, Optional, Set, Type
 from pathlib import Path
 
 from common.link import Link, finite
@@ -1133,6 +1133,8 @@ class LaserTagServer:
         if self._match_restart_at is not None:
             snapshot["match_restart_in"] = max(0.0, self._match_restart_at - now_t)
         snapshot["effects"] = self.take_effects()
+        leaders = self.commander_desk.commanders if self.commander_desk is not None else {}
+        snapshot["commanders"] = {team: getattr(leaders.get(team), "name", None) for team in (TEAM_RED, TEAM_BLUE)}
 
         return snapshot
 
@@ -1169,7 +1171,8 @@ class LaserTagServer:
         if not isinstance(hello, dict) or hello.get("type") != "hello":
             try:
                 if isinstance(hello, dict) and hello.get("type") == "info":
-                    await send_json(writer, {"type": "info", "map": Path(self.map_file).stem, "name": self.name, "stats": self.get_public_stats()})
+                    await send_json(writer, {"type": "info", "map": Path(self.map_file).stem, "theme": self.cfg.get("theme"),
+                                             "name": self.name, "stats": self.get_public_stats()})
                 writer.close()
                 await writer.wait_closed()
             except OSError:
@@ -1263,6 +1266,15 @@ class LaserTagServer:
         moves = self.ecs.get_component(self.pid_to_entity[pid], ECSPlayerInput).moves
         self.links[writer].note(f"; {moves.done + 1} moves, {moves.skipped} of them skipped" if moves is not None else "")
 
+    def _hints_for(self, pid: Optional[int], when: float) -> Dict[str, Any]:
+        """Return your own hint, or everyone's whom you may be watching: your team when you are out, and all if you do not play."""
+        adviser, me = self.commander_desk.adviser, self.gs.players.get(pid)
+        if pid is None:
+            return {"hints": {p: hint for team in (TEAM_RED, TEAM_BLUE) for p, hint in adviser.tell_all(team, when).items()}}
+        if me is not None and not me.alive:
+            return {"hint": None, "hints": adviser.tell_all(me.team, when)}
+        return {"hint": adviser.tell(pid, when)}
+
     async def _broadcast_loop(self):
         beat, last = Beat(float(self.cfg["server"]["snapshot_hz"])), time.monotonic()
         while True:
@@ -1273,13 +1285,13 @@ class LaserTagServer:
             bot_debug = {"bot_debug": s.pop("bot_debug", {})}
             shared = json.dumps(s)
             for pid, w in list(self.clients.items()):
-                extra = {"you": self.own_state(pid), "hint": self.commander_desk.adviser.tell(pid, s["time"]), **(bot_debug if w in self._bot_debug_viewers else {})}
+                extra = {"you": self.own_state(pid), **self._hints_for(pid, s["time"]), **(bot_debug if w in self._bot_debug_viewers else {})}
                 if self._send_update(w, shared, extra, s["time"]):
                     self._note_link(pid, w)
                 else:
                     self.remove_player(pid)
             for w in list(self.spectator_clients):
-                if not self._send_update(w, shared, bot_debug if w in self._bot_debug_viewers else {}, s["time"]):
+                if not self._send_update(w, shared, {**self._hints_for(None, s["time"]), **(bot_debug if w in self._bot_debug_viewers else {})}, s["time"]):
                     self._remove_spectator(w)
             await beat.wait()
 
@@ -1543,11 +1555,25 @@ def join_code(file: str) -> str:
     return code
 
 
-async def main_async(args, arena: Optional[str] = None, only: bool = True) -> bool:
+def theme_names() -> List[str]:
+    """Return the kinds of lighting there are."""
+    return list(json.loads(Path("configs/themes.json").read_text(encoding="utf-8")))
+
+
+def programme(arenas: List[Any], themes: List[Any]) -> Iterator[Tuple[Any, Any]]:
+    """Yield the arena and lighting of every match, for ever. Each arena gets each kind of lighting in turn."""
+    together = math.lcm(len(arenas), len(themes))
+    for n in itertools.count():
+        yield arenas[n % len(arenas)], themes[(n + n // together) % len(themes)]
+
+
+async def main_async(args, arena: Optional[str] = None, only: bool = True, theme: Optional[str] = None) -> bool:
     """Serve an arena until told to stop, or for one match if it is not the ``only`` one. Returns whether that was all."""
     cfg = load_config(args.config)
     if arena:
         cfg.setdefault("map", {})["file"] = arena
+    if theme:
+        cfg["theme"] = theme
     if args.commanders:
         cfg["server"]["bot"]["commanders"] = {"red": args.commanders[0], "blue": args.commanders[-1]}
     if getattr(args, "code_file", None):
@@ -1621,6 +1647,7 @@ def main():
     ap.add_argument("--config", default="configs/defaults.json")
     ap.add_argument("--map", nargs="+", metavar="NAME", help="arena to play: a name from configs/maps, or a path to a map file. With several, each match is on the next one")
     ap.add_argument("--commanders", nargs="+", metavar="NAME", help="who commands the bots: one for both teams, or red's and then blue's. A name, random, scripted, learned or none")
+    ap.add_argument("--theme", nargs="+", metavar="NAME", choices=theme_names(), help="the lighting: %(choices)s. With several, each match has the next one. With several arenas and none given, all of them take turns")
     ap.add_argument("--name", help="what to call this server in lists of servers. The name of the computer if left out")
     ap.add_argument("--code-file", metavar="FILE", help="only let in players who give the join code that is in this file")
     ap.add_argument("--no-discovery", action="store_true", help="do not answer those who look for servers on the local network. For a server on the internet")
@@ -1628,14 +1655,15 @@ def main():
     if args.commanders and len(args.commanders) > 2:
         ap.error("there are only two teams to command")
     arenas = [arena_file(name) for name in args.map or ()]
+    themes = args.theme or (theme_names() if len(arenas) > 1 else [None])
     try:
-        if len(arenas) < 2:
-            asyncio.run(main_async(args, *arenas))
+        if len(arenas) < 2 and len(themes) < 2:
+            asyncio.run(main_async(args, *arenas, theme=themes[0]))
             return
         LaserTagServer.built_arenas = {}  # each is only built once
-        for arena in itertools.cycle(arenas):
-            print(f"[match] on to {Path(arena).stem}")
-            if asyncio.run(main_async(args, arena, only=False)):
+        for arena, theme in programme(arenas or [None], themes):
+            print(f"[match] on to {Path(arena).stem if arena else 'the next'}, {theme}")
+            if asyncio.run(main_async(args, arena, only=False, theme=theme)):
                 return
             gc.unfreeze()  # let go of the last match
     except KeyboardInterrupt:
