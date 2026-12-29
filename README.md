@@ -154,7 +154,7 @@ python -m training.skill_use training/runs/first            # do they allow for 
 - A run can be stopped at any time. The same command goes on with it.
 - Other computers can help. Start the league with `--helpers`, and on each of the others, with the same code: `python -m training.crew HOST:/path/to/training/runs/first/helpers.sock --workers 13`. They connect over ssh, and may come and go at any time.
 - Matches vary in arena, team size and bot skills. Some arenas are held back, to see how well a commander plays where it never trained (`training/plan.py`).
-- `--drills 0.5` makes half the matches drills: short rounds that begin as one team brings a flag to a point, to learn what makes a good place to stand (`training/drills.py`). `--arenas crossroads` keeps to one arena.
+- `--drills 0.25` makes a quarter of the matches drills (`training/drills.py`): short rounds that begin as other matches of the league were a few seconds before the first robot went out, which is what decides most rounds. With `--drill point` they begin as one team brings a flag to a point. `--arenas crossroads` keeps to one arena.
 - Commanders are trained to win, and a little for playing in their own style (`training/rewards.py`).
 - Styles, and giving the right jobs to the right bots, are too faint next to winning and losing to be learned from the score. They are pushed directly, up to a set level (`training/taste.py`).
 - A trained network placed in `configs/commanders/NAME.npz` can be chosen by name, or by `learned` or `random`.

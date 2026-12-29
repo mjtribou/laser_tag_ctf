@@ -35,6 +35,7 @@ from game.commander.spot_features import HEADS
 from game.constants import TEAM_BLUE, TEAM_RED
 
 from . import journal
+from .drills import DRILLS, Collection
 from .learn import Recipe, improve
 from .net import network
 from .plan import KINDS, Kind, setup
@@ -88,6 +89,7 @@ class Plan:
     better: float = 0.57  # score against its last copy that makes a new one worth keeping
     arenas: Tuple[str, ...] = ()  # to play on; all of them if there are none here
     drills: float = 0.0  # share of matches that are drills, see training.drills
+    drill: str = "real"  # which
 
 
 @dataclass
@@ -155,6 +157,9 @@ class League:
         self.nets: Dict[str, Net] = {}
         self.optimisers: Dict[str, torch.optim.Optimizer] = {}
         self.lessons: Optional[Lessons] = None  # from the last round, for the next
+        self.moments = Collection()  # of its matches, for drills
+        if (self.folder / "moments.json").exists():
+            self.moments.add(json.loads((self.folder / "moments.json").read_text()))
         self.state = State(kind=kind)
         if (self.folder / "league.json").exists():
             self.state = State.read(self.folder / "league.json")
@@ -250,6 +255,9 @@ class League:
     def save(self) -> None:
         torch.save({name: o.state_dict() for name, o in self.optimisers.items()}, self.folder / "learners.partial")
         (self.folder / "learners.partial").replace(self.folder / "learners.pt")
+        partial = self.folder / "moments.partial"
+        partial.write_text(json.dumps(self.moments.all(), separators=(",", ":")))
+        partial.replace(self.folder / "moments.json")
         partial = self.folder / "league.partial"
         partial.write_text(json.dumps(asdict(self.state), indent=1))
         partial.replace(self.folder / "league.json")
@@ -287,7 +295,8 @@ class League:
             me, (you, live) = self._latest(learner), self.opponent(learner)
             home = self.dice.random() < 0.5
             keep = (TEAM_RED, TEAM_BLUE) if live else (TEAM_RED if home else TEAM_BLUE,)
-            games.append(Game(setup(self.dice, kind=self.state.kind, arenas=self.plan.arenas, drills=self.plan.drills), *((me, you) if home else (you, me)), keep=keep))
+            games.append(Game(setup(self.dice, kind=self.state.kind, arenas=self.plan.arenas, drills=self.plan.drills,
+                                    moments=self.moments if self.plan.drill == "real" else None), *((me, you) if home else (you, me)), keep=keep))
         # The longest first, so that nobody waits for them: they take longer with more robots
         return sorted(games, key=lambda g: (g.setup.arena not in self.kind.lengthy, -g.setup.per_team))
 
@@ -311,8 +320,11 @@ class League:
         entries = []
         for played in crew.play(games, ready=teacher.ready):
             entry = journal.match_entry(played, round=state.round, stage=state.stage)
+            if played.game.setup.seed % 30:  # what drills began from takes a lot of room, so keep it for a few to watch
+                entry.pop("moments", None)
             journal.add(self.folder / "matches.jsonl", entry)
             entries.append(entry)
+            self.moments.add(played.moments)
             players = (played.game.red, played.game.blue)
             for team, me, you in ((TEAM_RED, *players), (TEAM_BLUE, *players[::-1])):
                 if team in played.traces:
@@ -420,6 +432,7 @@ def main() -> None:
     parser.add_argument("--effort", type=float, default=Recipe.effort, help="what a new order costs, when winning a round is worth 1")
     parser.add_argument("--arenas", default="", help="only play on these, with commas between them")
     parser.add_argument("--drills", type=float, default=Plan.drills, help="share of matches that are short drills, for rounds only")
+    parser.add_argument("--drill", choices=DRILLS, default=Plan.drill, help="which: from moments of its own matches, or around a point")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--kind", choices=KINDS, default="classic", help="of game, for a new run")
     args = parser.parse_args()
@@ -432,7 +445,7 @@ def main() -> None:
         parser.error("--drills are for rounds")
     torch.set_num_threads(args.threads)
     torch.manual_seed(args.seed)
-    league = League(journal.RUNS / args.run, Plan(matches=args.matches, live=args.live, past=args.past, arenas=arenas, drills=args.drills), Recipe(rate=args.rate, taste=args.taste, effort=args.effort), args.seed, args.kind, args.device)
+    league = League(journal.RUNS / args.run, Plan(matches=args.matches, live=args.live, past=args.past, arenas=arenas, drills=args.drills, drill=args.drill), Recipe(rate=args.rate, taste=args.taste, effort=args.effort), args.seed, args.kind, args.device)
     with Crew(args.workers, kind=league.state.kind, door=league.folder / "helpers.sock" if args.helpers else None) as crew:
         if not league.state.learners:
             league.take_over(args.upgrade, steady=args.steady) if args.upgrade else league.begin(args.start)

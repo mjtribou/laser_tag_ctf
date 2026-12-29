@@ -44,6 +44,7 @@ class Setup:
     hz: int = 60
     pauses: bool = True  # before and after a round, as in the real game; without them more fits in
     drill: str = ""  # what rounds start with, one of training.drills, instead of everyone at their base
+    moments: Tuple[Mapping[str, Any], ...] = ()  # for the drill "real", see training.drills
 
 
 @dataclass
@@ -106,6 +107,8 @@ class Match:
     def _start_with_drill(self) -> None:
         if self.setup.drill not in drills.DRILLS or not self.server.mapdata.capture_points:
             raise ValueError(f"There is no drill '{self.setup.drill}' for {self.setup.arena}")
+        if self.setup.drill == "real" and not self.setup.moments:
+            raise ValueError("This drill needs moments to begin from")
         mode = self.server.game_mode
         as_usual = mode._get_ready
 
@@ -140,7 +143,7 @@ class Match:
         ready = self.setup.drill and self.server.game_mode.phase == "ready"
         self.server.tick(self.clock, self._dt)
         if ready and self.server.game_mode.phase == "live":  # late in a round, as far as anyone knows
-            self.server.game_mode.ends_at = self.clock + drills.SECONDS
+            self.server.game_mode.ends_at = self.clock + drills.seconds(self)
         self.clock += self._dt
         self._note_events()
         if self.server.headless:
@@ -148,10 +151,13 @@ class Match:
                 shown.clear()
         self.over = self.server.match_over or self.elapsed >= self.setup.seconds - 1e-6
 
-    def run(self) -> Result:
+    def run(self, look: Optional[Callable[[], None]] = None) -> Result:
+        """Play to the end. ``look`` is called after every tick."""
         with self.world():
             while not self.over:
                 self.tick()
+                if look is not None:
+                    look()
         return self.result
 
     def _counts(self) -> Dict[str, Tuple[int, int]]:

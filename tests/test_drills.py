@@ -2,11 +2,14 @@
 import json
 import math
 import random
+from dataclasses import replace
 
 import pytest
 
 from game.constants import TEAM_BLUE, TEAM_RED
 from training import drills, journal
+from training.league import League, Plan
+from training.learn import Recipe
 from training.match import Match, Setup
 from training.plan import KINDS, setup
 from training.rollout import Game, Player, play
@@ -92,3 +95,67 @@ def test_there_are_no_drills_without_capture_points():
         Match(Setup("trench", "Hammer", "Blitz", drill="point"))
     with pytest.raises(ValueError):
         Match(_setup(drill="something"))
+
+
+# ---------- From other matches ----------
+@pytest.fixture(scope="module")
+def moments():
+    """What a whole match has to offer."""
+    return play(Game(Setup("wormhole", seed=8, seconds=100.0, per_team=5, to_win=9, pauses=False), Player("Convoy"), Player("Comet"))).moments
+
+
+def test_moments_are_from_shortly_before_the_first_robot_goes_out(moments):
+    assert len(moments) >= 2
+    for m in moments:
+        assert drills.size_of(m) == ("wormhole", 5) and all(r[5] > 0 for r in m["robots"]) and 0 < m["left"] < 100
+        assert json.loads(json.dumps(m)) == m
+    # Noting them down does not change the match.
+    setup = Setup("wormhole", "Convoy", "Comet", seed=8, seconds=30.0, per_team=5, to_win=9, pauses=False)
+    plain, watched = Match(setup), Match(setup)
+    assert plain.run().events == watched.run(drills.Watcher(watched).look).events
+
+
+def test_a_round_goes_on_from_a_moment(moments):
+    # Mostly nobody has been seen yet and the flags are on their stands, so make up for that in one of them
+    m = moments[0]
+    x, y, z = m["robots"][2][1:4]
+    moments = [{**m, "seen": [[[7, 3.0, 4.0, 0.95, 1.5]], [[1, -3.0, 4.0, 0.95, 0.5]]], "flags": [[x, y, z, 2], m["flags"][1]]}, *moments[1:]]
+    match = Match(_setup("wormhole", drill="real", moments=tuple(moments)))
+    server = match.server
+    with match.world():
+        for number in (0, 1):
+            before, after = moments[number % len(moments)], drills.note(match)
+            for team in (TEAM_RED, TEAM_BLUE):  # the same places, though others may stand there
+                was, now = (sorted([*r[1:4], *r[5:8]] for r in m["robots"] if r[0] == team) for m in (before, after))
+                assert all(a == pytest.approx(b, abs=0.02) for a, b in zip(was, now))
+                was, now = (sorted(s[1:] for s in m["seen"][team]) for m in (before, after))
+                assert len(was) == len(now) and all(a == pytest.approx(b, abs=0.11) for a, b in zip(was, now))
+            assert [(f[3] >= 0, f[3] == -2) for f in after["flags"]] == [(f[3] >= 0, f[3] == -2) for f in before["flags"]]
+            while server.game_mode.round == number + 1:
+                match.tick()
+                if server.game_mode.phase == "live":
+                    assert server.game_mode.ends_at - match.clock <= before["left"] + 0.1
+
+
+def test_a_moment_can_be_turned_round(moments):
+    for m in moments:
+        t = drills.turned(m)
+        assert drills.turned(t) == m and drills.size_of(t) == drills.size_of(m) and [r[0] for r in t["robots"]] == [r[0] for r in m["robots"]]
+        for a, b in zip(m["flags"], t["flags"]):
+            assert (a[3] < 0 and a[3] == b[3]) or m["robots"][a[3]][0] == 1 - t["robots"][b[3]][0]
+        for team in (0, 1):
+            assert all(m["robots"][s[0]][0] == 1 - team for s in m["seen"][team]) and all(t["robots"][s[0]][0] == 1 - team for s in t["seen"][team])
+
+
+def test_a_league_drills_with_moments_of_its_own(tmp_path, moments):
+    league = League(tmp_path, Plan(matches=60, drills=0.5), Recipe(), kind="plans")
+    league.begin(None)
+    assert not any(g.setup.drill for g in league.draw()), "there is nothing to begin from yet"
+    league.moments.add([m for m in moments for _ in range(30)])
+    games = league.draw()
+    drilled = [g for g in games if g.setup.drill]
+    assert drilled and all(g.setup.arena == "wormhole" and g.setup.per_team == 5 and len(g.setup.moments) == drills.EACH for g in drilled)
+    league.save()
+    assert len(League(tmp_path, Plan(), Recipe(), kind="plans").moments.all()) == len(league.moments.all())
+    entry = json.loads(json.dumps(journal.match_entry(play(replace(drilled[0], setup=replace(drilled[0].setup, seconds=6.0))))))
+    assert journal.game_of(entry).setup.moments == drilled[0].setup.moments

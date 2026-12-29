@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import random
 from dataclasses import dataclass, replace
-from typing import Any, Dict, Mapping, Sequence, Tuple
+from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
 from game.commander.features import CLASSIC, Layout
 from game.commander.plans import LAYOUT
@@ -12,7 +12,7 @@ from game.commander.point_scripted import POINT_PERSONALITIES
 from game.commander.scripted import PERSONALITIES
 from game.commander.spot_features import SPOTS
 
-from .drills import DRILLS, TO_WIN
+from .drills import TO_WIN, Collection
 from .match import Setup
 
 SECONDS = 180.0
@@ -50,10 +50,12 @@ def skills(dice: random.Random, uneven: float = 0.08) -> Dict[str, Any]:
             for side in ("red", "blue")}
 
 
-def setup(dice: random.Random, seconds: float = 0.0, kind: str = "classic", arenas: Sequence[str] = (), drills: float = 0.0) -> Setup:
+def setup(dice: random.Random, seconds: float = 0.0, kind: str = "classic", arenas: Sequence[str] = (), drills: float = 0.0,
+          moments: Optional[Collection] = None) -> Setup:
     """Draw up a match. It is as long as is usual for its kind, unless ``seconds`` says otherwise.
 
-    ``arenas`` leaves out all others, and ``drills`` is the share of matches that are one.
+    ``arenas`` leaves out all others, and ``drills`` is the share of matches that are one:
+    from ``moments`` of other matches, if there are enough of them, or around a point if there are no ``moments`` at all.
     """
     k = KINDS[kind]
     k = replace(k, arenas={a: k.arenas[a] for a in arenas}) if arenas else k
@@ -61,4 +63,9 @@ def setup(dice: random.Random, seconds: float = 0.0, kind: str = "classic", aren
         dice.choices(list(k.arenas), list(k.arenas.values()))[0], seed=dice.randrange(1, 2**31), seconds=seconds or k.seconds,
         per_team=dice.choice((4, 5, 5, 5, 6)), to_win=k.to_win, skill=skills(dice), pauses=k.pauses,
     )
-    return replace(made, drill=dice.choice(DRILLS), to_win=TO_WIN) if drills and dice.random() < drills else made
+    if not drills or dice.random() >= drills:
+        return made
+    if moments is None:
+        return replace(made, drill="point", to_win=TO_WIN)
+    some = moments.draw(dice, made.arena, made.per_team)
+    return replace(made, drill="real", moments=some, to_win=TO_WIN) if some else made
