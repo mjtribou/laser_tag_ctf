@@ -167,6 +167,13 @@ class Ground:
         """Return what to look at from a spot, if it is not simply the flag."""
         return None
 
+    def stand(self, team: int, order: Order, turn: int) -> Point:
+        """Return where an order sends a bot. Only arenas for rounds are known spot by spot."""
+        return self.spot(team, order.place, turn)
+
+    def look_out(self, team: int, order: Order, turn: int, coming: Optional[Sequence[float]] = None) -> Optional[Point]:
+        return self.watch(team, order.place, turn, coming)
+
     @staticmethod
     def at_point(place: int) -> bool:
         """Return whether this is around a capture point."""

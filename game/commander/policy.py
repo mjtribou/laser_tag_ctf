@@ -140,9 +140,9 @@ class PolicyCommander:
         """For training to keep a record."""
 
 
-def command(name: str, weights: Weights, about: Mapping[str, Any], seed: Optional[int] = None, **more: Any) -> PolicyCommander:
+def command(name: str, weights: Weights, version: int, seed: Optional[int] = None, **more: Any) -> PolicyCommander:
     """Return the kind of commander that a network was made for."""
     from .spot_policy import SpotCommander  # which is made from the one here
 
-    layout = LAYOUTS[about["version"]]
+    layout = LAYOUTS[version]
     return (SpotCommander if layout is SPOTS else PolicyCommander)(name, weights, seed, layout=layout, **more)

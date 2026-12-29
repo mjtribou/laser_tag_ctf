@@ -36,7 +36,7 @@ def make_commander(name: str, seed: Optional[float] = None, rounds: bool = False
         key = random.choice(sorted(choices or known))
     if key in trained:
         weights, about = load(trained[key])
-        return command(trained[key].stem, weights, about, seed, warmth=about.get("warmth", 1.0), about=about.get("about", ""))
+        return command(trained[key].stem, weights, about["version"], seed, warmth=about.get("warmth", 1.0), about=about.get("about", ""))
     if key not in known:
         raise ValueError(f"There is no commander '{name}'. Choose from: random, scripted, learned, none, {', '.join([*people, *files])}")
     return (PointCommander if rounds else ScriptedCommander)(known[key], seed)

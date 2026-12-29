@@ -59,7 +59,7 @@ class Player:
         if not self.file:
             return make_commander(self.name, seed, rounds)
         weights, about = _network(self.file)
-        return Blind(self.name, weights, seed, self.warmth, layout=LAYOUTS[about["version"]]) if self.blind else command(self.name, weights, about, seed, warmth=self.warmth)
+        return Blind(self.name, weights, seed, self.warmth, layout=LAYOUTS[about["version"]]) if self.blind else command(self.name, weights, about["version"], seed, warmth=self.warmth)
 
 
 @dataclass(frozen=True)
