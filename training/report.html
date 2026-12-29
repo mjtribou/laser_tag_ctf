@@ -71,6 +71,10 @@ function chart(series, {format = pct, mark = null, W = 340, H = 170, ends = fals
   const every = [.25, .5, 1, 2, 3, 5, 10].find(q => end / q <= (W > 600 ? 9 : 5)) || 20;
   for (let h = 0; h <= end + 1e-9; h += every) s.append(svg('text', {x:x(h), y:H - 4, 'text-anchor':h ? 'middle' : 'start'}, `${+h.toFixed(2)} h`));
   if (ends && D.school) s.append(svg('line', {x1:x(D.school), x2:x(D.school), y1:8, y2:H - B, stroke:'var(--soft)', 'stroke-width':1}), svg('text', {x:x(D.school) + 6, y:H - B - 8}, 'the styles split off'));
+  for (const [h, text] of D.marks || []) if (h < end) {
+    s.append(svg('line', {x1:x(h), x2:x(h), y1:8, y2:H - B, stroke:'var(--soft)', 'stroke-width':1}));
+    if (ends) s.append(svg('text', x(h) < W / 2 ? {x:x(h) + 6, y:H - B - 8} : {x:x(h) - 6, y:H - B - 8, 'text-anchor':'end'}, text));
+  }
   for (const [n, p] of series) p.length > 1 ? s.append(svg('polyline', {points:p.map(q => `${x(q[0]).toFixed(1)},${y(q[1]).toFixed(1)}`).join(' '), fill:'none', stroke:color(n), 'stroke-width':2, 'stroke-linejoin':'round', 'stroke-linecap':'round'}))
     : s.append(svg('circle', {cx:x(p[0][0]), cy:y(p[0][1]), r:4, fill:color(n)}));
   if (ends) {  // names at the ends of the lines that are still going, moved apart if they are close
@@ -127,6 +131,8 @@ function draw() {
   const plain = scripted.includes('Comet') ? 'Comet only rushes and shoots: above 50% means that tactics pay. ' : '';
   card(`Share of ${point} won, by opponent`, `${plain}Each point counts at least the last ten rounds of training, so small wiggles are luck.`, small(...scripted.map(o =>
     [o, D.scripted[o], chart(learners().map(n => [n, D.won[n]?.[o] || []]), {mark:.5, low:.2, high:1, unit:point})])));
+  if (learners().some(n => of(n, 'new_orders').length)) card('How often they change their orders', 'Each time a commander decides, it can let a robot carry on or give it a new order, which costs a little. This is the share of robots that got a new one. Lower is calmer.',
+    el('div', {className:'plot'}, chart(learners().map(n => [n, smooth(of(n, 'new_orders'))]), {W, H:W > 600 ? 260 : 220, ends:true})));
   card('How their styles develop', 'Share of their orders, or of the time.', small(...['rush', 'ambush', 'together', ROUNDS ? 'apart' : 'sides', 'guard', 'escort'].map(h =>
     [h[0].toUpperCase() + h.slice(1), ABOUT[h][0].toUpperCase() + ABOUT[h].slice(1), chart(learners().map(n => [n, smooth(kept(n, h))]))])));
   ratings();
@@ -163,7 +169,7 @@ function ratings() {
       svg('text', {x:x(r.rating + r.unsure) + 8, y:y + 4}, sign(r.rating)));
     say(g, `${sign(r.rating)} ± ${Math.round(r.unsure)}\n${r.name}, ${{scripted:'scripted', learner:'still learning', past:'an older copy'}[r.kind]}\n${r.matches} matches`); s.append(g);
   });
-  card('Ratings now', `The scripted commanders average 0, and 200 more means winning three times out of four. Bars show how sure that is. Hollow dots are scripted, grey ones older copies, of which the best four are shown.`, el('div', {className:'plot'}, s));
+  card('Ratings now', `The scripted commanders average 0, and 200 more means winning three times out of four. Bars show how sure that is. Hollow dots are scripted, grey ones older copies, of which the best four are shown${rows.some(r => r.name.endsWith('-old')) ? ': “old” is from the training before this one, “old-old” from the one before that' : ''}.`, el('div', {className:'plot'}, s));
 }
 
 // ---------- Keeping up ----------

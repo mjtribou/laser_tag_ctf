@@ -65,6 +65,8 @@ class CommanderDesk:
         self._flag_was: Any = None
         self._alive_were: Set[int] = set()
         self._seen: Dict[int, Dict[int, float]] = {team: {} for team in SIDES}  # when each enemy last was, in this round
+        self._news: Dict[int, List[str]] = {team: [] for team in SIDES}  # what has happened since it last decided
+        self.why: Dict[int, List[str]] = {team: [] for team in SIDES}  # what the last decision was for; nothing if it was just time
         self.new_match()
 
     def new_match(self) -> None:
@@ -73,7 +75,7 @@ class CommanderDesk:
         for team, choice in self._chosen.items():
             commander = None if choice in NOBODY else make_commander(choice, rounds=self._rounds) if isinstance(choice, str) else choice
             self.commanders[team], self.orders[team] = commander, {}
-            self._next[team], self._last[team] = 0.0, -1e9
+            self._next[team], self._last[team], self._news[team] = 0.0, -1e9, []
             if commander is not None:
                 commander.reset()
                 print(f"[commander] {SIDES[team]}: {commander.name}")
@@ -83,6 +85,7 @@ class CommanderDesk:
         self.adviser.forget()
         for team in SIDES:
             self.orders[team], self._next[team], self._last[team], self._seen[team] = {}, 0.0, -1e9, {}
+            self._news[team] = []
 
     @property
     def ground(self) -> Ground:
@@ -113,9 +116,11 @@ class CommanderDesk:
         done = math.floor((now - self._began[team]) / DECIDE_SECONDS)
         self._next[team] = max(now + SOONEST, self._began[team] + (done + 1 + self._dice.random()) * DECIDE_SECONDS)
         self._last[team] = now
+        self.why[team], self._news[team] = self._news[team], []
 
-    def _soon(self, team: int, now: float) -> None:
+    def _soon(self, team: int, now: float, *news: str) -> None:
         """Have a commander decide after a short while, not both at the same moment."""
+        self._news[team] += [n for n in news if n not in self._news[team]]
         self._next[team] = min(self._next[team], max(self._last[team] + SOONEST, now + self._dice.uniform(0.0, SOONEST)))
 
     def _notice_enemies(self, team: int, now: float) -> None:
@@ -125,7 +130,7 @@ class CommanderDesk:
             news |= when > seen.get(pid, -math.inf) + LOST
             seen[pid] = when
         if news:
-            self._soon(team, now)
+            self._soon(team, now, "enemy")
 
     def _notice(self, now: float) -> None:
         """Have both commanders decide soon if a flag has changed hands or, in rounds, if somebody is out."""
@@ -134,10 +139,10 @@ class CommanderDesk:
         alive = {pid for pid, p in gs.players.items() if p.alive} if self._rounds else set()
         fell = any(pid in gs.players for pid in self._alive_were - alive)  # and has not just left
         self._alive_were = alive
-        if state != self._flag_was or fell:
-            self._flag_was = state
-            for team in SIDES:
-                self._soon(team, now)
+        news = ["flag"] * (state != self._flag_was) + ["out"] * fell
+        self._flag_was = state
+        for team in SIDES if news else ():
+            self._soon(team, now, *news)
 
     def update(self, now: float) -> None:
         """Ask for new orders when it is time to, or when something decisive has happened."""

@@ -104,6 +104,7 @@ def test_replays_tell_what_was_ordered():
     for told in (red, blue):
         frames = [d["f"] for d in told["decisions"]]
         assert frames == sorted(frames) and frames[-1] <= replay["frames"]
+        assert any(not d["why"] for d in told["decisions"]) and any("out" in d["why"] or "enemy" in d["why"] for d in told["decisions"])
         for d in told["decisions"]:
             assert set(d["changed"]) <= set(d["orders"]) and all(len(o) == 6 for o in d["orders"].values())
     assert any("weights" in d for d in red["decisions"]) and not any("weights" in d for d in blue["decisions"])
