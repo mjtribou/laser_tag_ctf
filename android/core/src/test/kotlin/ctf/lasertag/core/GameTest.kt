@@ -148,6 +148,39 @@ class GameTest {
         assertFalse(UsualServer("new.example", "").isMeant("", 50007))
     }
 
+    @Test fun givesItsJoinCodeAndSaysWhyItWasRefused() {
+        ServerSocket(0).use { server ->
+            var tries = 0
+            thread(isDaemon = true) {
+                while (true) server.accept().use { s ->
+                    val hello = Json.parseObject(s.getInputStream().bufferedReader().readLine())
+                    val out = s.getOutputStream()
+                    if (hello["type"] == "info") { out.write("{\"type\": \"info\", \"map\": \"flat\"}\n".toByteArray()); return@use }
+                    if (hello["code"] != "green-duck") { out.write("{\"type\": \"refused\", \"why\": \"code\"}\n".toByteArray()); return@use }
+                    if (tries++ == 0) { out.write("{\"type\": \"refused\", \"why\": \"full\"}\n".toByteArray()); return@use }
+                    out.write("{\"type\": \"welcome\", \"pid\": 1, \"team\": 1, \"gameplay\": {\"player_height\": 1.8}}\n".toByteArray())
+                    Thread.sleep(2000)
+                }
+            }
+            val text = game.resolve("configs/maps/reactor.json").readText()
+            fun visit(code: String, until: (GameClient) -> Boolean): GameClient {
+                val client = GameClient("127.0.0.1", server.localPort, Visit("me", code = code)) { Arena.parse(text) }
+                client.start()
+                val end = seconds() + 15
+                while (seconds() < end && !until(client)) Thread.sleep(5)
+                return client.also { it.leave() }
+            }
+            for ((code, why) in listOf("" to "This server asks for a join code. Go back and fill it in", "blue-duck" to "The server does not accept this join code")) {
+                var lost: Status.Lost? = null
+                visit(code) { lost = it.status as? Status.Lost; lost != null }
+                assertEquals(why, lost?.why); assertTrue("trying again does not help", lost!!.final)
+            }
+            var full = false
+            val client = visit("green-duck") { full = full || (it.status as? Status.Lost)?.let { s -> s.why == "The server is full" && !s.final } == true; it.session != null }
+            assertTrue("it said that it was full", full); assertEquals("and there was room later", 1, client.session?.pid)
+        }
+    }
+
     @Test fun saysWhyItCannotPlay() {
         val free = ServerSocket(0).use { it.localPort }
         val client = GameClient("127.0.0.1", free, Visit("me")) { null }

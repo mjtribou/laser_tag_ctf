@@ -209,12 +209,15 @@ def test_holding_fire_until_it_is_time_or_they_are_found_out():
 
 
 # ---------- The league ----------
-def test_a_league_goes_on_with_the_commanders_of_another(tmp_path):
+def test_a_league_goes_on_with_the_commanders_of_another(tmp_path, monkeypatch):
     pytest.importorskip("torch")
     from training.crew import Crew
     from training.league import League, Plan
     from training.learn import Recipe
+    from training.plan import KINDS
 
+    for kind in ("spots", "plans"):
+        monkeypatch.setitem(KINDS, kind, replace(KINDS[kind], seconds=40.0))  # these matches only have to be played
     old = League(tmp_path / "old", Plan(), Recipe(), kind="rounds")
     old.begin(None)
     old.graduate()

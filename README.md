@@ -212,6 +212,20 @@ Set `BOT_DEBUG=1` when launching the client (e.g. `BOT_DEBUG=1 python client.py`
 
 Clients mirror many of these options in `configs/client_settings.json` (video, audio, HUD, cosmetics, discovery preferences).
 
+
+## On the internet
+Put a code that is hard to guess in a file, and start the server with it:
+```bash
+python -c "import secrets; print(secrets.token_hex(6))" > join-code.txt
+python server.py --code-file join-code.txt --no-discovery --map crossroads bearpit wormhole
+```
+- Only TCP port `50007` has to be open. `--no-discovery` keeps the server from answering on the local network, which is of no use there.
+- Players give the code with `python client.py --host ADDRESS --code CODE`, or in the menu of the Android app from version 1.6. The app can also be built with the address and the code filled in, see [android/README.md](android/README.md).
+- `max_players` and `max_spectators` in `configs/defaults.json` say how many may come in. Each team keeps five players, and robots make room for people.
+- Connections that say nothing are closed after 5 seconds, one address cannot connect all the time, and a client that sends too much is read more slowly.
+- If the game breaks down, the server ends with an error, so let something like systemd with `Restart=on-failure` start it again.
+- The code keeps strangers out, but it is not a password for anything important: it goes over the network as plain text.
+
 ## Architecture Notes
 - `game/player_movement.py` moves players: running, jumping, falling and colliding with blocks. It needs neither Panda3D nor Bullet, so clients run the same code. `game/prediction.py` uses it to move you at once and then agree with the server. Bullet handles grenades and ragdolls.
 - `server.py` bootstraps Panda3D/Bullet, constructs the ECS world, spawns flags & players as entities, and runs pre/post physics systems each frame.
@@ -259,7 +273,7 @@ laser_tag_ctf/
 - ✅ First-person arm blaster with recoil and muzzle flash (`render/view_model.py`)
 - ✅ Live scoreboard, killfeed, message feed in client HUD
 - ✅ Your own movement is predicted on the client and reconciled with the server (`game/prediction.py`)
-- 🚧 Authentication/persistence is absent; server trusts LAN clients
+- 🚧 There are no accounts, and what players send is not encrypted. See [On the internet](#on-the-internet) before you let strangers reach a server
 - ✅ Sounds you can place, and music (`render/sounds.py`)
 - 🚧 Robots do not hear yet
 - 🚧 Additional game modes (multi-flag, king-of-the-hill) can be layered by adding systems/components

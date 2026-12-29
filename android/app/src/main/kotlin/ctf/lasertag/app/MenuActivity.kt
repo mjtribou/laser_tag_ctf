@@ -24,6 +24,7 @@ class MenuActivity : Activity() {
     private lateinit var host: EditText
     private lateinit var port: EditText
     private lateinit var name: EditText
+    private lateinit var code: EditText
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -34,11 +35,18 @@ class MenuActivity : Activity() {
         port = field("Port", settings.port.toString(), InputType.TYPE_CLASS_NUMBER)
         name = field("Your name", settings.name, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_FLAG_CAP_WORDS)
         name.filters = arrayOf(InputFilter.LengthFilter(32))
-        name.imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_FULLSCREEN
+        code = field("Join code", settings.code, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+        code.hint = "If it asks for one"
+        code.filters = arrayOf(InputFilter.LengthFilter(64))
+        code.imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_FULLSCREEN
 
         val where = LinearLayout(this).apply {
             addView(column(label("Server address"), host), LinearLayout.LayoutParams(0, WRAP_CONTENT, 3f))
             addView(column(label("Port"), port), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(12f) })
+        }
+        val who = LinearLayout(this).apply {
+            addView(column(label("Your name"), name), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(column(label("Join code"), code), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(12f) })
         }
         val start = LinearLayout(this).apply {
             addView(button("Play", Color.rgb(38, 100, 220)) { play(false) }.apply { id = R.id.play }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 3f))
@@ -46,7 +54,7 @@ class MenuActivity : Activity() {
         }
         val join = column(
             label("LASER TAG", 28f, Color.WHITE), label("Capture the flag", 14f),
-            where, label("Your name"), name,
+            where, who,
             start,
         )
         val choices = column(
@@ -107,6 +115,7 @@ class MenuActivity : Activity() {
         if (address.isEmpty()) { host.error = "The address of the computer that runs the game"; return }
         settings.host = address
         settings.port = number
+        settings.code = code.text.toString().trim()
         settings.name = name.text.toString().trim().ifEmpty { "Player" }
         host.setText(address)
         port.setText(number.toString())

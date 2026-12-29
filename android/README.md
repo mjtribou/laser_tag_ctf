@@ -12,6 +12,7 @@ cd android
 The app is then in `app/build/outputs/apk/release/app-release.apk`.
 
 - To have your server filled in from the start, put `laserTag.server=ADDRESS:PORT` in `android/local.properties`. Git ignores that file. When the server moves, add `laserTag.formerServer=OLD_ADDRESS:PORT`, and everyone who has never entered another address moves along.
+- If your server asks for a join code, put it in the same file as `laserTag.code=CODE` (letters, digits and hyphens). Anyone who has the app can then join without typing anything, so only give it to those you want there.
 - The app is signed with the debug key of the computer that builds it. Keep building on the same computer, or Android will refuse the update until you remove the old app.
 - **The arenas and sounds are part of the app.** Build and install it again after changing anything in `configs/maps`, `configs/noises.json` or `sounds`.
 

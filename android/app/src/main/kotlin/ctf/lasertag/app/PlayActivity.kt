@@ -96,7 +96,7 @@ class PlayActivity : Activity() {
         super.onStart()
         later.removeCallbacks(leaveNow)
         if (client == null) {
-            client = GameClient(settings.host, settings.port, Visit(settings.name, watch != null, renderer.usualRules, notes::add), renderer::loadArena).also {
+            client = GameClient(settings.host, settings.port, Visit(settings.name, watch != null, renderer.usualRules, notes::add, settings.code), renderer::loadArena).also {
                 renderer.client = it
                 screen.client = it
                 it.start()

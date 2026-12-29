@@ -887,8 +887,9 @@ class ServerBrowserApp(ShowBase):
             pass
 
 class NetworkClient:
-    def __init__(self, cfg, name="Player", team_pref: str = "auto", spectator: bool = False, hat: Any = None):
+    def __init__(self, cfg, name="Player", team_pref: str = "auto", spectator: bool = False, hat: Any = None, code: str = ""):
         self.cfg = cfg
+        self.code = code  # that the server may ask for
         self.name = name
         self.team_pref = team_pref
         self.hat = hat  # shown to everyone else
@@ -915,10 +916,14 @@ class NetworkClient:
                 "hat": self.hat,
                 "spectator": self.spectator,
                 "packed": True,
+                **({"code": self.code} if self.code else {}),
             },
         )
         self.reader = PackedReader(self.reader)
         welcome = await read_json(self.reader)
+        if welcome.get("type") == "refused":
+            wrong = "The server does not accept this join code" if self.code else "The server asks for a join code. Give it with --code"
+            raise ConnectionError({"full": "The server is full", "code": wrong}.get(welcome.get("why"), "The server refused"))
         self.pid = welcome.get("pid")
         self.team = welcome.get("team")
         self.gameplay = welcome.get("gameplay")
@@ -1155,7 +1160,8 @@ class GameApp(ShowBase):
 
         self.cfg = cfg
         self.client = NetworkClient(
-            cfg, name=name, team_pref=team_pref, spectator=self.spectator, hat=self.settings.get("profile", {}).get("headgear")
+            cfg, name=name, team_pref=team_pref, spectator=self.spectator, hat=self.settings.get("profile", {}).get("headgear"),
+            code=str(self.settings.get("network", {}).get("join_code") or ""),
         )
         self.host, self.port = host, port
         self.manual_host = bool(manual_host)
@@ -3359,6 +3365,7 @@ def main():
     ap.add_argument("--name", default=None)
     ap.add_argument("--host", default=None, help="Server host; omit to auto-discover on LAN")
     ap.add_argument("--port", type=int, default=None)
+    ap.add_argument("--code", default=None, help="Join code, if the server asks for one")
     ap.add_argument("--spectator", action="store_true", help="Join without spawning and free-fly the camera")
     ap.add_argument(
         "--interp_delay",
@@ -3375,6 +3382,8 @@ def main():
     args = ap.parse_args()
     cfg = load_config(args.config)
     settings = load_settings(args.settings)
+    if args.code:
+        settings.setdefault("network", {})["join_code"] = args.code
 
     # Apply PRC (window, vsync, audio device) before engine init
     apply_prc_from_settings(settings)

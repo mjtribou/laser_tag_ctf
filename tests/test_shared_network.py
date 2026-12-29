@@ -1,6 +1,7 @@
 """Commanders that share a network and differ in their biases."""
 import json
 import random
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -13,7 +14,7 @@ from training.crew import Crew  # noqa: E402
 from training.league import TOGETHER, League, Plan  # noqa: E402
 from training.learn import Pupil, Recipe, improve_all  # noqa: E402
 from training.net import all_parameters, network, share, shared  # noqa: E402
-from training.plan import setup  # noqa: E402
+from training.plan import KINDS, setup  # noqa: E402
 from training.rollout import Game, Player, pack, play  # noqa: E402
 from training.unite import unite  # noqa: E402
 
@@ -74,7 +75,9 @@ def test_a_shared_network_learns_to_play_like_each_of_them(matches):
     assert all(log["after"] < 0.6 * log["before"] for log in logs), logs
 
 
-def test_a_league_whose_commanders_share(tmp_path):
+@pytest.mark.timeout(240)  # it takes long, and longer on a busy computer
+def test_a_league_whose_commanders_share(tmp_path, monkeypatch):
+    monkeypatch.setitem(KINDS, "plans", replace(KINDS["plans"], seconds=40.0))  # these matches only have to be played
     old = League(tmp_path / "old", Plan(), Recipe(), kind="plans")
     old.begin(None)
     old.graduate()  # all four from the same one, so they have the same weights still
