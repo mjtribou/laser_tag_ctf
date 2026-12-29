@@ -181,6 +181,8 @@ def test_tough_opponents_come_up_more_often(league):
         kinds["live" if live else "past" if you.file else "scripted"] += 1
         assert not live or you.name in STYLES
     assert 0.38 < kinds["live"] / 600 < 0.52 and 0.23 < kinds["past"] / 600 < 0.37
+    league.plan = Plan(live=0.0, past=0.0)  # only scripted ones
+    assert not any(league.opponent(viper)[0].file for _ in range(100))
 
 
 def test_a_copy_is_kept_when_it_beats_the_last_one(league):

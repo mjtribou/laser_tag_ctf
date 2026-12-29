@@ -232,6 +232,12 @@ def test_a_league_goes_on_with_the_commanders_of_another(tmp_path):
     third = League(tmp_path / "third", Plan(), Recipe(), kind="spots")  # these have a map already
     third.take_over(tmp_path / "new")
     assert all((third.nets[n].weights()[k] == v).all() for n, net in again.nets.items() for k, v in net.weights().items())
+    planners = League(tmp_path / "planners", Plan(matches=4), Recipe(rounds=1), kind="plans")  # and these make plans as well
+    planners.take_over(tmp_path / "new")
+    with Crew(2, kind=None) as crew:
+        planners.round(crew)
+        planners.learn()
+    assert planners.state.round == 1 and "Viper-old" in {p["name"] for p in planners.state.past}
     calm = League(tmp_path / "calm", Plan(), Recipe(), kind="spots")
     calm.take_over(tmp_path / "new", steady=6.0)
     more = calm.nets["Viper"].weights()["orders.bias"] - third.nets["Viper"].weights()["orders.bias"]

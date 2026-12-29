@@ -201,7 +201,8 @@ class League:
         They meet those they were, some from before, and the very first.
         ``steady`` makes them likelier to keep an order: who never does cannot
         find out what it is worth. Commanders who gave new orders 96% of the
-        time won as much with a push of 6, which made it 57%.
+        time won as much against each other with a push of 6, which made it 57%,
+        but two or three rounds in a hundred less against the scripted ones.
         """
         before = State.read(folder / "league.json")
         for x in before.learners:
@@ -409,6 +410,8 @@ def main() -> None:
     parser.add_argument("--threads", type=int, default=8, help="for learning, while the workers rest")
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu", help="for learning")
     parser.add_argument("--matches", type=int, default=Plan.matches, help="in a round")
+    parser.add_argument("--live", type=float, default=Plan.live, help="share of matches against the latest versions of each other")
+    parser.add_argument("--past", type=float, default=Plan.past, help="share against older copies. The rest are against the scripted commanders")
     parser.add_argument("--rate", type=float, default=Recipe.rate, help="how fast to learn")
     parser.add_argument("--taste", type=float, default=Recipe.taste, help="how much their styles matter")
     parser.add_argument("--steady", type=float, default=0.0, help="with --upgrade: how much likelier they are to keep an order to begin with")
@@ -416,9 +419,11 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--kind", choices=KINDS, default="classic", help="of game, for a new run")
     args = parser.parse_args()
+    if min(args.live, args.past) < 0 or args.live + args.past > 1:
+        parser.error("--live and --past are shares of all matches, and cannot be more than 1 together")
     torch.set_num_threads(args.threads)
     torch.manual_seed(args.seed)
-    league = League(journal.RUNS / args.run, Plan(matches=args.matches), Recipe(rate=args.rate, taste=args.taste, effort=args.effort), args.seed, args.kind, args.device)
+    league = League(journal.RUNS / args.run, Plan(matches=args.matches, live=args.live, past=args.past), Recipe(rate=args.rate, taste=args.taste, effort=args.effort), args.seed, args.kind, args.device)
     with Crew(args.workers, kind=league.state.kind, door=league.folder / "helpers.sock" if args.helpers else None) as crew:
         if not league.state.learners:
             league.take_over(args.upgrade, steady=args.steady) if args.upgrade else league.begin(args.start)
