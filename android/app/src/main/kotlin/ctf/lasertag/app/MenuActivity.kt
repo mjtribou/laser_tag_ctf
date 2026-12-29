@@ -17,6 +17,8 @@ import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import ctf.lasertag.core.FoundServer
+import ctf.lasertag.core.ServerFinder
 
 /** Where to play and under which name. */
 class MenuActivity : Activity() {
@@ -25,6 +27,10 @@ class MenuActivity : Activity() {
     private lateinit var port: EditText
     private lateinit var name: EditText
     private lateinit var code: EditText
+    private lateinit var list: LinearLayout
+    private var finder: ServerFinder? = null
+    private var found: List<FoundServer>? = null  // null while nobody has had time to answer
+    private var chosen = false  // by hand, so leave it alone
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -40,6 +46,7 @@ class MenuActivity : Activity() {
         code.filters = arrayOf(InputFilter.LengthFilter(64))
         code.imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_FULLSCREEN
 
+        list = column()
         val where = LinearLayout(this).apply {
             addView(column(label("Server address"), host), LinearLayout.LayoutParams(0, WRAP_CONTENT, 3f))
             addView(column(label("Port"), port), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(12f) })
@@ -53,9 +60,10 @@ class MenuActivity : Activity() {
             addView(button("Watch", Color.rgb(58, 56, 96)) { play(true) }.apply { id = R.id.watch }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 2f).apply { marginStart = dp(12f) })
         }
         val join = column(
-            label("LASER TAG", 28f, Color.WHITE), label("Capture the flag", 14f),
-            where, who,
-            start,
+            label("LASER TAG", 28f, Color.WHITE),
+            label("Servers"), list,
+            who, start,
+            label("Or fill in where to play"), where,
         )
         val choices = column(
             label("Settings", 18f, Color.WHITE), *playSettings(settings).toTypedArray(),
@@ -75,11 +83,49 @@ class MenuActivity : Activity() {
     override fun onResume() {
         super.onResume()
         Speaker.of(this).run { playMusic("menu"); resume() }
+        found = null
+        showServers()
+        finder = ServerFinder(settings.servers, { servers -> runOnUiThread { if (servers.isNotEmpty() || found != null) { found = servers; chooseOnlyOne(); showServers() } } }).also { it.start() }
+        list.postDelayed(noneYet, 4000)
     }
 
     override fun onPause() {
+        finder?.stop()
+        finder = null
+        list.removeCallbacks(noneYet)
         Speaker.of(this).pause()
         super.onPause()
+    }
+
+    // ---------- The list of servers ----------
+    private val noneYet = Runnable { if (found == null) { found = emptyList(); showServers() } }
+
+    private fun isChosen(s: FoundServer) = host.text.toString().trim().equals(s.host, ignoreCase = true) && port.text.toString() == s.port.toString()
+
+    private fun choose(s: FoundServer) {
+        host.setText(s.host)
+        port.setText(s.port.toString())
+        host.error = null
+    }
+
+    /** With a single server around, and none where we would go otherwise, there is nothing to choose. */
+    private fun chooseOnlyOne() {
+        val only = found?.singleOrNull() ?: return
+        if (!chosen && !host.hasFocus() && !isChosen(only)) choose(only)
+    }
+
+    private fun showServers() {
+        list.removeAllViews()
+        val servers = found
+        if (servers.isNullOrEmpty()) {
+            list.addView(label(if (servers == null) "Looking for servers…" else "None found on this network", 15f, Color.GRAY).apply { setPadding(0, dp(6f), 0, dp(6f)) })
+            return
+        }
+        for (s in servers) {
+            val row = button("${s.name}   ${s.about}", if (isChosen(s)) Color.rgb(34, 66, 130) else Color.rgb(40, 39, 66)) { chosen = true; choose(s); showServers() }
+            row.apply { textSize = 15f; gravity = Gravity.START or Gravity.CENTER_VERTICAL; isSelected = isChosen(s); minHeight = dp(44f); minimumHeight = dp(44f); maxLines = 1 }
+            list.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(6f) })
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -116,6 +162,7 @@ class MenuActivity : Activity() {
         settings.host = address
         settings.port = number
         settings.code = code.text.toString().trim()
+        settings.joining()
         settings.name = name.text.toString().trim().ifEmpty { "Player" }
         host.setText(address)
         port.setText(number.toString())

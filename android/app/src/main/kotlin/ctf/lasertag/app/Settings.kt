@@ -29,6 +29,17 @@ class Settings(context: Context) {
     var port: Int
         get() = if (atUsual) usual.port else kept.getInt("port", UsualServer.DEFAULT_PORT)
         set(v) = kept.edit().putInt("port", v).apply()
+    /** Where to look for servers besides on the local network: the usual one, this one and those joined lately. */
+    val servers: List<Pair<String, Int>>
+        get() = (listOf(usual.host to usual.port, host to port) + recent).filter { it.first.isNotEmpty() }.distinct()
+    private val recent get() = kept.getString("recent", "")!!.lines().filter { it.isNotEmpty() }.map { split(it, UsualServer.DEFAULT_PORT) }
+
+    /** Remembers the present server among the last few. */
+    fun joining() {
+        val all = (listOf(host to port) + recent).distinct().take(5)
+        kept.edit().putString("recent", all.joinToString("\n") { (h, p) -> if (':' in h) h else "$h:$p" }).apply()
+    }
+
     /** What this server asks for at the door, if anything. One that came with the app is not kept, so that a newer app can bring a new one. */
     var code: String
         get() = kept.getString("code", null) ?: codeInApp

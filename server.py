@@ -2,7 +2,7 @@
 # grenades, ragdolls and laser ray tests against the block-built world.
 import gc
 import itertools
-import asyncio, json, math, time, random, argparse, signal, importlib, traceback, weakref
+import asyncio, json, math, time, random, argparse, signal, importlib, secrets, socket, traceback, weakref
 from functools import partial
 from typing import Callable, Dict, Any, List, MutableMapping, Tuple, Optional, Set, Type
 from pathlib import Path
@@ -129,6 +129,7 @@ class Beat:
 
 # ---------- Server ----------
 class LaserTagServer:
+    identity = secrets.token_hex(8)  # by which clients know that two addresses lead to the same server
     built_arenas: Optional[Dict[str, Any]] = None  # a dict here keeps arenas for the next server, by file
 
     def __init__(self, cfg: Dict[str, Any], headless: bool = False):
@@ -197,6 +198,7 @@ class LaserTagServer:
         self._bot_debug_viewers: Set[asyncio.StreamWriter] = weakref.WeakSet()
         self.spectator_clients: List[asyncio.StreamWriter] = []
         doors = self.cfg["server"]
+        self.name = clean_name(doors.get("name") or socket.gethostname().partition(".")[0])  # shown in lists of servers
         self.door = Door(str(doors.get("join_code") or ""), int(doors.get("max_players", MAX_PLAYERS)), int(doors.get("max_spectators", MAX_PLAYERS)))
         self._voxel_query: Optional[VoxelQuery] = None
 
@@ -283,6 +285,8 @@ class LaserTagServer:
             captures_to_win = int(rounds_info.get('to_win', captures_to_win) or captures_to_win)
         stats: Dict[str, Any] = {
             'version': 1,
+            'id': self.identity,
+            'code': bool(self.door.code),
             'uptime': max(0.0, now() - self.start_time),
             'players': {
                 'total': total_players,
@@ -1165,7 +1169,7 @@ class LaserTagServer:
         if not isinstance(hello, dict) or hello.get("type") != "hello":
             try:
                 if isinstance(hello, dict) and hello.get("type") == "info":
-                    await send_json(writer, {"type": "info", "map": Path(self.map_file).stem})
+                    await send_json(writer, {"type": "info", "map": Path(self.map_file).stem, "name": self.name, "stats": self.get_public_stats()})
                 writer.close()
                 await writer.wait_closed()
             except OSError:
@@ -1515,6 +1519,19 @@ def arena_file(name: str) -> str:
     return path.as_posix()
 
 
+async def answer_seekers(server: "LaserTagServer") -> None:
+    """Tell clients on the local network that look for servers about this one."""
+    cfg = server.cfg["server"]
+    for _ in range(20):
+        try:
+            await lan_discovery_server(server.name, cfg["port"], cfg["lan_discovery_port"], server.get_public_stats)
+        except OSError as e:  # the last match, or another server on this computer, still has the port
+            problem = e
+            await asyncio.sleep(0.5)
+    print(f"[discovery] not in the list of servers on the local network: {problem}")
+    await asyncio.Event().wait()  # the game goes on without
+
+
 def join_code(file: str) -> str:
     """Read the code that players have to give. It is in a file, as others on the computer can see the command line."""
     try:
@@ -1535,6 +1552,8 @@ async def main_async(args, arena: Optional[str] = None, only: bool = True) -> bo
         cfg["server"]["bot"]["commanders"] = {"red": args.commanders[0], "blue": args.commanders[-1]}
     if getattr(args, "code_file", None):
         cfg["server"]["join_code"] = join_code(args.code_file)
+    if getattr(args, "name", None):
+        cfg["server"]["name"] = args.name
     if getattr(args, "no_discovery", False):
         cfg["server"]["lan_discovery_port"] = 0
     server = LaserTagServer(cfg)
@@ -1568,12 +1587,7 @@ async def main_async(args, arena: Optional[str] = None, only: bool = True) -> bo
 
     tasks = [asyncio.create_task(server._broadcast_loop(), name="broadcast"), asyncio.create_task(server.run(), name="game_loop")]
     if cfg["server"]["lan_discovery_port"]:
-        tasks.append(asyncio.create_task(lan_discovery_server(
-            cfg["server"]["name"],
-            cfg["server"]["port"],
-            cfg["server"]["lan_discovery_port"],
-            server.get_public_stats,
-        ), name="discovery"))
+        tasks.append(asyncio.create_task(answer_seekers(server), name="discovery"))
 
     def _report_done(t: asyncio.Task):
         if t.cancelled():  # normal shutdown
@@ -1607,6 +1621,7 @@ def main():
     ap.add_argument("--config", default="configs/defaults.json")
     ap.add_argument("--map", nargs="+", metavar="NAME", help="arena to play: a name from configs/maps, or a path to a map file. With several, each match is on the next one")
     ap.add_argument("--commanders", nargs="+", metavar="NAME", help="who commands the bots: one for both teams, or red's and then blue's. A name, random, scripted, learned or none")
+    ap.add_argument("--name", help="what to call this server in lists of servers. The name of the computer if left out")
     ap.add_argument("--code-file", metavar="FILE", help="only let in players who give the join code that is in this file")
     ap.add_argument("--no-discovery", action="store_true", help="do not answer those who look for servers on the local network. For a server on the internet")
     args = ap.parse_args()

@@ -2,13 +2,16 @@
 import asyncio
 import json
 import random
+import socket
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
 import server as game_server
 from common.door import Allowance, Door, clean_name
+from common.net import is_near
 from tests.test_network import ROOT, Client, _config, _free_port, running_server
 
 pytestmark = pytest.mark.slow
@@ -230,3 +233,40 @@ def test_memory_does_not_grow_with_every_move():
         if n % 120 == 119:
             kept.append(TransformState.getNumStates())
     assert len(game.gs.players) == 10 and kept[1] < kept[0] + 200, kept
+
+
+def test_a_server_tells_lists_about_itself():
+    async def scenario():
+        async with running_server(join_code="green-duck", name="Den \x07") as (game, port):
+            here = await Client.join(port, code="green-duck")
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(b'{"type": "info"}\n')
+            told = json.loads(await asyncio.wait_for(reader.readline(), 5))
+            writer.close()
+            await here.leave()
+            assert told["name"] == "Den" and told["map"] == "reactor" and "green-duck" not in json.dumps(told)
+            stats = told["stats"]
+            assert stats["code"] is True and stats["id"] == game.identity and stats["players"]["humans"] == 1 and stats["players"]["max"] == 10
+        async with running_server() as (game, _):
+            assert game.name and game.get_public_stats()["code"] is False, "called after the computer"
+
+    asyncio.run(scenario())
+
+
+def test_only_the_neighbours_are_answered():
+    near = ["127.0.0.1", "192.168.1.5", "10.1.2.3", "172.16.0.9", "100.92.1.1", "169.254.3.3"]
+    assert all(map(is_near, near)) and not any(map(is_near, ["8.8.8.8", "100.128.0.1", "nobody", ""]))
+
+
+def test_the_game_goes_on_when_it_cannot_be_listed(monkeypatch, capsys):
+    monkeypatch.setattr(game_server, "asyncio", SimpleNamespace(**{**vars(asyncio), "sleep": lambda _: asyncio.sleep(0)}))
+
+    async def scenario():
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as taken:
+            taken.bind(("0.0.0.0", 0))
+            server = SimpleNamespace(name="x", get_public_stats=dict, cfg={"server": {"port": 1, "lan_discovery_port": taken.getsockname()[1]}})
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(game_server.answer_seekers(server), 1.0)
+
+    asyncio.run(scenario())
+    assert "not in the list" in capsys.readouterr().out

@@ -19,6 +19,9 @@ The app is then in `app/build/outputs/apk/release/app-release.apk`.
 ## Install
 Copy the APK to the phone and open it there. Android asks once whether that app (your browser or file manager) may install apps. With a cable and USB debugging, `adb install -r app-release.apk` does the same.
 
+## Find a server
+The menu lists the servers on your local network by themselves, with the arena and how many people are in it. It also lists your usual server and the last ones you joined, wherever they are. Tap one and then **Play**. If there is only one, it is chosen for you. A server on another network, or one started with `--no-discovery`, has to be filled in by hand the first time. A guest network often keeps devices from seeing each other.
+
 ## Play
 | | Touch | Gamepad |
 |---|---|---|
