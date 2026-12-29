@@ -232,5 +232,9 @@ def test_a_league_goes_on_with_the_commanders_of_another(tmp_path):
     third = League(tmp_path / "third", Plan(), Recipe(), kind="spots")  # these have a map already
     third.take_over(tmp_path / "new")
     assert all((third.nets[n].weights()[k] == v).all() for n, net in again.nets.items() for k, v in net.weights().items())
+    calm = League(tmp_path / "calm", Plan(), Recipe(), kind="spots")
+    calm.take_over(tmp_path / "new", steady=6.0)
+    more = calm.nets["Viper"].weights()["orders.bias"] - third.nets["Viper"].weights()["orders.bias"]
+    assert np.flatnonzero(more).tolist() == [1] and more[1] == pytest.approx(6.0, abs=1e-4)
     assert {"Viper-old", "Viper-old-old"} <= {p["name"] for p in third.state.past} | {f"{p['name']}-old" for p in new.state.past}
     assert all((tmp_path / "third" / "olds" / p["file"].split("/")[-1]).exists() for p in third.state.past)

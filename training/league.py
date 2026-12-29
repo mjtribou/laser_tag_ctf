@@ -195,10 +195,13 @@ class League:
         self._enter(SCHOOL, "", load(start)[0] if start else network(self.kind.layout).weights())
         self.save()
 
-    def take_over(self, folder: Path, olds: int = 3) -> None:
+    def take_over(self, folder: Path, olds: int = 3, steady: float = 0.0) -> None:
         """Go on with the commanders of another league, given a map if they had none.
 
         They meet those they were, some from before, and the very first.
+        ``steady`` makes them likelier to keep an order: who never does cannot
+        find out what it is worth. Commanders who gave new orders 96% of the
+        time won as much with a push of 6, which made it 57%.
         """
         before = State.read(folder / "league.json")
         for x in before.learners:
@@ -207,7 +210,10 @@ class League:
             for p in past[:1] * (len(past) > olds + 1) + past[-olds - 1:-1]:
                 self.state.past.append({**p, "name": f"{p['name']}-old", "file": self._bring(folder, p["file"])})
             weights, about = load(self._bring(folder, x.file))
-            self._enter(x.name, x.style, weights if about["version"] == self.kind.layout.version else upgrade(weights, to=self.kind.layout))
+            weights = weights if about["version"] == self.kind.layout.version else upgrade(weights, to=self.kind.layout)
+            weights["orders.bias"] = np.array(weights["orders.bias"])
+            weights["orders.bias"][self.kind.layout.slices["keep"].start + 1] += steady
+            self._enter(x.name, x.style, weights)
         self.state.stage = "league"
         self.save()
 
@@ -405,6 +411,7 @@ def main() -> None:
     parser.add_argument("--matches", type=int, default=Plan.matches, help="in a round")
     parser.add_argument("--rate", type=float, default=Recipe.rate, help="how fast to learn")
     parser.add_argument("--taste", type=float, default=Recipe.taste, help="how much their styles matter")
+    parser.add_argument("--steady", type=float, default=0.0, help="with --upgrade: how much likelier they are to keep an order to begin with")
     parser.add_argument("--effort", type=float, default=Recipe.effort, help="what a new order costs, when winning a round is worth 1")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--kind", choices=KINDS, default="classic", help="of game, for a new run")
@@ -414,7 +421,7 @@ def main() -> None:
     league = League(journal.RUNS / args.run, Plan(matches=args.matches), Recipe(rate=args.rate, taste=args.taste, effort=args.effort), args.seed, args.kind, args.device)
     with Crew(args.workers, kind=league.state.kind, door=league.folder / "helpers.sock" if args.helpers else None) as crew:
         if not league.state.learners:
-            league.take_over(args.upgrade) if args.upgrade else league.begin(args.start)
+            league.take_over(args.upgrade, steady=args.steady) if args.upgrade else league.begin(args.start)
         league.run(crew, args.hours, args.rounds)
 
 
