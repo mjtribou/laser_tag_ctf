@@ -70,7 +70,8 @@ def _speed(matches: List[Dict[str, Any]], hours: Dict[int, float]) -> List[List[
 
 
 def collect(folder: Path, recent: int = RECENT) -> Dict[str, Any]:
-    matches = list(journal.read(folder / "matches.jsonl"))
+    played = list(journal.read(folder / "matches.jsonl"))
+    matches = journal.whole(played)
     updates = list(journal.read(folder / "updates.jsonl"))
     late = matches[-recent:]
     hours = {u["round"]: u["hours"] for u in updates}
@@ -98,9 +99,9 @@ def collect(folder: Path, recent: int = RECENT) -> Dict[str, Any]:
     return {
         "name": folder.name, "made": time.time(), "kind": "rounds" if rounds else "classic", "scripted": {n: p.about for n, p in scripted.items()},
         "played": (folder / "updates.jsonl").stat().st_mtime if updates else time.time(), "school": hours.get(max(school) + 1) if school else None,
-        "won": _won(matches, hours), "speed": _speed(matches, hours), "matches": len(matches), "recent": len(late),
+        "won": _won(matches, hours), "speed": _speed(played, hours), "matches": len(played), "recent": len(late),
         "rounds": max((u["round"] for u in updates), default=0), "hours": max((u["hours"] for u in updates), default=0.0),
-        "decisions": sum(sum(e["decisions"]) for e in matches),
+        "decisions": sum(sum(e["decisions"]) for e in played),
         "ratings": [{"name": n, "kind": kinds[n], "rating": ratings[n].rating, "unsure": ratings[n].unsure, "matches": ratings[n].matches} for n in ranked],
         "scores": {a: {b: [round(s, 3), n] for b, (s, n) in row.items()} for a, row in scores.items()},
         "habits": {n: {h: round(float(np.mean([x.get(h, 0.0) for x in rows])), 3) for h in HABITS} for n, rows in habits.items()},

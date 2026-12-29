@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import random
 from dataclasses import dataclass, replace
-from typing import Any, Dict, Mapping, Tuple
+from typing import Any, Dict, Mapping, Sequence, Tuple
 
 from game.commander.features import CLASSIC, Layout
 from game.commander.plans import LAYOUT
@@ -12,6 +12,7 @@ from game.commander.point_scripted import POINT_PERSONALITIES
 from game.commander.scripted import PERSONALITIES
 from game.commander.spot_features import SPOTS
 
+from .drills import DRILLS, TO_WIN
 from .match import Setup
 
 SECONDS = 180.0
@@ -49,10 +50,15 @@ def skills(dice: random.Random, uneven: float = 0.08) -> Dict[str, Any]:
             for side in ("red", "blue")}
 
 
-def setup(dice: random.Random, seconds: float = 0.0, kind: str = "classic") -> Setup:
-    """Draw up a match. It is as long as is usual for its kind, unless ``seconds`` says otherwise."""
+def setup(dice: random.Random, seconds: float = 0.0, kind: str = "classic", arenas: Sequence[str] = (), drills: float = 0.0) -> Setup:
+    """Draw up a match. It is as long as is usual for its kind, unless ``seconds`` says otherwise.
+
+    ``arenas`` leaves out all others, and ``drills`` is the share of matches that are one.
+    """
     k = KINDS[kind]
-    return Setup(
+    k = replace(k, arenas={a: k.arenas[a] for a in arenas}) if arenas else k
+    made = Setup(
         dice.choices(list(k.arenas), list(k.arenas.values()))[0], seed=dice.randrange(1, 2**31), seconds=seconds or k.seconds,
         per_team=dice.choice((4, 5, 5, 5, 6)), to_win=k.to_win, skill=skills(dice), pauses=k.pauses,
     )
+    return replace(made, drill=dice.choice(DRILLS), to_win=TO_WIN) if drills and dice.random() < drills else made

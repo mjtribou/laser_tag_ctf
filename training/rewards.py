@@ -48,6 +48,12 @@ def _numbers(match, team: int) -> float:
     return LEFT * (left[0] - left[1]) if match.server.game_mode.phase == "live" else 0.0
 
 
+def won(match, team: int) -> float:
+    """Return what the captures, or rounds, so far are worth."""
+    ours, theirs = match.result.captures[::1 if team == TEAM_RED else -1]
+    return CAPTURE * (ours - theirs)
+
+
 def standing(match, team: int) -> float:
     us, them = (0, 1) if team == TEAM_RED else (1, 0)
     r = match.result
