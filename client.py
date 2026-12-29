@@ -90,7 +90,7 @@ from game.prediction import CROUCH, JUMP, WALK, Move, Predictor
 from game.map_gen import load_from_file as load_map_from_file
 from game.rewind import shown_between, teleported
 from game.shooting import (
-    EYE_HEIGHT, recoil_after_shot, recoil_after_time, shot_chance, shot_direction, spread_degrees, trace,
+    EYE_HEIGHT, distance_to_wall, recoil_after_shot, recoil_after_time, shot_chance, shot_direction, spread_degrees, trace,
 )
 from engine.config import get as engine_config_get
 from tools import perf_dump
@@ -101,6 +101,7 @@ from render.arena_props import ArenaProps
 from render.arena_theme import apply_lighting, load_theme, make_glow, make_sky, make_trim
 from render.blast import Blast
 from render.block_textures import load_block_textures
+from render.grenades import Grenades
 from render.hats import HatRack
 from render.robot_skin import RobotSkin
 from render.sounds import Ear, MatchSounds, SoundBoard, music_for, set_up_openal
@@ -1313,7 +1314,6 @@ class GameApp(ShowBase):
                 print(f"[init] Could not make the first-person blaster: {e}")
         self._prev_pos = {}     # pid -> (x, y)
         self._last_base_h = {}  # pid -> float last computed base heading
-        self.grenade_nodes = {}  # gid -> NodePath
         self._seen_explosions = set()  # their numbers
         self._grenade_hold_start = None
         self.blasts = []
@@ -1339,6 +1339,8 @@ class GameApp(ShowBase):
             self._neutral_flag_color = LColor(*col)
         except Exception:
             self._neutral_flag_color = LColor(1.0, 0.92, 0.25, 1.0)
+
+        self.grenades = self._make_grenades()
 
         # cosmetics
         self.local_team = None  # filled post-handshake
@@ -2621,6 +2623,15 @@ class GameApp(ShowBase):
         self.sound_board.play_music(music_for(latest))
         self.sound_board.update(dt)
 
+    def _make_grenades(self) -> Grenades:
+        model = skin = None
+        try:
+            model, skin = self.loader.loadModel("models/grenade.glb"), RobotSkin("models/textures/grenade")
+        except Exception as e:
+            print(f"[init] Could not load the grenade model: {e}. Showing only its light.")
+            model = None
+        return Grenades(self.render, self.camera, model, skin, {team: self._get_flag_color(team) for team in (TEAM_RED, TEAM_BLUE)})
+
     def _get_flag_color(self, team: int) -> LColor:
         colors = self.cfg.get("colors", {})
         if team == TEAM_RED:
@@ -3005,26 +3016,12 @@ class GameApp(ShowBase):
                     del self._last_base_h[pid]
 
         # --- Grenades ---
-        g_present = set()
         latest = s1 or s0
         if latest:
-            for g in latest.get("grenades", []):
-                gid = g.get("id")
-                node = self.grenade_nodes.get(gid)
-                if node is None:
-                    node = self.loader.loadModel("models/misc/sphere")
-                    node.setScale(0.2)
-                    node.setColor(*((1.0, 0.25, 0.2, 1.0) if g.get("team") == TEAM_RED else (0.25, 0.5, 1.0, 1.0)))
-                    make_glow(node)
-                    node.reparentTo(self.render)
-                    self.grenade_nodes[gid] = node
-                node.setPos(g.get("x",0.0), g.get("y",0.0), g.get("z",0.0))
-                g_present.add(gid)
-        for gid in list(self.grenade_nodes.keys()):
-            if gid not in g_present:
-                self.grenade_nodes[gid].removeNode()
-                del self.grenade_nodes[gid]
-
+            self.grenades.update(
+                self.render_time, dt, s0 or latest, latest, a, float((self.client.gameplay or self.cfg["gameplay"]).get("grenade_fuse", 3.0)),
+                lambda at: distance_to_wall(self._solid_cells, self._cube, at, (0.0, 0.0, -1.0), 6.0) if self._solid_cells else None,
+            )
 
         if latest:
             self.arena_props.update(time.time(), latest)
