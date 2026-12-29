@@ -1,7 +1,7 @@
 """The commander's network in PyTorch, for training. game/commander/policy.py runs the same weights with numpy."""
 from __future__ import annotations
 
-from typing import Dict, Mapping, NamedTuple, Optional, Tuple
+from typing import Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 import numpy as np
 import torch
@@ -58,6 +58,28 @@ class Net(nn.Module):
 
     def set_weights(self, weights: Mapping[str, np.ndarray]) -> None:
         self.load_state_dict({k: torch.from_numpy(np.array(v)) for k, v in weights.items()})
+
+
+def share(nets: Sequence[Net]) -> None:
+    """Have several networks use the weights of the first one, from now on. What each adds to them, its biases, stays its own.
+
+    A bias is the same whatever is going on, so that is where a commander's
+    style is, and what they have in common they learn from all their matches.
+    Each can still be saved, and played with, like any other network.
+    """
+    for net in nets[1:]:
+        for (_, first), (_, layer) in zip(nets[0].named_children(), net.named_children()):
+            layer.weight = first.weight
+
+
+def shared(weights: Sequence[Mapping[str, np.ndarray]]) -> bool:
+    """Return whether these are of networks that share."""
+    return all(np.array_equal(w[k], weights[0][k]) for w in weights[1:] for k in w if k.endswith(".weight"))
+
+
+def all_parameters(nets: Sequence[Net]) -> List[nn.Parameter]:
+    """Return the parameters of several networks, those that they share only once."""
+    return list(dict.fromkeys(p for net in nets for p in net.parameters()))
 
 
 def judge(outputs: torch.Tensor, actions: torch.Tensor, may_keep: torch.Tensor, layout: Layout = CLASSIC) -> Tuple[torch.Tensor, torch.Tensor]:
@@ -149,19 +171,24 @@ class Reading(NamedTuple):
     plans: Optional[torch.Tensor] = None  # decisions x plans, as logarithms
 
 
+def spot_chances(net: MapNet, r: Reading, m: Maps, actions: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Return how likely each spot is to go to and to watch, as logarithms, for the place and the spot that were picked, and whether anything can be seen from there."""
+    rows, spot = torch.arange(len(actions), device=actions.device).unsqueeze(1), actions[..., SPOT_COLUMN]
+    pull = m.pull[m.which.unsqueeze(1), actions[..., list(net.layout.slices).index("place")]]
+    seen = m.outlook[m.which.unsqueeze(1), spot]
+    some = seen.any(-1)
+    eye = (r.eye + r.origin[rows, spot] @ r.keys).masked_fill(~(seen | ~some.unsqueeze(-1)), -1e9).log_softmax(-1)
+    return (r.goto + net.pull.weight[0, 2] * pull).log_softmax(-1), eye, some
+
+
 def judge_spots(net: MapNet, r: Reading, m: Maps, actions: torch.Tensor, may_keep: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
     """The same as judge, with the spots that were picked."""
     likely, choice = judge(r.outputs, actions, may_keep, net.layout)
     slices, column = net.layout.slices, {name: i for i, name in enumerate(net.layout.slices)}
     going = (actions[..., column["job"]] == int(Job.GO)).float() * (1 - actions[..., column["keep"]].float())
-    rows = torch.arange(len(actions), device=actions.device).unsqueeze(1)
-    pull = m.pull[m.which.unsqueeze(1), actions[..., column["place"]]]
-    goto = (r.goto + net.pull.weight[0, 2] * pull).log_softmax(-1)
     spot, watch = actions[..., SPOT_COLUMN], actions[..., WATCH_COLUMN]
+    goto, eye, some = spot_chances(net, r, m, actions)
     sure = goto.gather(-1, spot.unsqueeze(-1)).squeeze(-1)
-    seen = m.outlook[m.which.unsqueeze(1), spot]
-    some = seen.any(-1)
-    eye = (r.eye + r.origin[rows, spot] @ r.keys).masked_fill(~(seen | ~some.unsqueeze(-1)), -1e9).log_softmax(-1)
     watching = ((actions[..., column["eyes"]] == 1) & some).float()
     sure = sure + watching * eye.gather(-1, watch.clamp(min=0).unsqueeze(-1)).squeeze(-1)
 
