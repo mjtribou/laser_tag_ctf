@@ -215,3 +215,18 @@ def test_desktop_client_gives_its_code(monkeypatch):
             friend.writer.close()
 
     asyncio.run(scenario())
+
+
+def test_memory_does_not_grow_with_every_move():
+    """Panda3D remembered every position, some 12 MB a minute."""
+    from panda3d.core import TransformState
+
+    cfg = _config()
+    cfg["server"]["bot"]["fill"] = True
+    game = game_server.LaserTagServer(cfg, headless=True)
+    kept = []
+    for n in range(240):
+        game.tick(game_server.now(), 1 / 60)
+        if n % 120 == 119:
+            kept.append(TransformState.getNumStates())
+    assert len(game.gs.players) == 10 and kept[1] < kept[0] + 200, kept
