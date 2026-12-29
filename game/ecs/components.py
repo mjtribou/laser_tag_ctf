@@ -137,6 +137,7 @@ class PlayerStats:
     captures: int = 0
     defences: int = 0
     ping_ms: float = 0.0
+    landed: int = 0  # shots and grenades that hit someone
 
 
 @dataclass

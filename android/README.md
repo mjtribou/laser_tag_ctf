@@ -13,7 +13,7 @@ The app is then in `app/build/outputs/apk/release/app-release.apk`.
 
 - To have your server filled in from the start, put `laserTag.server=ADDRESS:PORT` in `android/local.properties`. Git ignores that file. When the server moves, add `laserTag.formerServer=OLD_ADDRESS:PORT`, and everyone who has never entered another address moves along.
 - The app is signed with the debug key of the computer that builds it. Keep building on the same computer, or Android will refuse the update until you remove the old app.
-- **The arenas are part of the app.** Build and install it again after changing anything in `configs/maps`.
+- **The arenas and sounds are part of the app.** Build and install it again after changing anything in `configs/maps`, `configs/noises.json` or `sounds`.
 
 ## Install
 Copy the APK to the phone and open it there. Android asks once whether that app (your browser or file manager) may install apps. With a cable and USB debugging, `adb install -r app-release.apk` does the same.
@@ -40,6 +40,11 @@ If you leave the app for more than a few seconds it leaves the match, and joins 
 
 **Share log** in the menu passes on the app's notes about its connection and its pictures, for example to find out why you were pulled back. They do not say where the server is.
 
+## Sound
+You hear where things happen, and headphones make that a lot clearer: with them each ear hears a sound as it would round a head. What is behind you is duller, and what is behind a wall much duller and quieter. The app finds out whether you wear any. If it guesses wrong, set **Made for** in the settings. Running gives you away from about 30 m, and crouching hardly at all.
+
+**Effects** and **Music** have their own volumes, and **Sound** turns everything off. There is no music while there is something to listen for, and none at all if you were already playing your own.
+
 ## Watch
 **Watch** in the menu shows a match without taking a place in it. The **View** button changes how you look at it:
 
@@ -61,8 +66,8 @@ To play a match without a phone or a screen, with a simple bot at the controls:
 ```bash
 ./gradlew :core:headless --args="HOST PORT SECONDS"
 ```
-Add `watch` after the seconds to watch instead, or `tap` to fire by tapping.
+Add `watch` after the seconds to watch instead, or `tap` to fire by tapping. With `hear=FILE.wav` at the end, it writes down what there was to hear.
 
 ## Layout
-- `core`: everything that does not need Android. The connection, prediction, interpolation, HUD texts and meshes.
-- `app`: the graphics, the touch controls and the menus.
+- `core`: everything that does not need Android. The connection, prediction, interpolation, HUD texts, meshes, and mixing the sound.
+- `app`: the graphics, the touch controls, the menus and the way to the phone's speakers.

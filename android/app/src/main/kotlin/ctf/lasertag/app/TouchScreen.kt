@@ -453,7 +453,37 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         c.drawArc(box, -90f, 360f * share, false, paint)
     }
 
+    private var healthWas = 1
+    private var hurtAt = -1.0
+
+    /** Draws a bar for every hit you can still take, and a red edge around the screen when you lose one. */
+    private fun drawHealth(c: Canvas, hud: HudState) {
+        val now = seconds()
+        if (hud.alive && hud.health < healthWas) hurtAt = now
+        healthWas = hud.health
+        val fade = 1f - ((now - hurtAt) / HURT_SECONDS).toFloat()
+        if (hurtAt > 0 && fade > 0f) {
+            paint.style = Paint.Style.STROKE; paint.strokeWidth = dp(26f)
+            paint.color = Color.rgb(255, 40, 30); paint.alpha = (170 * fade).toInt()
+            c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+            postInvalidateOnAnimation()
+        }
+        if (!hud.alive || hud.mostHealth < 2) return
+        val wide = dp(38f); val gap = dp(6f); val y = bottom - dp(20f)  // above the line with the frame rate
+        var x = width / 2f - (hud.mostHealth * (wide + gap) - gap) / 2
+        for (i in 0 until hud.mostHealth) {
+            box.set(x, y - dp(10f), x + wide, y)
+            paint.style = Paint.Style.FILL
+            paint.color = if (i >= hud.health) Color.argb(150, 6, 6, 20) else if (hud.health == 1) RED_LIGHT else Color.rgb(110, 240, 140)
+            c.drawRoundRect(box, dp(3f), dp(3f), paint)
+            paint.style = Paint.Style.STROKE; paint.strokeWidth = dp(1f); paint.color = Color.argb(150, 255, 255, 255)
+            c.drawRoundRect(box, dp(3f), dp(3f), paint)
+            x += wide + gap
+        }
+    }
+
     private fun drawControls(c: Canvas, hud: HudState) {
+        drawHealth(c, hud)
         val held = fingers.values.map { it.job }.toSet()
         for (s in spots) {
             when (s.job) {
@@ -592,6 +622,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
 
     private companion object {
         const val PULSE_SECONDS = 0.5
+        const val HURT_SECONDS = 0.45  // that the edge of the screen is red after a hit
         val WARNING = Color.rgb(255, 190, 70)
         const val STICK = 58f  // how far it goes, in dp
     }

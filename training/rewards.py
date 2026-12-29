@@ -42,9 +42,9 @@ def flag_standing(match, team: int) -> float:
 
 
 def _numbers(match, team: int) -> float:
-    """Return what it is worth to have more robots left in a round."""
+    """Return what it is worth to have more robots left in a round, counting how much each can still take."""
     players = match.server.gs.players.values()
-    left = [sum(p.alive for p in players if p.team == t) / max(1, sum(p.team == t for p in players)) for t in (team, 1 - team)]
+    left = [sum(p.health for p in players if p.team == t) / max(1, sum(p.team == t for p in players)) for t in (team, 1 - team)]
     return LEFT * (left[0] - left[1]) if match.server.game_mode.phase == "live" else 0.0
 
 

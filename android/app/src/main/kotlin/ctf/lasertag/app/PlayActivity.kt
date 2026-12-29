@@ -191,7 +191,7 @@ class PlayActivity : Activity() {
     private fun feel(what: GameRenderer.Feel) {
         if (!settings.vibrate) return
         @Suppress("DEPRECATION") val motor = getSystemService(VIBRATOR_SERVICE) as Vibrator
-        motor.vibrate(VibrationEffect.createOneShot(if (what == GameRenderer.Feel.OUT) 180 else 35, VibrationEffect.DEFAULT_AMPLITUDE))
+        motor.vibrate(VibrationEffect.createOneShot(when (what) { GameRenderer.Feel.OUT -> 180L; GameRenderer.Feel.HURT -> 80L; else -> 35L }, VibrationEffect.DEFAULT_AMPLITUDE))
     }
 
     // ---------- Gamepad ----------

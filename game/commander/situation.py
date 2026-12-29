@@ -34,6 +34,7 @@ class Mate:
     order: Optional[Order]
     skill: BotSkill = PERFECT  # for people, only a guess
     grenade: float = 1.0  # 1 if they have one to throw, or how near they are to getting the next
+    health: float = 1.0  # how much more they can take, as a share
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,7 @@ class Enemy:
     spot: Optional[Point]  # where last seen, if lately
     seen_ago: float
     carrying: bool
+    health: float = 1.0  # known, as only our own team can have hit them
 
 
 @dataclass(frozen=True)
@@ -132,11 +134,12 @@ def look(
                 ours(p.x, p.y, p.z), p.carrying_flag is not None, 0 if not p.alive else len(brain.last_visible) if brain is not None else getattr(server, "people_see", {}).get(pid, 0),
                 0.0 if p.reload_end > now else min(1.0, p.shots_remaining / size), orders.get(pid),
                 brain.skill if brain is not None else GUESS, 1.0 if p.grenades > 0 else max(0.0, 1.0 - (p.next_grenade_at - now) / wait),
+                p.health,
             ))
         else:
             where, when = sightings.get(pid, (None, -math.inf))
             enemies.append(Enemy(
-                pid, bool(p.alive), ours(*where) if where is not None and p.alive else None, now - when, p.carrying_flag is not None,
+                pid, bool(p.alive), ours(*where) if where is not None and p.alive else None, now - when, p.carrying_flag is not None, p.health,
             ))
     def state_of(f: Any) -> FlagState:
         holder = server.gs.players.get(f.carried_by) if f.carried_by is not None else None

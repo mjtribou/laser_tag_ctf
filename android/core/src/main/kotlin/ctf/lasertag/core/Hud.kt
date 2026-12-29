@@ -20,6 +20,9 @@ data class HudState(
     /** What the commander would have you do. */
     val orders: HintLine? = null,
     val alive: Boolean = true,
+    /** How many more hits you can take, and how many at first. */
+    val health: Int = 1,
+    val mostHealth: Int = 1,
     val ammo: Int = 0,
     val magazine: Int = 1,
     /** How much of a reload is done, from 0 to 1. */
