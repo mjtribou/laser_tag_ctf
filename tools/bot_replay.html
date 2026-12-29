@@ -118,7 +118,7 @@ window.listReplays = list => {
   // A page about training may be kept here as well, see training/report.py
   if (location.protocol.startsWith('http')) fetch('training.json', {method:'HEAD'}).then(r => { if (r.ok) { const a = make('a', 'Commander training'); a.href = 'training.html'; $('list').prepend(a); } }).catch(() => {});
   // Replays from before the list have no game version. Some are of arenas that are gone.
-  for (const [heading, belongs] of [['Learned commanders with a map', e => e.code && e.kind === 'league' && e.version >= 3], ['Learned commanders', e => e.code && e.kind === 'league' && e.version === 2], ['Learning league', e => e.code && e.kind === 'league' && !(e.version >= 2)], ['Matches', e => e.code && e.kind === 'match'], ['Scenarios', e => e.code && e.kind === 'scenario'], ['Older versions', e => !e.code]]) {
+  for (const [heading, belongs] of [['Learned commanders with team plans', e => e.code && e.kind === 'league' && e.version >= 4], ['Learned commanders with a map', e => e.code && e.kind === 'league' && e.version === 3], ['Learned commanders', e => e.code && e.kind === 'league' && e.version === 2], ['Learning league', e => e.code && e.kind === 'league' && !(e.version >= 2)], ['Matches', e => e.code && e.kind === 'match'], ['Scenarios', e => e.code && e.kind === 'scenario'], ['Older versions', e => !e.code]]) {
     const entries = list.filter(belongs); if (!entries.length) continue;
     const box = make('section'); box.append(make('h2', heading)); $('list').append(box);
     for (const e of entries) {
@@ -130,7 +130,7 @@ window.listReplays = list => {
   }
   if (!list.length) return note('No replays yet. Run tools/bot_replay.py to make one.');
   const asked = new URLSearchParams(location.hash.slice(1)).get('replay');
-  open(list.some(e => e.name === asked) ? asked : (list.find(e => e.version >= 3) ?? list.find(e => e.code) ?? list[0]).name, true);
+  open(list.some(e => e.name === asked) ? asked : (list.find(e => e.version >= 4) ?? list.find(e => e.version >= 3) ?? list.find(e => e.code) ?? list[0]).name, true);
 };
 function open(name, first) {
   if (name === wanted) return;
@@ -239,12 +239,15 @@ function fillMinds() {
   for (const id of ['with-orders', 'with-known', 'only']) $(id).hidden = !cards.length;
   $('plans').checked = !cards.length;
 }
+// What game/commander/plans.py calls them, in full
+const TEAM_PLANS = { open:'none, everyone as needed', 'go A':'attack point A', 'go B':'attack point B', 'both ends':'attack at both points', 'hold A':'defend point A', 'hold B':'defend point B', rush:'rush', wait:'wait for them' };
 function showMinds() {
   for (const k of cards) {
     k.graph?.move(); const d = decision(k.c, Math.floor(at)); if (d === k.shown) continue; k.shown = d; k.body.replaceChildren(); if (!d) continue;
     const say = (text, cls) => k.body.append(make('p', text, cls)), alive = Object.keys(d.orders);
     if (!alive.length) { say('Everyone is out', 'dim'); continue; }
     if (!d.weights && !k.c.version) { const said = k.c.plans.findLast(p => p[0] <= d.f + 1)?.[1]; if (said) say(`Plan: ${said}`); }  // scripted ones say so themselves
+    const aim = k.c.version >= 4 && TEAM_PLANS[k.c.plans.findLast(p => p[0] <= d.f + 1)?.[1].split(':')[0]]; if (aim) say(`Team plan: ${aim}`);
     if (d.fresh) say('A new round: first orders', 'dim');
     else {
       if (d.why) say(d.why.length ? `Decided at once: ${d.why.map(w => WHY[w]).join(', ')}` : 'Decided as it was time to', 'dim');
