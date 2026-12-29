@@ -29,6 +29,11 @@ class Settings(context: Context) {
     var port: Int
         get() = if (atUsual) usual.port else kept.getInt("port", UsualServer.DEFAULT_PORT)
         set(v) = kept.edit().putInt("port", v).apply()
+    /** What this server asks for at the door, if anything. One that came with the app is not kept, so that a newer app can bring a new one. */
+    var code: String
+        get() = kept.getString("code", null) ?: codeInApp
+        set(v) = kept.edit().run { if (v == codeInApp) remove("code") else putString("code", v) }.apply()
+    private val codeInApp get() = if (atUsual) BuildConfig.CODE else ""
     var name: String
         get() = kept.getString("name", null) ?: "Player"
         set(v) = kept.edit().putString("name", v).apply()

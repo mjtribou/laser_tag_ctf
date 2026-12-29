@@ -2,13 +2,14 @@
 # grenades, ragdolls and laser ray tests against the block-built world.
 import gc
 import itertools
-import asyncio, json, math, time, random, argparse, signal, importlib, weakref
+import asyncio, json, math, time, random, argparse, signal, importlib, traceback, weakref
 from functools import partial
 from typing import Callable, Dict, Any, List, MutableMapping, Tuple, Optional, Set, Type
 from pathlib import Path
 
-from common.link import Link
-from common.net import read_json, send_json, lan_discovery_server
+from common.link import Link, finite
+from common.door import Door, Listener, clean_name
+from common.net import send_json, lan_discovery_server
 from game.constants import (
     TEAM_RED, TEAM_BLUE, TEAM_NEUTRAL, MAX_PLAYERS,
     PLAYER_HEIGHT, PLAYER_RADIUS,
@@ -195,6 +196,8 @@ class LaserTagServer:
         self.bot_debug: Dict[int, Dict[str, Any]] = {}
         self._bot_debug_viewers: Set[asyncio.StreamWriter] = weakref.WeakSet()
         self.spectator_clients: List[asyncio.StreamWriter] = []
+        doors = self.cfg["server"]
+        self.door = Door(str(doors.get("join_code") or ""), int(doors.get("max_players", MAX_PLAYERS)), int(doors.get("max_spectators", MAX_PLAYERS)))
         self._voxel_query: Optional[VoxelQuery] = None
 
         # ECS world and entity mappings
@@ -274,7 +277,6 @@ class LaserTagServer:
         human_players = sum(1 for p in players if not getattr(p, 'is_bot', False))
         bot_players = sum(1 for p in players if getattr(p, 'is_bot', False))
         active_players = sum(1 for p in players if getattr(p, 'alive', False))
-        max_players = int(self.cfg.get('server', {}).get('max_players', MAX_PLAYERS))
         captures_to_win = int(self.cfg.get('server', {}).get('captures_to_win', 0))
         rounds_info = self.game_mode.snapshot(now())
         if rounds_info:
@@ -287,7 +289,7 @@ class LaserTagServer:
                 'humans': human_players,
                 'bots': bot_players,
                 'active': active_players,
-                'max': max_players,
+                'max': self.door.players,
             },
             'match': {
                 'in_progress': not bool(self.match_over),
@@ -1148,27 +1150,44 @@ class LaserTagServer:
     # ---------- Networking ----------
     async def handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         addr = writer.get_extra_info("peername")
+        address = str(addr[0]) if addr else ""
+        if not self.door.knock(address):
+            writer.transport.abort()
+            return
+        listener = Listener(reader)
         try:
-            hello = await read_json(reader)
+            hello = await asyncio.wait_for(listener.read(), self.door.PATIENCE)
         except Exception as e:
-            print(f"[client] {addr} bad hello: {e}")
+            print(f"[client] {addr} bad hello: {e!r}")
             hello = {}
-        if isinstance(hello, dict) and hello.get("type") == "info":
-            await send_json(writer, {"type": "info", "map": Path(self.map_file).stem})
+        finally:
+            self.door.answered(address)
         if not isinstance(hello, dict) or hello.get("type") != "hello":
-            writer.close()
-            await writer.wait_closed()
+            try:
+                if isinstance(hello, dict) and hello.get("type") == "info":
+                    await send_json(writer, {"type": "info", "map": Path(self.map_file).stem})
+                writer.close()
+                await writer.wait_closed()
+            except OSError:
+                pass  # they are gone already
             return
 
         spectator = bool(hello.get("spectator"))
-        name = str(hello.get("name") or "Player")[:32]
-        link = self.links[writer] = Link(writer, repr(name), bool(hello.get("packed")))
+        name = clean_name(hello.get("name"))
+        link = Link(writer, repr(name), bool(hello.get("packed")))
+        refusal = self.door.refusal(hello, len(self.clients), len(self.spectator_clients))
+        if refusal is not None:
+            print(f"[client] {addr} refused: {refusal}")
+            link.write(json.dumps({"type": "refused", "why": refusal}))
+            writer.close()
+            return
+        self.links[writer] = link
         try:
-            await self._play_or_watch(reader, link, hello, name, spectator)
+            await self._play_or_watch(listener, link, hello, name, spectator)
         finally:
             self.links.pop(writer, None)
 
-    async def _play_or_watch(self, reader: asyncio.StreamReader, link: Link, hello: Dict[str, Any], name: str, spectator: bool) -> None:
+    async def _play_or_watch(self, listener: Listener, link: Link, hello: Dict[str, Any], name: str, spectator: bool) -> None:
         writer = link.writer
         addr = writer.get_extra_info("peername")
         if spectator:
@@ -1176,7 +1195,7 @@ class LaserTagServer:
             link.write(json.dumps({"type": "welcome", "pid": None, "team": None, "spectator": True}))
             try:
                 while True:
-                    msg = await read_json(reader)
+                    msg = await listener.read()
                     if not msg:
                         break
                     link.heard(msg)
@@ -1193,15 +1212,13 @@ class LaserTagServer:
             return
 
         pid = self.add_player(name, is_bot=False)
-        self.ecs.get_component(self.pid_to_entity[pid], PlayerInfo).hat = clean_choice(hello.get("hat"))
         self.clients[pid] = writer
-
-        link.write(json.dumps({"type": "welcome", "pid": pid, "team": self.gs.players[pid].team, "spectator": False,
-                               "gameplay": self.cfg["gameplay"], "friendly_fire": bool(self.cfg["server"].get("friendly_fire", False))}))
-
         try:
+            self.ecs.get_component(self.pid_to_entity[pid], PlayerInfo).hat = clean_choice(hello.get("hat"))
+            link.write(json.dumps({"type": "welcome", "pid": pid, "team": self.gs.players[pid].team, "spectator": False,
+                                   "gameplay": self.cfg["gameplay"], "friendly_fire": bool(self.cfg["server"].get("friendly_fire", False))}))
             while True:
-                msg = await read_json(reader)
+                msg = await listener.read()
                 if not msg:
                     break
                 p = self.gs.players.get(pid)
@@ -1210,9 +1227,9 @@ class LaserTagServer:
                 if msg.get("type") == "input":
                     self.apply_client_input(pid, msg.get("data", {}))
                     p = self.gs.players.get(pid)
-                    t = msg.get("time")
+                    t = finite(msg.get("time"))
                     if p is not None and t is not None:
-                        p.ping_ms = max(0.0, (now() - float(t)) * 1000.0)
+                        p.ping_ms = max(0.0, min(9999.0, (now() - t) * 1000.0))
         except Exception as e:
             print(f"[client] {addr} error: {e}")
         finally:
@@ -1496,6 +1513,17 @@ def arena_file(name: str) -> str:
     return path.as_posix()
 
 
+def join_code(file: str) -> str:
+    """Read the code that players have to give. It is in a file, as others on the computer can see the command line."""
+    try:
+        code = Path(file).read_text(encoding="utf-8").strip()
+    except OSError as e:
+        raise SystemExit(f"Cannot read the join code: {e}")
+    if not code:
+        raise SystemExit(f"There is no join code in {file}")
+    return code
+
+
 async def main_async(args, arena: Optional[str] = None, only: bool = True) -> bool:
     """Serve an arena until told to stop, or for one match if it is not the ``only`` one. Returns whether that was all."""
     cfg = load_config(args.config)
@@ -1503,6 +1531,10 @@ async def main_async(args, arena: Optional[str] = None, only: bool = True) -> bo
         cfg.setdefault("map", {})["file"] = arena
     if args.commanders:
         cfg["server"]["bot"]["commanders"] = {"red": args.commanders[0], "blue": args.commanders[-1]}
+    if getattr(args, "code_file", None):
+        cfg["server"]["join_code"] = join_code(args.code_file)
+    if getattr(args, "no_discovery", False):
+        cfg["server"]["lan_discovery_port"] = 0
     server = LaserTagServer(cfg)
     # The arena stays in memory for good, so keep Python from pausing the game to re-check it.
     gc.collect()
@@ -1512,7 +1544,7 @@ async def main_async(args, arena: Optional[str] = None, only: bool = True) -> bo
     print(f"[tcp] listening on :{cfg['server']['port']}")
 
     loop = asyncio.get_running_loop()
-    stop, played = asyncio.Event(), []
+    stop, played, failed = asyncio.Event(), [], []
     if not only:
         def move_on() -> None:
             played.append(True)
@@ -1525,14 +1557,14 @@ async def main_async(args, arena: Optional[str] = None, only: bool = True) -> bo
             except NotImplementedError:
                 pass  # e.g., Windows
 
-    disc_task  = asyncio.create_task(lan_discovery_server(
-        cfg["server"]["name"],
-        cfg["server"]["port"],
-        cfg["server"]["lan_discovery_port"],
-        server.get_public_stats,
-    ), name="discovery")
-    bcast_task = asyncio.create_task(server._broadcast_loop(), name="broadcast")
-    run_task   = asyncio.create_task(server.run(), name="game_loop")
+    tasks = [asyncio.create_task(server._broadcast_loop(), name="broadcast"), asyncio.create_task(server.run(), name="game_loop")]
+    if cfg["server"]["lan_discovery_port"]:
+        tasks.append(asyncio.create_task(lan_discovery_server(
+            cfg["server"]["name"],
+            cfg["server"]["port"],
+            cfg["server"]["lan_discovery_port"],
+            server.get_public_stats,
+        ), name="discovery"))
 
     def _report_done(t: asyncio.Task):
         if t.cancelled():  # normal shutdown
@@ -1540,20 +1572,24 @@ async def main_async(args, arena: Optional[str] = None, only: bool = True) -> bo
         exc = t.exception()
         if exc:
             print(f"[task:{t.get_name()}] crashed: {exc!r}")
+            traceback.print_exception(exc)
+            failed.append(t.get_name())
             stop.set()
-    for t in (disc_task, bcast_task, run_task):
+    for t in tasks:
         t.add_done_callback(_report_done)
 
     try:
         await stop.wait()          # run until a signal or a task fails
     finally:
         srv.close()  # without waiting for everyone to leave, which could take forever
-        for t in (disc_task, bcast_task, run_task):
+        for t in tasks:
             t.cancel()
-        await asyncio.gather(disc_task, bcast_task, run_task, return_exceptions=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
         for writer in list(server.links):  # players come back by themselves, and ask which arena it is
             writer.close()
         await asyncio.sleep(0.1)
+    if failed:
+        raise SystemExit(f"The server stopped because of an error in its {failed[0]}")  # so that whatever runs it starts it again
     return not played
 
 
@@ -1562,6 +1598,8 @@ def main():
     ap.add_argument("--config", default="configs/defaults.json")
     ap.add_argument("--map", nargs="+", metavar="NAME", help="arena to play: a name from configs/maps, or a path to a map file. With several, each match is on the next one")
     ap.add_argument("--commanders", nargs="+", metavar="NAME", help="who commands the bots: one for both teams, or red's and then blue's. A name, random, scripted, learned or none")
+    ap.add_argument("--code-file", metavar="FILE", help="only let in players who give the join code that is in this file")
+    ap.add_argument("--no-discovery", action="store_true", help="do not answer those who look for servers on the local network. For a server on the internet")
     args = ap.parse_args()
     if args.commanders and len(args.commanders) > 2:
         ap.error("there are only two teams to command")

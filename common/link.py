@@ -35,6 +35,7 @@ class Link:
     ON_THE_WAY = 0.5  # seconds of updates that may be under way before some are skipped
     GIVE_UP = 10.0  # seconds before a client that takes nothing any more is dropped
     SILENCE = 20.0  # and one that used to say what it has seen, but says nothing now
+    NEVER_A_WORD = 60.0  # and one that never said anything
     NOTE_EVERY = 10.0  # seconds
 
     def __init__(self, writer: asyncio.StreamWriter, name: str, packed: bool = False) -> None:
@@ -71,7 +72,7 @@ class Link:
         now = time.time()
         if self.writer.is_closing():
             return False
-        if self._seen is not None and now - self._heard > self.SILENCE:
+        if now - self._heard > (self.NEVER_A_WORD if self._seen is None else self.SILENCE):
             print(f"[net] {self.name} has gone silent")
             return False
         full = self.writer.transport.get_write_buffer_size() > 2 * self._last
@@ -94,13 +95,13 @@ class Link:
         """Take note of what an untrusted message says about the connection."""
         now = time.time()
         self._quiet, self._heard = max(self._quiet, now - self._heard), now
-        seen = _number(message.get("seen"))
+        seen = finite(message.get("seen"))
         if seen is not None and seen <= self._sent and (self._seen is None or seen > self._seen):
             if self._seen is not None:  # the first may be about anything
                 self._answers.append(now - seen)
             self._seen = seen
         for pull in message["pulled"][:5] if isinstance(message.get("pulled"), list) else ():
-            metres, moves, waited = (_number(v) for v in pull) if isinstance(pull, list) and len(pull) == 3 else (None,) * 3
+            metres, moves, waited = (finite(v) for v in pull) if isinstance(pull, list) and len(pull) == 3 else (None,) * 3
             if metres is None or moves is None or waited is None:
                 continue
             self._pulls.append(metres)
@@ -125,7 +126,8 @@ class Link:
         self._start_counting()
 
 
-def _number(value: Any) -> Optional[float]:
+def finite(value: Any) -> Optional[float]:
+    """Return an untrusted value as an ordinary number, or None if it is not one."""
     try:
         number = float(value)
     except (TypeError, ValueError, OverflowError):

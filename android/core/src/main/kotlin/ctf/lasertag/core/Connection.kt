@@ -59,6 +59,8 @@ class Visit(
     val usualRules: Map<String, Any?> = emptyMap(),
     /** Takes notes on how the connection does. They never say where the server is. */
     val note: (String) -> Unit = {},
+    /** The join code, for a server that asks for one. */
+    val code: String = "",
 )
 
 /** One stay on a server, from joining to leaving. */
@@ -134,10 +136,16 @@ class Session private constructor(
         fun join(host: String, port: Int, arena: Arena, visit: Visit): Session {
             val socket = connect(host, port)
             try {
-                val hello = mapOf("type" to "hello", "name" to visit.name, "team_preference" to "auto", "hat" to null, "spectator" to visit.watch, "packed" to true)
+                val hello = mapOf("type" to "hello", "name" to visit.name, "team_preference" to "auto", "hat" to null, "spectator" to visit.watch, "packed" to true) +
+                    if (visit.code.isEmpty()) emptyMap() else mapOf("code" to visit.code)
                 socket.getOutputStream().write((Json.write(hello) + "\n").toByteArray())
                 val reader = PackedLines(socket.getInputStream())
                 val welcome = Json.parseObject(reader.readLine() ?: throw IOException("The server closed the connection"))
+                if (welcome["type"] == "refused") throw when (welcome["why"]) {
+                    "full" -> IOException("The server is full")  // but somebody may leave
+                    "code" -> Hopeless(if (visit.code.isEmpty()) "This server asks for a join code. Go back and fill it in" else "The server does not accept this join code")
+                    else -> Hopeless("The server refused")
+                }
                 if (welcome["type"] != "welcome") throw IOException("This is not a laser tag server")
                 socket.soTimeout = SILENCE
                 visit.note("Joined ${arena.name} to ${if (visit.watch) "watch" else "play"}${if (reader.isPacked) "" else ", and the server does not pack"}")
@@ -149,6 +157,9 @@ class Session private constructor(
         }
     }
 }
+
+/** Something that trying again will not help with. */
+internal class Hopeless(why: String) : Exception(why)
 
 sealed class Status {
     data class Connecting(val attempt: Int) : Status()
@@ -220,9 +231,6 @@ class GameClient(
 
     private fun withoutAddress(why: String) =
         why.replace(host, "the server", ignoreCase = true).replace(Regex("[0-9a-fA-F]*[.:][0-9a-fA-F]+[.:][0-9a-fA-F.:]+"), "(address)")
-
-    /** Something that trying again will not help with. */
-    private class Hopeless(why: String) : Exception(why)
 
     /** Returns the arena the server is playing now, which may have changed since last time. */
     private fun arena(): Arena {
