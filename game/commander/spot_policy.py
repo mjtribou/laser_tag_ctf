@@ -1,7 +1,7 @@
 """A learned commander that reads the map, and points at spots on it."""
 from __future__ import annotations
 
-from typing import Dict, List, NamedTuple, Tuple
+from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
 import numpy as np
 
@@ -35,7 +35,8 @@ def learn_map(w: Weights, spots: SpotMap, mirror: bool) -> np.ndarray:
     return s
 
 
-def read(w: Weights, view: SpotView, spots: SpotMap, known: np.ndarray) -> Reading:
+def read(w: Weights, view: SpotView, spots: SpotMap, known: np.ndarray, plan: Optional[Callable[[np.ndarray], int]] = None) -> Reading:
+    """Run the network. ``plan`` picks the team's plan, if there is one, from what the network makes of the whole."""
     mates = _relu(_layer(w, "mate2", _relu(_layer(w, "mate1", view.mates))))
     enemies = _relu(_layer(w, "enemy2", _relu(_layer(w, "enemy1", view.enemies))))
     trunk = _relu(_layer(w, "trunk1", np.concatenate(_pool(mates) + _pool(enemies) + [view.whole])))
@@ -48,9 +49,13 @@ def read(w: Weights, view: SpotView, spots: SpotMap, known: np.ndarray) -> Readi
     look, go, _ = w["pull.weight"][0]
     share = np.exp(_log_shares(_layer(w, "ask", ours) @ keys.T / ROOT + look * way))
     bots = _layer(w, "bot1", np.concatenate([ours, np.broadcast_to(trunk, (len(ours), len(trunk)))], axis=1))
-    bots = _relu(bots + _layer(w, "told", share @ here))
+    bots, says = bots + _layer(w, "told", share @ here), 0.0
+    if plan is not None:
+        number = plan(trunk)
+        bots, says = bots + w["plan_in.weight"][:, number], w["plan_says.weight"][:, number]
+    bots = _relu(bots)
     return Reading(
-        _layer(w, "orders", bots), float(_layer(w, "value", _relu(_layer(w, "value1", trunk)))[0]),
+        _layer(w, "orders", bots) + says, float(_layer(w, "value", _relu(_layer(w, "value1", trunk)))[0]),
         _layer(w, "goto", bots) @ keys.T / ROOT + go * way, _layer(w, "eye", bots) @ keys.T / ROOT, _layer(w, "from", here) @ keys.T / ROOT,
     )
 
@@ -87,12 +92,21 @@ class SpotCommander(PolicyCommander):
         if key not in self._known:
             self._known[key] = learn_map(self.weights, spots, self.mirror)
         current = {m.pid: m.order for m in situation.bots}
-        reading = read(self.weights, view, spots, self._known[key])
+        made: List[float] = []
+
+        def plan(trunk: np.ndarray) -> int:
+            number, sure = self._make_plan(trunk)
+            made.append(sure)
+            return number
+
+        reading = read(self.weights, view, spots, self._known[key], plan if "plan" in self.layout.more else None)
         may_keep = np.array([current[pid] is not None for pid in view.pids])
         actions, likely = choose(reading.outputs, may_keep, self._dice, self.warmth, self.layout)
         picks, sure = point(self.weights, reading, spots, actions, self.mirror, self._dice, self.warmth)
         going = (actions[:, 0] == 0) & (actions[:, 1] == int(SPOTS.matters["place"][0]))
         actions, likely = np.concatenate([actions, picks], axis=1), likely + np.where(going, sure, 0.0)
+        if made:
+            actions, likely = self._add_plan(actions, likely, made[0])
         self.note(view, actions, likely, reading.value)
         orders = {pid: self.layout.to_order(a, current[pid], self.mirror, situation.now) for pid, a in zip(view.pids, actions)}
         self.plan = self.layout.describe(orders)

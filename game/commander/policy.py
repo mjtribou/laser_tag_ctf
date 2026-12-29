@@ -19,6 +19,12 @@ LAYOUTS = {layout.version: layout for layout in (CLASSIC, POINTS, SPOTS)}
 Weights = Dict[str, np.ndarray]
 
 
+def layout_of(version: Optional[int]) -> Optional[Layout]:
+    from .plans import LAYOUT
+
+    return LAYOUT if version == LAYOUT.version else LAYOUTS.get(version)
+
+
 def layers(layout: Layout) -> Dict[str, Tuple[int, int]]:
     """Return what goes into each layer and what comes out."""
     return {
@@ -92,7 +98,7 @@ def load(path: Path) -> Tuple[Weights, Dict[str, Any]]:
     with np.load(path, allow_pickle=False) as data:
         about = json.loads(str(data["about"]))
         weights = {k: data[k] for k in data.files if k != "about"}
-    layout = LAYOUTS.get(about.get("version"))
+    layout = layout_of(about.get("version"))
     if layout is None:
         raise ValueError(f"{path} was trained for version {about.get('version')} of the commanders, and this game knows {', '.join(map(str, LAYOUTS))}")
     for name, (into, out) in layers(layout).items():
@@ -142,7 +148,9 @@ class PolicyCommander:
 
 def command(name: str, weights: Weights, version: int, seed: Optional[int] = None, **more: Any) -> PolicyCommander:
     """Return the kind of commander that a network was made for."""
-    from .spot_policy import SpotCommander  # which is made from the one here
+    from .plans import PlanCommander  # which are made from the one here
+    from .spot_policy import SpotCommander
 
-    layout = LAYOUTS[version]
-    return (SpotCommander if layout is SPOTS else PolicyCommander)(name, weights, seed, layout=layout, **more)
+    layout = layout_of(version)
+    kind = PlanCommander if "plan" in layout.more else SpotCommander if layout.more else PolicyCommander
+    return kind(name, weights, seed, layout=layout, **more)

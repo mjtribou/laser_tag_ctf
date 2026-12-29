@@ -1,7 +1,7 @@
 """The commander's network in PyTorch, for training. game/commander/policy.py runs the same weights with numpy."""
 from __future__ import annotations
 
-from typing import Dict, Mapping, NamedTuple, Tuple
+from typing import Dict, Mapping, NamedTuple, Optional, Tuple
 
 import numpy as np
 import torch
@@ -9,10 +9,11 @@ from torch import nn
 
 from game.commander.features import CLASSIC, Layout
 from game.commander.orders import Job
+from game.commander.plans import PLAN_COLUMN, PLANNED_COLUMN, leanings
 from game.commander.policy import layers
 from game.commander.spot_features import KEY, SPOT_COLUMN, SPOTS, WATCH_COLUMN
 
-from .upgrade import LOOK_NEARBY, usual_orders
+from .upgrade import LOOK_NEARBY, PLAN_NOTHING, usual_orders
 
 ROOT = KEY ** 0.5
 OPEN_SPOTS = 0.3  # how much an open mind about spots counts next to one about orders: there are far more of them
@@ -90,8 +91,13 @@ class MapNet(Net):
         with torch.no_grad():
             self.pull.weight.copy_(torch.tensor([LOOK_NEARBY]))
             self.orders.bias.copy_(torch.from_numpy(usual_orders(layout)))
+            if "plan" in layout.more:
+                for part in (self.plan, self.plan_in, self.plan_says):
+                    part.weight.zero_()
+                self.plan.bias[0] = PLAN_NOTHING
+                self.plan_says.weight.copy_(torch.from_numpy(leanings()))
 
-    def read(self, b: Batch, m: "Maps") -> "Reading":
+    def read(self, b: Batch, m: "Maps", plan: Optional[torch.Tensor] = None) -> "Reading":
         mates = self.mate2(self.mate1(b.mates).relu()).relu()
         enemies = self.enemy2(self.enemy1(b.enemies).relu()).relu()
         trunk = self.trunk1(torch.cat([*self._pool(mates, b.is_mate), *self._pool(enemies, b.is_enemy), b.whole], -1)).relu()
@@ -105,9 +111,13 @@ class MapNet(Net):
         look, go, _ = self.pull.weight[0]
         share = (self.ask(mates) @ keys + look * way).softmax(-1)
         bots = self.bot1(torch.cat([mates, trunk.unsqueeze(1).expand(-1, mates.shape[1], -1)], -1))
-        bots = (bots + self.told(share @ here)).relu()
-        return Reading(self.orders(bots), self.value(self.value1(trunk).relu()).squeeze(-1), self.goto(bots) @ keys + go * way,
-                       self.eye(bots) @ keys, getattr(self, "from")(here), keys)
+        bots, says, plans = bots + self.told(share @ here), 0.0, None
+        if plan is not None:
+            bots, says = bots + self.plan_in.weight.T[plan].unsqueeze(1), self.plan_says.weight.T[plan].unsqueeze(1)
+            plans = self.plan(trunk).log_softmax(-1)
+        bots = bots.relu()
+        return Reading(self.orders(bots) + says, self.value(self.value1(trunk).relu()).squeeze(-1), self.goto(bots) @ keys + go * way,
+                       self.eye(bots) @ keys, getattr(self, "from")(here), keys, plans)
 
 
 class Maps(NamedTuple):
@@ -131,6 +141,7 @@ class Reading(NamedTuple):
     eye: torch.Tensor
     origin: torch.Tensor  # decisions x spots x KEY: with the keys, what each spot adds as a place to watch from
     keys: torch.Tensor
+    plans: Optional[torch.Tensor] = None  # decisions x plans, as logarithms
 
 
 def judge_spots(net: MapNet, r: Reading, m: Maps, actions: torch.Tensor, may_keep: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
@@ -155,8 +166,13 @@ def judge_spots(net: MapNet, r: Reading, m: Maps, actions: torch.Tensor, may_kee
     open_goto, open_eye = (-(lg.exp() * lg.clamp(min=-50.0)).sum(-1) for lg in (goto, eye))
     new = torch.where(may_keep, chance("keep", 0), torch.ones_like(sure))
     finer = open_goto + chance("eyes", 1) * some.float() * open_eye
-    return likely + going * sure, choice + OPEN_SPOTS * new * chance("job", int(Job.GO)) * finer
+    likely, choice = likely + going * sure, choice + OPEN_SPOTS * new * chance("job", int(Job.GO)) * finer
+    if r.plans is not None:  # the first bot stands for the team
+        planned = actions[..., PLANNED_COLUMN].float()
+        likely = likely + planned * r.plans.gather(-1, actions[:, :1, PLAN_COLUMN])
+        choice = choice - planned * (r.plans.exp() * r.plans).sum(-1, keepdim=True)
+    return likely, choice
 
 
 def network(layout: Layout) -> Net:
-    return MapNet(layout) if layout is SPOTS else Net(layout)
+    return MapNet(layout) if layout.more else Net(layout)

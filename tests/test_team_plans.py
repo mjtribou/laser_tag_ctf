@@ -1,0 +1,88 @@
+"""Commanders that make plans for the team, and remember earlier rounds."""
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from game.commander.orders import Job
+from game.commander.plans import HOLD, LAYOUT, NOTE, PLAN_COLUMN, PLANNED_COLUMN, PLANS, Notebook, leanings
+from game.commander.point_ground import End
+from game.commander.policy import load, save
+from tests.test_spots import SETUP, _loud, _plain
+from training.rollout import Game, Player, pack, play
+from training.upgrade import upgrade
+
+
+@pytest.fixture(scope="module")
+def played(tmp_path_factory):
+    weights, dice = upgrade(_loud(), to=LAYOUT), np.random.default_rng(1)
+    for name in ("plan", "plan_in"):
+        weights[f"{name}.weight"] = (dice.normal(size=weights[f"{name}.weight"].shape) * 0.2).astype(np.float32)
+    weights["plan.bias"] *= 0.0
+    file = tmp_path_factory.mktemp("nets") / "Planner.npz"
+    save(file, weights, {"name": "Planner"}, LAYOUT)
+    return load(file)[0], play(Game(SETUP, Player("Planner", str(file)), Player("Planner2", str(file)), keep=(0, 1)))
+
+
+def test_a_plan_lasts_until_its_time_is_up_or_a_flag_changes_hands(played):
+    for trace in played[1].traces.values():
+        plans = [a[0, PLAN_COLUMN] for a in trace.actions]
+        new = [bool(a[0, PLANNED_COLUMN]) for a in trace.actions]
+        assert new[0] and not all(new) and all((a[:, PLAN_COLUMN] == p).all() for a, p in zip(trace.actions, plans))
+        since = trace.times[0]
+        for i in range(1, len(plans)):
+            assert new[i] or plans[i] == plans[i - 1]
+            since = trace.times[i] if new[i] else since
+            assert trace.times[i] - since < HOLD
+
+
+def test_learning_and_the_game_run_the_same_network_with_plans(played):
+    torch = pytest.importorskip("torch")
+    from training.learn import Recipe, _batches, _look, improve
+    from training.net import MapNet
+
+    weights, data = played[0], pack(list(played[1].traces.values()))
+    net = MapNet(LAYOUT)
+    net.set_weights(weights)
+    for b in _batches(data, 10**6):
+        with torch.no_grad():
+            likely, _, _, _ = _look(net, b)
+        assert torch.allclose(likely * b["is_bot"], b["likely"] * b["is_bot"], atol=1e-4)
+    improve(net, torch.optim.Adam(net.parameters(), 1e-3), data, Recipe(rounds=1))
+    after = net.weights()
+    assert not np.array_equal(after["plan.weight"], weights["plan.weight"]) and not np.array_equal(after["plan_says.weight"], weights["plan_says.weight"])
+
+
+def test_upgrading_with_plans_changes_nothing_but_the_plans():
+    old = upgrade(_plain())
+    new = upgrade(old, to=LAYOUT)
+    assert np.array_equal(new["trunk1.weight"][:, :old["trunk1.weight"].shape[1]], old["trunk1.weight"])
+    assert not new["trunk1.weight"][:, old["trunk1.weight"].shape[1]:].any() and not new["plan_in.weight"].any()
+    assert all(np.array_equal(new[k], old[k]) for k in old if k != "trunk1.weight")
+    assert all(np.array_equal(a, b) for a, b in zip(upgrade(_plain(), to=LAYOUT).values(), new.values()))
+
+
+def test_plans_lean_towards_what_they_are_called():
+    says, slices = leanings(), LAYOUT.slices
+    assert not says[:, PLANS.index("open")].any()
+    ends = says[slices["end"]]
+    assert ends[int(End.A), PLANS.index("go A")] > 0 > -1 < ends[int(End.B), PLANS.index("go A")] <= 0
+    assert says[slices["job"].start + int(Job.GO), PLANS.index("hold B")] > 0
+
+
+def test_the_notebook_keeps_where_everyone_went_and_who_won():
+    ground = SimpleNamespace(nearest_end=lambda x, y: End.A if y > 0 else End.B)
+
+    def moment(number, score, foes, ours, left):
+        return SimpleNamespace(round=number, score=score, time_left=left, ground=ground, known_enemies=lambda within: [SimpleNamespace(spot=(0, y, 0)) for y in foes],
+                               mates=[SimpleNamespace(alive=True, spot=(0, y, 0)) for y in ours])
+
+    book = Notebook()
+    assert not book.numbers(False).any()
+    book.write(moment(1, (0, 0), [5, 5, 5, -5], [-5, -5], 0.6))
+    book.write(moment(2, (0, 1), [], [5], 1.0))
+    last, every = book.numbers(False)[:NOTE], book.numbers(False)[NOTE:]
+    assert last == pytest.approx([0.75, 0.25, 0.0, 1.0, 0.0, 1.0, 0.4, 1.0]) and np.array_equal(last, every)
+    assert book.numbers(True)[:4] == pytest.approx([0.25, 0.75, 1.0, 0.0])
+    book.write(moment(3, (1, 1), [], [5], 1.0))
+    assert book.numbers(False)[4:6] == pytest.approx([1.0, 0.0]) and book.numbers(False)[NOTE + 4:NOTE + 6] == pytest.approx([0.5, 0.5])
