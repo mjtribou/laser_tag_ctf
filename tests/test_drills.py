@@ -4,6 +4,7 @@ import math
 import random
 from dataclasses import replace
 
+import numpy as np
 import pytest
 
 from game.constants import TEAM_BLUE, TEAM_RED
@@ -12,7 +13,7 @@ from training.league import League, Plan
 from training.learn import Recipe
 from training.match import Match, Setup
 from training.plan import KINDS, setup
-from training.rollout import Game, Player, play
+from training.rollout import Game, Player, Trace, luckier, play
 
 
 def _setup(arena="crossroads", **more):
@@ -159,3 +160,46 @@ def test_a_league_drills_with_moments_of_its_own(tmp_path, moments):
     assert len(League(tmp_path, Plan(), Recipe(), kind="plans").moments.all()) == len(league.moments.all())
     entry = json.loads(json.dumps(journal.match_entry(play(replace(drilled[0], setup=replace(drilled[0].setup, seconds=6.0))))))
     assert journal.game_of(entry).setup.moments == drilled[0].setup.moments
+
+
+# ---------- The same moment again and again ----------
+def test_a_moment_can_be_tried_again_and_again(moments):
+    match = Match(_setup("wormhole", drill="real", moments=(moments[0],)))
+    begun = []
+    with match.world():
+        for number in (1, 2, 3):
+            assert match.server.game_mode.round == number
+            begun.append([(pid, round(p.x, 2), round(p.y, 2), p.alive) for pid, p in sorted(match.server.gs.players.items())])
+            while match.server.game_mode.round == number:
+                match.tick()
+    assert begun[0] == begun[1] == begun[2], "everyone is where they were, robot by robot"
+
+    collection = drills.Collection()
+    collection.add([m for m in moments for _ in range(30)])
+    assert [len(collection.draw(random.Random(1), "wormhole", 5, tries)) for tries in (1, 4, 12, 50)] == [12, 3, 1, 1]
+
+
+def _tries(results, starts=1, value=0.0):
+    """A match with these results, of two decisions each, and one more round that time cut short."""
+    rounds = [n for n, _ in enumerate(results, 1) for _ in range(2)] + [len(results) + 1]
+    rewards = np.array([x for r in results for x in (0.0, r)] + [0.0], np.float32)
+    return Trace(rounds=rounds, starts=starts, values=[value] * len(rounds), times=[float(i) for i in range(len(rounds))], rewards=rewards, style=np.zeros_like(rewards))
+
+
+def test_tries_from_one_moment_are_judged_by_each_other():
+    good, bad = _tries([1.0] * 7 + [-1.0]), _tries([-1.0] * 7 + [1.0])
+    of_good, of_bad = luckier([good, bad])
+    assert (of_good > 0.3).all() and (of_bad < -0.3).all(), "one is a good start and the other is not, also for the round that was cut short"
+    # The one that was lost does not count for itself, so to lose from there is worse than to win from there is good.
+    assert of_good[14] == of_good[15] > of_good[0] == of_good[1]
+    # If the network knew that all along, there is nothing to add.
+    assert abs(luckier([replace(good, values=[0.75] * 17), replace(bad, values=[-0.75] * 17)])[0]).max() < 0.05
+
+
+def test_rounds_are_judged_as_before_if_nothing_is_tried_again():
+    results = [1.0, -1.0, 1.0]
+    for t in (_tries(results, starts=0), _tries(results, starts=12), _tries([1.0]), _tries([])):
+        assert not luckier([t, t])[0].any()
+    alternating = _tries([1.0, -1.0] * 4, starts=2)  # two moments in turn: one is always won from, the other never
+    more = luckier([alternating])[0]
+    assert (more[[0, 1, 4, 5]] > 0.5).all() and (more[[2, 3, 6, 7]] < -0.5).all()

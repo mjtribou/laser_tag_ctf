@@ -13,7 +13,7 @@ from game.commander.policy import PolicyCommander, command, layout_of, load
 from game.commander.spot_features import SpotView
 from game.constants import TEAM_BLUE, TEAM_RED
 
-from .drills import Watcher
+from .drills import Watcher, turn
 from .maps import pack_maps
 from .match import Match, Result, Setup
 from .plan import KINDS
@@ -43,6 +43,7 @@ class Trace:
     times: List[float] = field(default_factory=list)
     rounds: List[int] = field(default_factory=list)  # the round that each was in, if there are rounds
     sent: List[int] = field(default_factory=list)  # new orders to bots that had one already
+    starts: int = 0  # if the rounds began from so many moments in turn, see training.drills
     rewards: Optional[np.ndarray] = None  # for winning
     style: Optional[np.ndarray] = None  # for style, kept apart
 
@@ -106,7 +107,7 @@ def play(game: Game) -> Played:
     kind = "rounds" if match.server.mapdata.capture_points else "classic"
     layout = POINTS if kind == "rounds" else CLASSIC
     players = {TEAM_RED: game.red, TEAM_BLUE: game.blue}
-    traces = {team: Trace() for team in game.keep}
+    traces = {team: Trace(starts=len(game.setup.moments)) for team in game.keep}
     stood: Dict[int, List[float]] = {team: [] for team in SIDES}
     settled: Dict[int, List[float]] = {team: [] for team in SIDES}  # only rounds won and lost
     styled: Dict[int, List[Dict[str, float]]] = {team: [] for team in SIDES}
@@ -164,10 +165,43 @@ def _record(commander, trace: Trace) -> None:
     commander.note = note
 
 
+def luckier(traces: List[Trace], gamma: float = 0.99) -> List[np.ndarray]:
+    """Return for every decision how much better its round was to begin with than the network thought.
+
+    That is known where other rounds began from the same moment. A round's own
+    result is left out, or good orders would be put down to a good start. The
+    fewer tries there are, and the more they differ, the less they count.
+    """
+    more: List[Dict[int, float]] = []  # than expected, by round
+    for t in traces:
+        by_round: Dict[int, List[int]] = {}
+        for i, number in enumerate(t.rounds if t.starts and t.values else ()):
+            by_round.setdefault(number, []).append(i)
+        by_round.pop(max(by_round, default=0), None)  # time ran out in the middle of it
+        total = t.rewards + t.style if by_round else ()
+        more.append({number: sum(gamma**k * float(total[i]) for k, i in enumerate(them)) - t.values[them[0]] for number, them in by_round.items()})
+    groups = [[[more[k][n] for n in more[k] if turn(n, t.starts) == s] for s in range(t.starts)] for k, t in enumerate(traces)]
+    several = [g for some in groups for g in some if len(g) > 1]
+    out = [np.zeros(len(t.rewards), np.float32) for t in traces]
+    if not several:
+        return out
+    within = sum(float(np.var(g)) * len(g) for g in several) / sum(len(g) - 1 for g in several)
+    between = max(0.0, float(np.mean([np.mean(g) ** 2 - within / len(g) for g in several])))
+    if between <= 0.0:
+        return out
+    for better, t, own, some in zip(out, traces, more, groups):
+        for i, number in enumerate(t.rounds if t.starts else ()):
+            g = some[turn(number, t.starts)]
+            others, count = sum(g) - own.get(number, 0.0), len(g) - (number in own)
+            better[i] = others / (count + within / between)
+    return out
+
+
 def pack(traces: List[Trace], gamma: float = 0.99, smooth: float = 0.95) -> Dict[str, np.ndarray]:
     """Put traces together for learning, padded to the largest team, with how much better than expected each decision went.
 
-    What happens in one round has nothing to do with the orders of another.
+    What happens in one round has nothing to do with the orders of another, except
+    that rounds from the same moment tell how good a start it is.
     """
     views = [v for t in traces for v in t.views]
     most = max(len(v.mates) for v in views), max(len(v.enemies) for v in views)
@@ -189,9 +223,9 @@ def pack(traces: List[Trace], gamma: float = 0.99, smooth: float = 0.95) -> Dict
         "may_keep": padded([k for t in traces for k in t.may_keep], most[0], bool),
     }
     gains, returns = [], []
-    for t in traces:
+    for t, more in zip(traces, luckier(traces, gamma)):
         reward = t.rewards + t.style
-        values = np.array(t.values or np.zeros(len(reward)), np.float32)
+        values = np.array(t.values or np.zeros(len(reward)), np.float32) + more
         rounds = t.rounds or [0] * len(reward)
         last = [i + 1 == len(reward) or rounds[i] != rounds[i + 1] for i in range(len(reward))]
         gain, running = np.zeros(len(reward), np.float32), 0.0

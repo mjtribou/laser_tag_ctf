@@ -33,7 +33,7 @@ APART = 14.0  # metres between them and the flag, at the least
 STAND = 0.95  # from the floor to a robot's middle
 EVERY = 0.5  # seconds between looks at a match
 BEFORE = (2.0, 6.0)  # seconds before the first robot goes out
-EACH = 12  # moments to begin the rounds of one match from
+EACH = 12  # rounds or so in a match, each from another moment unless they are tried more than once
 
 Moment = Dict[str, Any]  # numbers and lists only, to be sent and written down
 
@@ -94,15 +94,19 @@ def size_of(m: Moment) -> Tuple[str, int]:
     return m["arena"], sum(r[0] == TEAM_RED for r in m["robots"])
 
 
+def turn(number: int, moments: int) -> int:
+    """Return which of its moments a round begins from. They take turns, so with only one it is tried again and again."""
+    return (number - 1) % moments
+
+
 def _moment(match: "Match") -> Moment:
-    moments = match.setup.moments
-    return moments[(match.server.game_mode.round - 1) % len(moments)]
+    return match.setup.moments[turn(match.server.game_mode.round, len(match.setup.moments))]
 
 
 def begin(match: "Match", m: Moment) -> None:
-    """Go on from a moment. Which robot takes whose place is up to chance, as they are not equally good."""
+    """Go on from a moment. Which robot takes whose place is up to chance, as they are not equally good, but stays so for every try."""
     server, now = match.server, match.clock
-    dice = random.Random(f"{match.setup.seed}/{server.game_mode.round}")
+    dice = random.Random(f"{match.setup.seed}/{turn(server.game_mode.round, len(match.setup.moments))}")
     pids: List[int] = []
     for team in (TEAM_RED, TEAM_BLUE):
         mine = sorted(pid for pid, p in server.gs.players.items() if p.team == team)
@@ -169,12 +173,15 @@ class Collection:
         for m in moments:
             self._by_size.setdefault(size_of(m), deque(maxlen=self._most)).append(m)
 
-    def draw(self, dice: random.Random, arena: str, per_team: int) -> Optional[Tuple[Moment, ...]]:
-        """Return moments for a match, half of them turned round, or None if there are too few yet."""
+    def draw(self, dice: random.Random, arena: str, per_team: int, tries: int = 1) -> Optional[Tuple[Moment, ...]]:
+        """Return moments for a match, half of them turned round, or None if there are too few yet.
+
+        With more ``tries`` there are fewer of them, to have time for that many of each.
+        """
         known = self._by_size.get((arena, per_team), ())
         if len(known) < 2 * EACH:
             return None
-        return tuple(turned(m) if dice.random() < 0.5 else m for m in dice.sample(list(known), EACH))
+        return tuple(turned(m) if dice.random() < 0.5 else m for m in dice.sample(list(known), max(1, round(EACH / tries))))
 
     def all(self) -> List[Moment]:
         return [m for some in self._by_size.values() for m in some]

@@ -90,6 +90,7 @@ class Plan:
     arenas: Tuple[str, ...] = ()  # to play on; all of them if there are none here
     drills: float = 0.0  # share of matches that are drills, see training.drills
     drill: str = "real"  # which
+    tries: int = 1  # of each moment that drills begin from
 
 
 @dataclass
@@ -296,7 +297,7 @@ class League:
             home = self.dice.random() < 0.5
             keep = (TEAM_RED, TEAM_BLUE) if live else (TEAM_RED if home else TEAM_BLUE,)
             games.append(Game(setup(self.dice, kind=self.state.kind, arenas=self.plan.arenas, drills=self.plan.drills,
-                                    moments=self.moments if self.plan.drill == "real" else None), *((me, you) if home else (you, me)), keep=keep))
+                                    moments=self.moments if self.plan.drill == "real" else None, tries=self.plan.tries), *((me, you) if home else (you, me)), keep=keep))
         # The longest first, so that nobody waits for them: they take longer with more robots
         return sorted(games, key=lambda g: (g.setup.arena not in self.kind.lengthy, -g.setup.per_team))
 
@@ -433,6 +434,7 @@ def main() -> None:
     parser.add_argument("--arenas", default="", help="only play on these, with commas between them")
     parser.add_argument("--drills", type=float, default=Plan.drills, help="share of matches that are short drills, for rounds only")
     parser.add_argument("--drill", choices=DRILLS, default=Plan.drill, help="which: from moments of its own matches, or around a point")
+    parser.add_argument("--tries", type=int, default=Plan.tries, help="how often to begin from the same moment, to judge orders by what else came of it")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--kind", choices=KINDS, default="classic", help="of game, for a new run")
     args = parser.parse_args()
@@ -445,7 +447,7 @@ def main() -> None:
         parser.error("--drills are for rounds")
     torch.set_num_threads(args.threads)
     torch.manual_seed(args.seed)
-    league = League(journal.RUNS / args.run, Plan(matches=args.matches, live=args.live, past=args.past, arenas=arenas, drills=args.drills, drill=args.drill), Recipe(rate=args.rate, taste=args.taste, effort=args.effort), args.seed, args.kind, args.device)
+    league = League(journal.RUNS / args.run, Plan(matches=args.matches, live=args.live, past=args.past, arenas=arenas, drills=args.drills, drill=args.drill, tries=args.tries), Recipe(rate=args.rate, taste=args.taste, effort=args.effort), args.seed, args.kind, args.device)
     with Crew(args.workers, kind=league.state.kind, door=league.folder / "helpers.sock" if args.helpers else None) as crew:
         if not league.state.learners:
             league.take_over(args.upgrade, steady=args.steady) if args.upgrade else league.begin(args.start)

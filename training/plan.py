@@ -51,11 +51,12 @@ def skills(dice: random.Random, uneven: float = 0.08) -> Dict[str, Any]:
 
 
 def setup(dice: random.Random, seconds: float = 0.0, kind: str = "classic", arenas: Sequence[str] = (), drills: float = 0.0,
-          moments: Optional[Collection] = None) -> Setup:
+          moments: Optional[Collection] = None, tries: int = 1) -> Setup:
     """Draw up a match. It is as long as is usual for its kind, unless ``seconds`` says otherwise.
 
     ``arenas`` leaves out all others, and ``drills`` is the share of matches that are one:
     from ``moments`` of other matches, if there are enough of them, or around a point if there are no ``moments`` at all.
+    Each moment is tried about ``tries`` times.
     """
     k = KINDS[kind]
     k = replace(k, arenas={a: k.arenas[a] for a in arenas}) if arenas else k
@@ -67,5 +68,5 @@ def setup(dice: random.Random, seconds: float = 0.0, kind: str = "classic", aren
         return made
     if moments is None:
         return replace(made, drill="point", to_win=TO_WIN)
-    some = moments.draw(dice, made.arena, made.per_team)
+    some = moments.draw(dice, made.arena, made.per_team, tries)
     return replace(made, drill="real", moments=some, to_win=TO_WIN) if some else made
