@@ -11,10 +11,11 @@ from .features import CLASSIC, Layout, View
 from .orders import Job, Order
 from .point_features import POINTS
 from .situation import Situation
+from .spot_features import SPOTS
 
 FOLDER = Path(__file__).resolve().parents[2] / "configs" / "commanders"
 EACH, TRUNK = 64, 128  # sizes of the network
-LAYOUTS = {layout.version: layout for layout in (CLASSIC, POINTS)}
+LAYOUTS = {layout.version: layout for layout in (CLASSIC, POINTS, SPOTS)}
 Weights = Dict[str, np.ndarray]
 
 
@@ -23,7 +24,7 @@ def layers(layout: Layout) -> Dict[str, Tuple[int, int]]:
     return {
         "mate1": (layout.mate, EACH), "mate2": (EACH, EACH), "enemy1": (layout.enemy, EACH), "enemy2": (EACH, EACH),
         "trunk1": (4 * EACH + layout.whole, TRUNK), "trunk2": (TRUNK, TRUNK), "bot1": (EACH + TRUNK, TRUNK), "orders": (TRUNK, layout.outputs),
-        "value1": (TRUNK, EACH), "value": (EACH, 1),
+        "value1": (TRUNK, EACH), "value": (EACH, 1), **layout.more,
     }
 
 
@@ -137,3 +138,11 @@ class PolicyCommander:
 
     def note(self, view: View, actions: np.ndarray, likely: np.ndarray, value: float) -> None:
         """For training to keep a record."""
+
+
+def command(name: str, weights: Weights, version: int, seed: Optional[int] = None, **more: Any) -> PolicyCommander:
+    """Return the kind of commander that a network was made for."""
+    from .spot_policy import SpotCommander  # which is made from the one here
+
+    layout = LAYOUTS[version]
+    return (SpotCommander if layout is SPOTS else PolicyCommander)(name, weights, seed, layout=layout, **more)

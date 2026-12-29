@@ -123,4 +123,4 @@ ROUND_STYLES: Dict[str, Style] = {s.name: s for s in (
 
 
 def styles(kind: str) -> Dict[str, Style]:
-    return ROUND_STYLES if kind == "rounds" else STYLES
+    return STYLES if kind == "classic" else ROUND_STYLES

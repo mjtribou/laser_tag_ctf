@@ -61,6 +61,7 @@ class Pool:
             os.environ[name] = "1"  # read by the workers when they start
         # The arenas of this kind of game are loaded beforehand
         os.environ["LASER_TAG_WARM"] = ",".join((*KINDS[kind].arenas, *KINDS[kind].held_back)) if kind else ""
+        os.environ["LASER_TAG_SPOTS"] = "1" if kind and KINDS[kind].spots else ""
         context = multiprocessing.get_context("forkserver")
         context.set_forkserver_preload(["training.warm"])
         self.size, self.busy, self.heard, self._tell = workers, set(), float("inf"), tell

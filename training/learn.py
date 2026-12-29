@@ -2,12 +2,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, Iterator, Optional
+from typing import Any, Dict, Iterator, Optional
 
 import numpy as np
 import torch
 
-from .net import Batch, Net, judge
+from .net import Batch, MapNet, Maps, Net, judge, judge_spots
 from .rewards import Style
 from .taste import WELL_STAFFED, staffing, taste
 
@@ -25,16 +25,23 @@ class Recipe:
     enough: float = 0.03  # stop early once the network has changed this much
 
 
-def _batches(data: Dict[str, np.ndarray], size: int) -> Iterator[Dict[str, torch.Tensor]]:
-    tensors = {k: torch.from_numpy(v) for k, v in data.items()}
+def _batches(data: Dict[str, np.ndarray], size: int, device: Any = "cpu") -> Iterator[Dict[str, torch.Tensor]]:
+    data = dict(data)
+    maps = {k: torch.from_numpy(v).to(device) for k, v in data.pop("maps", {}).items()}  # the same for all
+    tensors = {k: torch.from_numpy(v).to(device) for k, v in data.items()}
     n = len(data["whole"])
-    for pick in torch.randperm(n).split(size):
+    for pick in torch.randperm(n).to(device).split(size):
         if len(pick) >= min(64, n):
-            yield {k: v[pick] for k, v in tensors.items()}
+            yield {**{k: v[pick] for k, v in tensors.items()}, **maps}
 
 
 def _look(net: Net, b: Dict[str, torch.Tensor]):
-    outputs, values = net(Batch(b["mates"], b["is_mate"], b["enemies"], b["is_enemy"], b["whole"]))
+    seen = Batch(b["mates"], b["is_mate"], b["enemies"], b["is_enemy"], b["whole"])
+    if isinstance(net, MapNet):
+        maps = Maps(*(b[name] for name in Maps._fields))
+        reading = net.read(seen, maps)
+        return *judge_spots(net, reading, maps, b["actions"], b["may_keep"]), reading.values, reading.outputs
+    outputs, values = net(seen)
     likely, choice = judge(outputs, b["actions"], b["may_keep"], net.layout)
     return likely, choice, values, outputs
 
@@ -42,7 +49,7 @@ def _look(net: Net, b: Dict[str, torch.Tensor]):
 def imitate(net: Net, optimiser: torch.optim.Optimizer, data: Dict[str, np.ndarray], size: int = 512, train: bool = True) -> Dict[str, float]:
     """Go once over the matches, learning to give the same orders. Returns how surprised it was."""
     totals = []
-    for b in _batches(data, size):
+    for b in _batches(data, size, next(net.parameters()).device):
         with torch.set_grad_enabled(train):
             likely, _, values, _ = _look(net, b)
             bots = b["is_bot"].float()
@@ -69,9 +76,9 @@ def improve(net: Net, optimiser: torch.optim.Optimizer, data: Dict[str, np.ndarr
     gain = data["gain"]
     data = {**data, "gain": (gain - gain.mean()) / (gain.std() + 1e-6)}
     log: Dict[str, list] = {k: [] for k in ("policy", "value_miss", "openness", "change", "clipped", "taste", "staffing")}
-    done = 0
+    done, device = 0, next(net.parameters()).device
     for _ in range(recipe.rounds):
-        for b in _batches(data, recipe.size):
+        for b in _batches(data, recipe.size, device):
             likely, choice, values, outputs = _look(net, b)
             bots = b["is_bot"].float()
             n = bots.sum()
@@ -81,7 +88,7 @@ def improve(net: Net, optimiser: torch.optim.Optimizer, data: Dict[str, np.ndarr
             policy = -(torch.min(ratio * gain_, ratio.clamp(1 - recipe.clip, 1 + recipe.clip) * gain_) * bots).sum() / n
             miss = (values - b["returns"]).pow(2).mean()
             openness = (choice * bots).sum() / n
-            liking = taste(outputs, b["is_bot"], style.likes, net.layout) if style else torch.zeros(())
+            liking = taste(outputs, b["is_bot"], style.likes, net.layout) if style else torch.zeros((), device=device)
             staffed = staffing(outputs, b["is_bot"], b["mates"], net.layout)
             optimiser.zero_grad()
             (policy + recipe.value * miss - recipe.openness * openness - recipe.taste * indulge * liking.clamp(max=style.plenty if style else 0.0)

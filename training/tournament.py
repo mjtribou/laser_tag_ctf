@@ -34,7 +34,7 @@ def players(names: List[str], warmth: float = 1.0, kind: str = "classic") -> Lis
         if name == "scripted":
             out += [Player(n) for n in scripted]
         elif name == "learned":
-            out += [Player(n, str(p), warmth=warmth) for n, p in learned(kind == "rounds").items()]
+            out += [Player(n, str(p), warmth=warmth) for n, p in learned(kind != "classic").items()]
         elif name.endswith(".npz"):
             out.append(Player(path.stem, str(path.resolve()), warmth=warmth))
         elif (path / "league.json").exists():

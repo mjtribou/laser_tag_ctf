@@ -28,16 +28,19 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import torch
 
+from game.commander.orders import Fire, Job
 from game.commander.policy import load, save
+from game.commander.spot_features import HEADS
 from game.constants import TEAM_BLUE, TEAM_RED
 
 from . import journal
 from .learn import Recipe, improve
-from .net import Net
+from .net import network
 from .plan import KINDS, Kind, setup
 from .ratings import print_ratings, rate
 from .rewards import Style, styles
 from .crew import Crew
+from .upgrade import upgrade
 from .rollout import Game, Player, pack
 from .taste import head_start
 
@@ -85,7 +88,8 @@ class Plan:
 
 
 class League:
-    def __init__(self, folder: Path, plan: Plan, recipe: Recipe, seed: int = 1, kind: str = "classic") -> None:
+    def __init__(self, folder: Path, plan: Plan, recipe: Recipe, seed: int = 1, kind: str = "classic", device: str = "cpu") -> None:
+        self.device = device  # to learn on
         self.folder, self.plan, self.recipe = Path(folder), plan, recipe
         self.weights = self.folder / "weights"
         self.weights.mkdir(parents=True, exist_ok=True)
@@ -110,8 +114,9 @@ class League:
 
     # ---------- Who is in it ----------
     def _seat(self, learner: Learner, weights: Dict[str, np.ndarray], memory: Optional[Dict[str, Any]] = None) -> None:
-        net = Net(self.kind.layout)
+        net = network(self.kind.layout)
         net.set_weights(weights)
+        net.to(self.device)
         self.nets[learner.name] = net
         self.optimisers[learner.name] = torch.optim.Adam(net.parameters(), self.recipe.rate, eps=1e-5)
         if memory:
@@ -130,8 +135,26 @@ class League:
         learner.file = str(file)
 
     def begin(self, start: Optional[Path]) -> None:
-        self._enter(SCHOOL, "", load(start)[0] if start else Net(self.kind.layout).weights())
+        self._enter(SCHOOL, "", load(start)[0] if start else network(self.kind.layout).weights())
         self.save()
+
+    def take_over(self, folder: Path, olds: int = 3) -> None:
+        """Go on with the commanders of another league, given a map. They meet those they were, and some from before."""
+        before = State.read(folder / "league.json")
+        for x in before.learners:
+            self.state.past.append({"name": f"{x.name}-old", "file": self._bring(folder, x.file), "of": x.name})
+            for p in [p for p in before.past if p["of"] == x.name][-olds - 1:-1]:
+                self.state.past.append({**p, "name": f"{p['name']}-old", "file": self._bring(folder, p["file"])})
+            self._enter(x.name, x.style, upgrade(load(self._bring(folder, x.file))[0]))
+        self.state.stage = "league"
+        self.save()
+
+    def _bring(self, folder: Path, file: str) -> str:
+        """Copy a network from another league, which may have been moved, and return where it is now."""
+        to = self.folder / "olds" / Path(file).name
+        to.parent.mkdir(exist_ok=True)
+        to.write_bytes((folder / "weights" / Path(file).name).read_bytes())
+        return str(to)
 
     def graduate(self) -> None:
         """Everyone with a style of their own starts from what the first one has learned, with a push in their direction."""
@@ -239,11 +262,21 @@ class League:
             "file": Path(learner.file).name, "matches": len(traces), "decisions": sum(len(t.rewards) for t in traces),
             "reward": round(float(np.mean([t.rewards.sum() for t in traces])), 4), "style": round(float(np.mean([t.style.sum() for t in traces])), 4),
             "scripted": round(self.against_scripted(learner), 4), "last_copy": round(mine[0], 4), **log,
+            **({"finer": self._finer(traces)} if self.kind.spots else {}),
             "habits": {h: round(float(np.mean([x[h] for x in habits])), 3) for h in habits[0]} if habits else {},
         })
         since = learner.updates - learner.frozen_at
         if self.state.stage == "league" and (since >= self.plan.freeze_by or (since >= self.plan.freeze_after and mine[0] >= self.plan.better)):
             self._freeze(learner)
+
+    @staticmethod
+    def _finer(traces: list) -> Dict[str, float]:
+        """Return how often new orders made use of what only commanders with a map can say."""
+        given = np.concatenate([a[a[:, 0] == 0] for t in traces for a in t.actions])
+        column = {name: i for i, name in enumerate(HEADS)}
+        going = given[given[:, column["job"]] == int(Job.GO)]
+        return {"timed": round(float((given[:, column["when"]] > 0).mean()), 3), "watching": round(float((going[:, column["eyes"]] > 0).mean()), 3),
+                **{f"fire_{f.name.lower()}": round(float((given[:, column["fire"]] == f).mean()), 3) for f in Fire if f}}
 
     def indulge(self, learner: Learner) -> float:
         """Return how much a learner may play to its own taste: only as much as it can afford."""
@@ -285,9 +318,11 @@ def main() -> None:
     parser.add_argument("--hours", type=float, default=1.0)
     parser.add_argument("--rounds", type=int, help="stop after this many")
     parser.add_argument("--start", type=Path, help="a network to start a new run from")
+    parser.add_argument("--upgrade", type=Path, help="a finished run for rounds: start with its commanders, given a map. Needs --kind spots")
     parser.add_argument("--workers", type=int, default=14)
     parser.add_argument("--helpers", action="store_true", help="let other computers help, see training.crew. Then --workers may be 0")
     parser.add_argument("--threads", type=int, default=8, help="for learning, while the workers rest")
+    parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu", help="for learning")
     parser.add_argument("--matches", type=int, default=Plan.matches, help="in a round")
     parser.add_argument("--rate", type=float, default=Recipe.rate, help="how fast to learn")
     parser.add_argument("--taste", type=float, default=Recipe.taste, help="how much their styles matter")
@@ -296,10 +331,10 @@ def main() -> None:
     args = parser.parse_args()
     torch.set_num_threads(args.threads)
     torch.manual_seed(args.seed)
-    league = League(journal.RUNS / args.run, Plan(matches=args.matches), Recipe(rate=args.rate, taste=args.taste), args.seed, args.kind)
+    league = League(journal.RUNS / args.run, Plan(matches=args.matches), Recipe(rate=args.rate, taste=args.taste), args.seed, args.kind, args.device)
     with Crew(args.workers, kind=league.state.kind, door=league.folder / "helpers.sock" if args.helpers else None) as crew:
         if not league.state.learners:
-            league.begin(args.start)
+            league.take_over(args.upgrade) if args.upgrade else league.begin(args.start)
         league.run(crew, args.hours, args.rounds)
 
 

@@ -36,6 +36,13 @@ class Stance(IntEnum):
     AMBUSH = 2  # stay low, and hold fire until they are close
 
 
+class Fire(IntEnum):
+    FREE = 0  # as the stance says
+    CLOSE = 1  # hold it until they are close, on the way as well
+    HOLD = 2  # hold it until the time to arrive, or until found out
+    COVER = 3  # keep shooting at what it was told to watch
+
+
 DEPTHS = ("our base", "our side", "middle", "their side", "their base")
 DEPTH_SHARES = (0.06, 0.28, 0.5, 0.72, 0.94)  # of the way from our base to theirs
 PLACES = len(DEPTHS) * len(Lane)
@@ -68,6 +75,11 @@ class Order:
     stance: Stance = Stance.RUSH
     grenade: bool = False  # send one ahead, to where it is going
     together: bool = False  # wait for the others who are going there, too
+    # Finer orders, for commanders that know the arena spot by spot; see spots.py
+    spot: int = -1  # exactly where to stand in or around the place
+    watch: int = -1  # which spot to keep an eye on from there
+    at: float = 0.0  # when to arrive, by the game's clock; 0 for as soon as possible
+    fire: Fire = Fire.FREE
 
     def __str__(self) -> str:
         what = f"go to {place_name(self.place)}" if self.job is Job.GO else self.job.name.lower()
@@ -75,7 +87,9 @@ class Order:
 
     @property
     def extras(self) -> str:
-        return (", grenade first" if self.grenade else "") + (", together" if self.together else "")
+        fire = {Fire.CLOSE: ", fire when close", Fire.HOLD: ", hold fire", Fire.COVER: ", covering fire"}.get(self.fire, "")
+        return ((", grenade first" if self.grenade else "") + (", together" if self.together else "")
+                + (f", watching {self.watch}" if self.watch >= 0 else "") + (", on time" if self.at else "") + fire)
 
 
 def go(depth: int, lane: int, stance: Stance = Stance.STEADY, by: Optional[int] = None) -> Order:
@@ -153,6 +167,13 @@ class Ground:
         """Return what to look at from a spot, if it is not simply the flag."""
         return None
 
+    def stand(self, team: int, order: Order, turn: int) -> Point:
+        """Return where an order sends a bot. Only arenas for rounds are known spot by spot."""
+        return self.spot(team, order.place, turn)
+
+    def look_out(self, team: int, order: Order, turn: int, coming: Optional[Sequence[float]] = None) -> Optional[Point]:
+        return self.watch(team, order.place, turn, coming)
+
     @staticmethod
     def at_point(place: int) -> bool:
         """Return whether this is around a capture point."""
@@ -175,11 +196,11 @@ class Ground:
 
 def turns(orders: Dict[int, Order]) -> Dict[int, int]:
     """Number the bots that have the same job, or the same place to go to: 0, 1, 2..."""
-    counts: Dict[Tuple[int, int], int] = {}
+    counts: Dict[Tuple[int, int, int], int] = {}
     out = {}
     for pid in sorted(orders):
         order = orders[pid]
-        key = (order.job, order.place if order.job is Job.GO else -1)
+        key = (order.job, order.place if order.job is Job.GO and order.spot < 0 else -1, order.spot if order.job is Job.GO else -1)
         out[pid] = counts.get(key, 0)
         counts[key] = out[pid] + 1
     return out

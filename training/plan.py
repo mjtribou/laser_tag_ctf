@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Dict, Mapping, Tuple
 
 from game.commander.features import CLASSIC, Layout
 from game.commander.point_features import POINTS
 from game.commander.point_scripted import POINT_PERSONALITIES
 from game.commander.scripted import PERSONALITIES
+from game.commander.spot_features import SPOTS
 
 from .match import Setup
 
@@ -27,6 +28,7 @@ class Kind:
     seconds: float = SECONDS
     to_win: int = 3
     pauses: bool = True
+    spots: bool = False  # whether commanders have a map
 
 
 KINDS: Dict[str, Kind] = {
@@ -35,6 +37,7 @@ KINDS: Dict[str, Kind] = {
                     ("dockyard", "ziggurat", "warp_works"), ("canyon", "frontier", "switchback")),
     "rounds": Kind(POINTS, POINT_PERSONALITIES, {"crossroads": 1, "carousel": 1, "bearpit": 1, "stockyard": 1, "wormhole": 1}, seconds=120.0, to_win=5, pauses=False),
 }
+KINDS["spots"] = replace(KINDS["rounds"], layout=SPOTS, spots=True)  # the same game, for commanders with a map
 
 
 def skills(dice: random.Random, uneven: float = 0.08) -> Dict[str, Any]:
