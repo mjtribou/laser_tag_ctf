@@ -1,0 +1,36 @@
+{
+  "about": "Written by tools/make_sounds.py. effects: how many takes there are of each. music: how many samples a loop has, after the lead.",
+  "rate": 32000,
+  "effects": {
+    "motor": 1,
+    "landing": 1,
+    "shot": 3,
+    "wall_hit": 3,
+    "robot_hit": 2,
+    "out": 1,
+    "launch": 1,
+    "portal": 1,
+    "throw": 1,
+    "bounce": 2,
+    "blast": 1,
+    "reload": 1,
+    "flag_taken": 1,
+    "flag_dropped": 1,
+    "capturing": 1,
+    "countdown": 1,
+    "round_start": 1,
+    "round_won": 1,
+    "round_lost": 1,
+    "round_drawn": 1,
+    "tagged": 1
+  },
+  "loops": [
+    "motor"
+  ],
+  "lead": 6400,
+  "music": {
+    "menu": 1280000,
+    "break": 512000,
+    "hurry": 256000
+  }
+}

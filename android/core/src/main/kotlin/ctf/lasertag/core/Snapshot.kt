@@ -11,6 +11,8 @@ class PlayerState(
     val hat: String?, val hatSkin: String?,
     /** How many grenades they have, or null if the server does not limit them, and seconds until the next. */
     val grenades: Int?, val grenadeIn: Double,
+    /** Only for how much noise they make. */
+    val crouching: Boolean = false,
     /** How many more hits they can take, and how many at first. Older servers do not say: one is enough there. */
     val health: Int = 1, val mostHealth: Int = 1,
     /** How many of their shots have hit someone, or null if the server does not say. */
@@ -40,7 +42,7 @@ class Effect(val kind: String, val at: Vec)
 
 /** Someone was tagged out. */
 class Tag(val time: Double, val attacker: Int?, val attackerName: String, val victim: Int?, val victimName: String, val cause: String)
-class News(val time: Double, val event: String, val actor: Int?, val actorName: String, val round: Int?, val point: Int?)
+class News(val time: Double, val event: String, val actor: Int?, val actorName: String, val round: Int?, val point: Int?, val team: Int? = null)
 
 class Capture(val team: Int, val seconds: Double, val of: Double, val point: Int?)
 class Result(val team: Int?, val why: String)
@@ -97,7 +99,7 @@ class Snapshot(
                 Tag(it.num("t"), it.intOrNull("attacker"), it.text("attacker_name", "?"), it.intOrNull("victim"), it.text("victim_name", "?"), it.text("cause"))
             },
             news = m["messages"].asList().map { it.asMap() }.map {
-                News(it.num("t"), it.text("event"), it.intOrNull("actor"), it.text("actor_name", "?"), it.intOrNull("round"), it.intOrNull("point"))
+                News(it.num("t"), it.text("event"), it.intOrNull("actor"), it.text("actor_name", "?"), it.intOrNull("round"), it.intOrNull("point"), it.intOrNull("team"))
             },
             captures = m["teams"].asMap().let { teams -> listOf(RED, BLUE).map { teams[it.toString()].asMap().int("captures") } },
             matchOver = m.bool("match_over"),
@@ -119,6 +121,7 @@ class Snapshot(
                 tags = m.int("tags"), outs = m.int("outs"), captures = m.int("captures"), defences = m.int("defences"),
                 ping = m.int("ping"), hat = hat["type"] as? String, hatSkin = hat["skin"] as? String,
                 grenades = m.intOrNull("grenades"), grenadeIn = m.num("grenade_in"),
+                crouching = m.bool("crouching"),
                 health = m.int("hp", 1), mostHealth = m.int("max_hp", 1), landed = m.intOrNull("landed"),
             )
         }

@@ -93,6 +93,9 @@ class AboveView(private val arena: Arena) {
         return Camera(focus + Watching.back(yaw, PITCH) * distance, yaw, PITCH)
     }
 
+    /** From where to listen: over the middle of the picture, but near enough to hear something. */
+    fun listener() = Camera(focus + Watching.back(yaw, PITCH) * min(distance, 25.0), yaw, PITCH)
+
     /** Returns how much of the ground, in metres, is as long as the screen is high. */
     val metresPerHeight get() = 2.0 * distance * tan(Math.toRadians(FOV / 2))
 

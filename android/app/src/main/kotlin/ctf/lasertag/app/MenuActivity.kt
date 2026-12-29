@@ -3,6 +3,7 @@ package ctf.lasertag.app
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.text.InputFilter
@@ -27,6 +28,7 @@ class MenuActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         settings = Settings(this)
+        volumeControlStream = AudioManager.STREAM_MUSIC
 
         host = field("Server address", settings.host, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
         port = field("Port", settings.port.toString(), InputType.TYPE_CLASS_NUMBER)
@@ -60,6 +62,16 @@ class MenuActivity : Activity() {
         val scroll = ScrollView(this).apply { isFillViewport = true; addView(both) }
         scroll.setOnApplyWindowInsetsListener { v, insets -> keepClear(v, insets); insets }
         setContentView(LinearLayout(this).apply { gravity = Gravity.CENTER; addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) })
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Speaker.of(this).run { playMusic("menu"); resume() }
+    }
+
+    override fun onPause() {
+        Speaker.of(this).pause()
+        super.onPause()
     }
 
     @Suppress("DEPRECATION")

@@ -1,0 +1,26 @@
+{
+  "about": "What makes a noise. loud: 0 to 1, right beside it. reach: metres in the open at which it is lost. walls: how much of it a thin wall lets through. everywhere: the arena's own signals, which carry to all of it. Those without a reach have no place, and are for the player alone.",
+  "kinds": {
+    "motor":        {"loud": 0.55, "reach": 32,  "walls": 0.45},
+    "landing":      {"loud": 0.65, "reach": 34,  "walls": 0.5},
+    "shot":         {"loud": 0.75, "reach": 130, "walls": 0.5},
+    "wall_hit":     {"loud": 0.4,  "reach": 36,  "walls": 0.35},
+    "robot_hit":    {"loud": 0.75, "reach": 60,  "walls": 0.45},
+    "out":          {"loud": 0.9,  "reach": 95,  "walls": 0.5},
+    "launch":       {"loud": 0.7,  "reach": 65,  "walls": 0.5},
+    "portal":       {"loud": 0.7,  "reach": 65,  "walls": 0.5},
+    "throw":        {"loud": 0.35, "reach": 24,  "walls": 0.35},
+    "bounce":       {"loud": 0.55, "reach": 38,  "walls": 0.4},
+    "blast":        {"loud": 1.0,  "reach": 220, "walls": 0.7},
+    "reload":       {"loud": 0.4,  "reach": 24,  "walls": 0.4},
+    "flag_taken":   {"loud": 0.7,  "reach": 250, "walls": 0.8, "everywhere": true},
+    "flag_dropped": {"loud": 0.7,  "reach": 250, "walls": 0.8, "everywhere": true},
+    "capturing":    {"loud": 0.7,  "reach": 250, "walls": 0.8, "everywhere": true},
+    "countdown":    {"loud": 0.45},
+    "round_start":  {"loud": 0.6},
+    "round_won":    {"loud": 0.6},
+    "round_lost":   {"loud": 0.6},
+    "round_drawn":  {"loud": 0.6},
+    "tagged":       {"loud": 0.4}
+  }
+}

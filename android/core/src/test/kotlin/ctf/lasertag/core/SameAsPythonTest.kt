@@ -116,4 +116,66 @@ class SameAsPythonTest {
                 numbers(want).forEachIndexed { i, w -> assertEquals("$name $i", w, places[model.find(name)][i].toDouble(), 1e-3) }
         }
     }
+
+    // ---------- Noises ----------
+    private fun point(value: Any?) = numbers(value).let { Vec(it[0], it[1], it[2]) }
+
+    private fun assertSame(what: String, want: List<Any?>, have: List<Noise>) {
+        assertEquals("$what: ${have.map { it.kind }}", want.map { it.asList()[0] }, have.map { it.kind })
+        for ((w, h) in want.map { it.asList() }.zip(have)) {
+            assertEquals("$what ${h.kind}", w[1] == null, h.at == null)
+            if (h.at != null) assertTrue("$what ${h.kind} at ${h.at}, not ${w[1]}", (h.at - point(w[1])).length() < 1e-6)
+            assertEquals("$what ${h.kind}", w[2] as Double, h.much, 1e-9)
+            assertEquals("$what ${h.kind}", (w[3] as Double?)?.toInt(), h.pid)
+        }
+    }
+
+    @Test fun theSameIsLeftOfANoise() {
+        val data = load("noise").asMap()
+        val noises = Noises(game.resolve("configs/noises.json").readText())
+        val blocks = arena("crossroads").blocks
+        var behind = 0; var audible = 0
+        for (c in data["left"].asList().map { it.asMap() }) {
+            val a = point(c["from"]); val b = point(c["to"])
+            val wall = Noises.wallBetween(blocks, a, b)
+            assertEquals(c.num("wall"), wall, 1e-9)
+            val heard = noises.heard(c.text("kind"), (b - a).length(), wall, c.num("much"))
+            val want = numbers(c["heard"])
+            assertEquals(c.text("kind"), want[0], heard.strength, 1e-9); assertEquals(c.text("kind"), want[1], heard.dull, 1e-9)
+            if (wall > 0) behind++
+            if (heard.strength > 0) audible++
+        }
+        println("$behind of 400 behind a wall, $audible heard")
+        assertTrue(behind in 50..350)
+        for (r in data["rolling"].asList().map { it.asList() }) assertEquals(r[2] as Double, Noises.rolling(r[0] as Double, 7.0, r[1] as Boolean), 1e-9)
+        for (r in data["landing"].asList().map { numbers(it) }) assertEquals(r[1], Noises.landing(r[0]), 1e-9)
+    }
+
+    @Test fun theSameIsHeardInAMatch() {
+        val data = load("noise").asMap()["match"].asMap()
+        val finder = NoiseFinder(arena("crossroads").blocks, data["points"].asList().map(::point), 7.0, me = 0, team = 0)
+        val kinds = java.util.TreeMap<String, Int>()
+        for ((i, pair) in data["updates"].asList().zip(data["heard"].asList()).withIndex()) {
+            val update = Snapshot.parse(pair.first.asMap())
+            for (e in pair.first.asMap()["effects"].asList().map { it.asMap() }) if (e.bool("own")) finder.already(e.text("kind"), Vec(e.num("x"), 2.0, 1.0))
+            val have = finder.hear(update)
+            assertSame("update $i", pair.second.asMap()["noises"].asList(), have)
+            for ((pid, much) in pair.second.asMap()["motors"].asMap()) assertEquals("update $i, motor $pid", much as Double, finder.motors[pid.toInt()]!!.much, 1e-9)
+            for (n in have) kinds.merge(n.kind, 1, Int::plus)
+        }
+        println("heard $kinds")
+        val every = Noises(game.resolve("configs/noises.json").readText()).kinds.keys
+        assertEquals("some kinds never came up", every - "motor", kinds.keys as Set<String>)
+    }
+
+    @Test fun youHearTheSameOfYourself() {
+        val data = load("noise").asMap()["own"].asMap()
+        val own = OwnNoises(7.0, 5.0)
+        for ((i, pair) in data["steps"].asList().zip(data["heard"].asList()).withIndex()) {
+            val s = pair.first.asList(); val v = s.take(6).map { it as Double }
+            val have = own.move(Vec(v[0], v[1], v[2]), Vec(v[3], v[4], v[5]), s[6] as Boolean)
+            assertSame("step $i", pair.second.asMap()["noises"].asList(), have)
+            assertEquals(pair.second.asMap().num("motor"), own.motor, 1e-9)
+        }
+    }
 }

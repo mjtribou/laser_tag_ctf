@@ -103,6 +103,7 @@ from render.blast import Blast
 from render.block_textures import load_block_textures
 from render.hats import HatRack
 from render.robot_skin import RobotSkin
+from render.sounds import Ear, MatchSounds, SoundBoard, music_for, set_up_openal
 from render.tracers import Tracers
 from render.view_model import BlasterView
 from render.chunk_mesher import ChunkMesher
@@ -353,6 +354,7 @@ def apply_prc_from_settings(settings: Dict[str, Any]):
             loadPrcFileData("client-audio", f"audio-device {dev}")
     except Exception:
         pass
+    set_up_openal(aud)
 
 
 class AsyncRunner:
@@ -424,6 +426,10 @@ class ServerBrowserApp(ShowBase):
         browser_settings = self.settings.get("server_browser", {}) if isinstance(self.settings, dict) else {}
         self._auto_refresh_interval = float(browser_settings.get("auto_refresh_seconds", 6.0))
 
+        self.sound_board = SoundBoard(self.settings.get("audio", {}))
+        self.sound_board.play_music("menu")
+        self.taskMgr.add(self._play_music, "server_browser_music")
+
         self._build_ui()
         self.accept("escape", self._on_cancel)
         self._poll_task = self.taskMgr.add(self._poll_updates, "server_browser_poll")
@@ -433,6 +439,10 @@ class ServerBrowserApp(ShowBase):
                 self._auto_refresh_interval, self._auto_refresh, "server_browser_auto_refresh"
             )
         self.refresh(initial=True)
+
+    def _play_music(self, task):
+        self.sound_board.update(ClockObject.getGlobalClock().getDt())
+        return task.cont
 
     # ------------------------------------------------------------------ ShowBase overrides
     def finalizeExit(self):
@@ -851,6 +861,8 @@ class ServerBrowserApp(ShowBase):
 
     def cleanup(self):
         self._shutting_down = True
+        self.taskMgr.remove("server_browser_music")
+        self.sound_board.close()
         try:
             if getattr(self, '_auto_refresh_task', None) is not None:
                 self.taskMgr.remove(self._auto_refresh_task)
@@ -1044,6 +1056,7 @@ class PlayerRole(ClientRole):
             app.last_local_fire = app.render_time
             if app.shots_left == 0:
                 app.reload_end = app.render_time + app.reload_seconds
+                app.own_noise("reload")
         else:
             data["fire"] = False
         app.ammo_text.setText(str(app.shots_left))
@@ -1054,6 +1067,8 @@ class PlayerRole(ClientRole):
         elif app._grenade_hold_start is not None:
             hold = max(0.0, app.render_time - app._grenade_hold_start)
             data["grenade"] = hold
+            if latest_snapshot and any(p["pid"] == app.client.pid and p.get("alive") and p.get("grenades", 1) for p in latest_snapshot["players"]):
+                app.own_noise("throw")
             app._grenade_hold_start = None
 
         app.prev_fire_pressed = fire_pressed
@@ -1259,6 +1274,9 @@ class GameApp(ShowBase):
         self.tracers = Tracers(
             self.render, self.camera, {t: self._get_flag_color(t) for t in (TEAM_RED, TEAM_BLUE)}, cfg.get("laser_visual", {})
         )
+        self.sound_board = SoundBoard(self.settings.get("audio", {}))
+        self.sound_board.prepare()
+        self.match_sounds: Optional[MatchSounds] = None  # once it is known who you are
         self._beams_waiting: deque = deque()  # shots received but not shown yet, oldest first
         self._newest_beam = 0.0
 
@@ -1842,6 +1860,9 @@ class GameApp(ShowBase):
             self._newest_beam = max(b["t"] for b in new)
             self._beams_waiting.extend(sorted(new, key=lambda b: b["t"]))
 
+        if self.match_sounds is not None:
+            self.match_sounds.take(snap)
+
         # Trim by max count
         MAX_SNAPS = 120
         if len(self.snapshots) > MAX_SNAPS:
@@ -2321,6 +2342,9 @@ class GameApp(ShowBase):
             if down:
                 self._crouch_toggle_state = not bool(getattr(self, "_crouch_toggle_state", False))
             return
+        if key == "m" and down:
+            self.sound_board.muted = not self.sound_board.muted
+            self.msg_feed.add_parts([("Sound off" if self.sound_board.muted else "Sound on", None)])
         if down:
             self.keys.add(key)
         else:
@@ -2560,12 +2584,36 @@ class GameApp(ShowBase):
             (pid, place) for pid, place in shown_between(before, after, share).items()
             if pid != self.client.pid and (self.client.friendly_fire or (after.get(pid) or before[pid])["team"] != self.client.team)
         ]
-        end, _, hit = trace(
+        end, victim, hit = trace(
             self._solid_cells, self._cube, eye, direction, float(gameplay.get("laser_range_m", 80.0)),
             targets, float(gameplay["player_radius"]), height,
         )
+        if self.match_sounds is not None:
+            self.match_sounds.own_shot(eye, end, victim, hit)
         shown = self.blaster_view is not None and self.blaster_view.visible
         self.tracers.fire(self.client.team, self.blaster_view.muzzle(self.render) if shown else eye, end, hit)
+
+    def own_noise(self, kind: str) -> None:
+        """Hear something you do at once."""
+        if self.match_sounds is not None:
+            self.match_sounds.own(kind, tuple(self.camera.getPos(self.render)))
+
+    def _listen(self, dt: float, latest: Optional[Dict[str, Any]]) -> None:
+        """Play what is to be heard from where you look."""
+        if self.match_sounds is None and self._solid_cells and (self.spectator or (self.client.pid is not None and self.client.gameplay)):
+            self.match_sounds = MatchSounds(
+                self.sound_board, self._solid_cells, self._cube, self.mapdata.capture_points,
+                self.client.gameplay or self.cfg["gameplay"], self.client.pid, self.client.team if self.client.pid is not None else None,
+            )
+        if self.match_sounds is not None:
+            me = None
+            if self.predictor is not None and self.predictor.active:
+                me = (self.predictor.position(), self.predictor.velocity(), self.role.wanted_movement()[3])
+            places = {pid: tuple(node.getPos()) for pid, node in self.player_nodes.items()}
+            ear = Ear(tuple(self.camera.getPos(self.render)), math.radians(self.yaw), math.radians(self.pitch))
+            self.match_sounds.frame(dt, self.render_time, ear, places, me)
+        self.sound_board.play_music(music_for(latest))
+        self.sound_board.update(dt)
 
     def _get_flag_color(self, team: int) -> LColor:
         colors = self.cfg.get("colors", {})
@@ -3145,6 +3193,7 @@ class GameApp(ShowBase):
         data = self.role.update_post_render(dt, latest)
         if data and self.client.writer:
             self.net_runner.run_coro(self.client.send_input(data))
+        self._listen(dt, latest)
 
         if self._netgraph_enabled and self._netgraph is not None:
             try:
@@ -3402,28 +3451,6 @@ def main():
                 gc = ClockObject.getGlobalClock()
                 gc.setMode(ClockObject.MLimited)
                 gc.setFrameRate(fps)
-    except Exception:
-        pass
-
-    # Apply audio volumes (master/effects/music)
-    try:
-        aud = settings.get("audio", {}) if settings else {}
-        muted = bool(aud.get("muted", False))
-        master = float(aud.get("master", 1.0)) if not muted else 0.0
-        music_v = float(aud.get("music", master)) if not muted else 0.0
-        sfx_v = float(aud.get("effects", master)) if not muted else 0.0
-        try:
-            base.musicManager.setVolume(max(0.0, min(1.0, music_v)))
-        except Exception:
-            pass
-        try:
-            for mgr in getattr(base, "sfxManagerList", []) or []:
-                try:
-                    mgr.setVolume(max(0.0, min(1.0, sfx_v)))
-                except Exception:
-                    pass
-        except Exception:
-            pass
     except Exception:
         pass
 

@@ -40,6 +40,12 @@
     "shadows": true,
     "hud_scale": 1.0
   },
+  "audio": {
+    "muted": false,
+    "effects": 0.8,
+    "music": 0.6,
+    "headphones": "auto"
+  },
   "cosmetics": {
     "nameplates": {
       "enabled": true,

@@ -132,6 +132,8 @@ class SnapshotBuilder:
                 base["roll"] = roll
 
             base["carrying_flag"] = carrier.flag_team
+            if movement.crouching and health.alive:
+                base["crouching"] = True  # for how much noise they make
             if info.hat:
                 base["hat"] = info.hat
             players.append(base)

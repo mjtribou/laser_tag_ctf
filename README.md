@@ -49,7 +49,7 @@ Additional preferences (FOV, HUD scale, audio, keybinds, etc.) can be set in `co
 ## Controls (default)
 - `WASD` move, `Space` jump, `Ctrl` crouch, `Shift` walk, `E` interact
 - `Mouse` to aim, `LMB` fire, hold for continuous shots
-- `Tab` toggles the scoreboard, `M` mute
+- `Tab` toggles the scoreboard, `M` turns the sound off and on
 
 Mouse sensitivity, invert-Y, and similar controls tweaks live under `controls` in the config.
 
@@ -61,7 +61,7 @@ Key sections in `configs/defaults.json`:
 - `theme`: the arena look, `night` or `sunset`. Themes (lights, fog, sky, trim colours) live in `configs/themes.json`; add an entry there to make your own
 - `cube_atlas`: which tiles each block type shows on its `top` and `sides`, plus the red/blue team tint. Use one tile number, a list to mix tiles, or a list of lists to give each 4x4 block area one of several mixes. Repeat a number to make it more common
 - `gameplay.character_collider`: the shape grenades and fallen players bump into, `aabb` or `capsule`. It does not affect how players move
-- `colors`, `hud`, `audio`, `cosmetics`: team tinting, killfeed TTL, footsteps, nameplates
+- `colors`, `hud`, `cosmetics`: team tinting, killfeed TTL, nameplates
 - `ragdoll`, `laser_visual`: tweak knockback, beam rendering
 
 ### Arenas
@@ -110,6 +110,15 @@ Every player gets a hat in their team's colours: `ballcap`, `top_hat`, `headband
 - for any player by name, on your own computer only: `cosmetics.headgear.assignments` in `configs/defaults.json`, such as `{"Ann": {"type": "crown", "skin": "camo"}}`
 
 Both take a `type` and a `skin`, and `any` leaves the choice to the game. Shapes and skins are made by `tools/make_hat_textures.py`; run it again after editing (it takes about 20 seconds).
+
+### Sounds
+You hear where things happen, best with headphones: to your left or right, in front or behind (duller), near or far, and behind a wall (much duller and quieter). Motors give away how fast someone moves. Running carries about 30 m, walking 15 m, and crouching next to nothing.
+
+There is music in the menu, between rounds and in the last ten seconds of one, but none while there is something to listen for.
+
+- `audio` in `configs/client_settings.json` has the volumes of `effects` and `music` from 0 to 1, and `muted`. Set `headphones` to `true` or `false` if the game guesses wrong (`auto`)
+- `configs/noises.json` sets what makes a noise: how loud it is, how many metres it carries, and how much of it gets through a wall. It is part of the rules rather than of a client (`game/noise.py`). The Android app has a copy inside, so build it again after a change
+- `tools/make_sounds.py` makes every sound and all the music. Edit it and run `python tools/make_sounds.py` to rebuild `sounds/`. It needs `ffmpeg`
 
 ### Commanders
 Each team of bots has a commander, who can give every bot a new order about every 2 seconds, at moments nobody can predict, and whenever a flag changes hands or, in rounds, a robot is eliminated or its team finds an enemy it had lost track of for 5 seconds. Bots find their own way, look, aim and shoot. A commander only knows what its team has seen.
@@ -232,7 +241,10 @@ laser_tag_ctf/
     prediction.py        # Moves you at once, then agrees with the server
     rewind.py            # Checks shots against what the shooter saw
     shooting.py          # Spread, and what a shot hits
-  render/                # Chunk meshes, block textures, arena themes
+    noise.py             # What makes a noise, and how much of it gets to you
+    noise_finder.py      # Works out what there is to hear from the server's updates
+  render/                # Chunk meshes, block textures, arena themes, sounds
+  sounds/                # Effects and music, made by tools/make_sounds.py
   tests/                 # Unit and integration tests
   tools/                 # Development scripts/utilities
   requirements.txt
@@ -247,7 +259,8 @@ laser_tag_ctf/
 - ✅ Live scoreboard, killfeed, message feed in client HUD
 - ✅ Your own movement is predicted on the client and reconciled with the server (`game/prediction.py`)
 - 🚧 Authentication/persistence is absent; server trusts LAN clients
-- 🚧 Audio set includes placeholders; richer SFX/music still planned
+- ✅ Sounds you can place, and music (`render/sounds.py`)
+- 🚧 Robots do not hear yet
 - 🚧 Additional game modes (multi-flag, king-of-the-hill) can be layered by adding systems/components
 
 ## Testing
