@@ -53,7 +53,7 @@ from game.ecs.views import GameStateView, PlayerView, FlagView, TeamView
 from game.modes import CapturePointMode, GameMode, NeutralFlagGameMode
 
 # --- Panda3D / Bullet (headless) ---
-from panda3d.core import Vec3, Point3, NodePath, BitMask32, LPoint3
+from panda3d.core import Vec3, Point3, NodePath, BitMask32, LPoint3, TransformState
 from panda3d.bullet import (
     BulletWorld,
     BulletRigidBodyNode,
@@ -1474,6 +1474,8 @@ class LaserTagServer:
         # Win condition
         self._check_captures()
         self._update_match_restart()
+
+        TransformState.garbageCollect()  # Panda3D keeps every position there ever was, unless told to look which are still in use
 
     def _update_match_restart(self) -> None:
         """Start a new match a configurable delay after the last one ended."""
