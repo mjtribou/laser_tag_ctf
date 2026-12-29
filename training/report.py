@@ -15,7 +15,7 @@ import time
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -23,7 +23,7 @@ from game.commander.point_scripted import POINT_PERSONALITIES
 from game.commander.scripted import PERSONALITIES
 
 from . import journal
-from .ratings import rate, table
+from .ratings import Rating, rate, table
 from .rewards import HABITS, ROUND_STYLES, STYLES
 
 RECENT = 3000  # matches that count for ratings and for who beats whom
@@ -61,6 +61,25 @@ def _won(matches: List[Dict[str, Any]], hours: Dict[int, float]) -> Dict[str, Di
     return out
 
 
+def _rated(matches: List[Dict[str, Any]], recent: int, scripted: Iterable[str]) -> Dict[str, Rating]:
+    """Rate everyone as they are now, from all matches of the run.
+
+    Those who never change can be judged by every match they played. Those who
+    learn were somebody else before the last ``recent`` matches.
+    """
+    files: Dict[str, set] = defaultdict(set)
+    for e in matches:
+        for side in ("red", "blue"):
+            files[e[side]["name"]].add(e[side].get("file"))
+    now = {e[side]["name"] for e in matches[-recent:] for side in ("red", "blue")}
+    results = []
+    for back, e in zip(range(len(matches) - 1, -1, -1), matches):
+        red, blue = ((name, back // recent if len(files[name]) > 1 else 0) for name in (e["red"]["name"], e["blue"]["name"]))
+        results.append((red, blue, journal.score_of(e)))
+    rated = rate(results, [(name, 0) for name in scripted])
+    return {name: r for (name, age), r in rated.items() if age == 0 and (name in now or len(files[name]) == 1)}
+
+
 def _speed(matches: List[Dict[str, Any]], hours: Dict[int, float]) -> List[List[float]]:
     """Return how many matches a minute were played, through time."""
     count: Dict[int, int] = defaultdict(int)
@@ -79,7 +98,7 @@ def collect(folder: Path, recent: int = RECENT) -> Dict[str, Any]:
     names = {e[side]["name"] for e in late for side in ("red", "blue")}
     rounds = len(names & set(POINT_PERSONALITIES)) > len(names & set(PERSONALITIES))
     scripted, likes = (POINT_PERSONALITIES, ROUND_STYLES) if rounds else (PERSONALITIES, STYLES)
-    ratings = rate(journal.results(late), scripted)
+    ratings = _rated(matches, recent, scripted)
     scores = table(journal.results(late))
     habits: Dict[str, List[Dict[str, float]]] = defaultdict(list)
     for e in late:
@@ -92,7 +111,8 @@ def collect(folder: Path, recent: int = RECENT) -> Dict[str, Any]:
             if e[side].get("file") and not e[other].get("file"):
                 arenas[e[side]["name"]][e["arena"]].append(mine)
     kinds = {n: "scripted" if n in scripted else "learner" if n in likes else "past" for n in ratings}
-    ranked = sorted(ratings, key=lambda n: -ratings[n].rating)
+    # Of the many older copies some seem strong after a few lucky matches, so what counts is how strong they are at least
+    ranked = sorted(ratings, key=lambda n: -(ratings[n].rating - (ratings[n].unsure if kinds[n] == "past" else 0.0)))
     lines: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     for u in updates:
         lines[u["learner"]].append({k: u.get(k) for k in ("hours", "update", "scripted", "last_copy", "reward", "style", "openness", "change", "explained", "new_orders", "habits")})

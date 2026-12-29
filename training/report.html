@@ -169,7 +169,7 @@ function ratings() {
       svg('text', {x:x(r.rating + r.unsure) + 8, y:y + 4}, sign(r.rating)));
     say(g, `${sign(r.rating)} ± ${Math.round(r.unsure)}\n${r.name}, ${{scripted:'scripted', learner:'still learning', past:'an older copy'}[r.kind]}\n${r.matches} matches`); s.append(g);
   });
-  card('Ratings now', `The scripted commanders average 0, and 200 more means winning three times out of four. Bars show how sure that is. Hollow dots are scripted, grey ones older copies, of which the best four are shown${rows.some(r => r.name.endsWith('-old')) ? ': “old” is from the training before this one, “old-old” from the one before that' : ''}.`, el('div', {className:'plot'}, s));
+  card('Ratings now', `The scripted commanders average 0, and 200 more means winning three times out of four. Bars show how sure that is. Hollow dots are scripted, grey ones older copies. Of those, it shows the four that are surely the best${rows.some(r => r.name.endsWith('-old')) ? ': “old” is from the training before this one, “old-old” from the one before that' : ''}.`, el('div', {className:'plot'}, s));
 }
 
 // ---------- Keeping up ----------
