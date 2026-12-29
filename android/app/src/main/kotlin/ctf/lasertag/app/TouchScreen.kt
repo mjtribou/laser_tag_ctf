@@ -19,6 +19,7 @@ import ctf.lasertag.core.Bit
 import ctf.lasertag.core.Controls
 import ctf.lasertag.core.Fingers
 import ctf.lasertag.core.GameClient
+import ctf.lasertag.core.HintLine
 import ctf.lasertag.core.HudState
 import ctf.lasertag.core.PlayerState
 import ctf.lasertag.core.RED
@@ -41,7 +42,7 @@ import kotlin.math.min
  * With [watch] there are other buttons, for choosing what to see of a match.
  */
 @SuppressLint("ViewConstructor")
-class TouchScreen(context: Context, private val settings: Settings, private val controls: Controls, private val watch: WatchControls?, private val openMenu: () -> Unit) : View(context) {
+class TouchScreen(context: Context, private val settings: Settings, private val controls: Controls, private val watch: WatchControls?, private val hintEdge: (DoubleArray) -> Unit, private val openMenu: () -> Unit) : View(context) {
     private enum class Job { FREE, FIRE, FIRE_LEFT, JUMP, CROUCH, GRENADE, SCORES, MENU, WAY, AUTO, PREVIOUS, NEXT, UP, DOWN, MAP }
     private class Finger(val job: Job, var x: Float, var y: Float)
     /** A round button, or a long one if it goes on for [w] to both sides. */
@@ -107,6 +108,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         top = inset.top + dp(6f); bottom = height - inset.bottom - dp(10f)
         restX = left + dp(104f); restY = bottom - dp(92f)
         if (watch != null) { placeForWatching(watch); invalidate(); return }
+        placeArrows()
         spots = listOfNotNull(
             Spot(Job.FIRE, right - dp(118f), bottom - dp(104f), dp(42f)).takeIf { settings.fireButtons },
             Spot(Job.JUMP, right - dp(38f), bottom - dp(60f), dp(31f)),
@@ -122,6 +124,14 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
             systemGestureExclusionRects = listOf(Rect(0, height - tall, dp(40f).toInt(), height), Rect(width - dp(40f).toInt(), height - tall, width, height))
         }
         invalidate()
+    }
+
+    /** Works out what the arrows of the commander's hints go around, clear of the buttons and what is written at the top. */
+    private fun placeArrows() {
+        val high = min(top + dp(150f), height / 2f - dp(20f))
+        val x = floatArrayOf(left + dp(96f), right - dp(100f), right - dp(100f), right - dp(190f), right - dp(265f), left + dp(200f), left + dp(96f))
+        val y = floatArrayOf(high, high, bottom - dp(180f), bottom - dp(138f), bottom - dp(34f), bottom - dp(34f), bottom - dp(166f))
+        hintEdge(DoubleArray(14) { i -> if (i % 2 == 0) 2.0 * x[i / 2] / width - 1.0 else 1.0 - 2.0 * maxOf(y[i / 2], high) / height })
     }
 
     private fun placeForWatching(watch: WatchControls) {
@@ -322,8 +332,10 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         if (hud.timer.isEmpty()) write(c, ":", mid, top + dp(25f), 22f, Color.LTGRAY)
         else write(c, hud.timer, mid, top + dp(26f), 24f, if (hud.hurry) RED_LIGHT else Color.WHITE)
         write(c, hud.below, mid, top + dp(48f), 13f, 0)
+        val orders = hud.orders
+        if (orders != null) drawOrders(c, orders, top + dp(if (hud.below.isEmpty()) 60f else 76f))
         hud.trouble?.let {
-            val y = top + dp(if (hud.watching?.way == Way.ABOVE && hud.banner.isNotEmpty()) 100f else if (hud.below.isEmpty()) 56f else 72f)
+            val y = if (orders != null) top + dp(if (orders.plan.isEmpty()) 94f else 110f) + (if (hud.banner.isEmpty()) 0f else dp(34f)) else top + dp(if (hud.watching?.way == Way.ABOVE && hud.banner.isNotEmpty()) 100f else if (hud.below.isEmpty()) 56f else 72f)
             write(c, "Unsteady connection   $it ms", mid, y, 13f, WARNING)
         }
         for ((i, line) in hud.news.withIndex()) write(c, line, left + dp(48f), top + dp(17f + 17f * i), 13f, -1)
@@ -335,6 +347,56 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         }
     }
 
+    // ---------- The commander's hints ----------
+    private val icons = HintIcons()
+    private var ordersNumber: Int? = null
+    private var ordersSince = 0.0
+
+    /** Writes what the commander would have you do, with the bottom of the letters at [y]. */
+    private fun drawOrders(c: Canvas, o: HintLine, y: Float) {
+        val now = seconds()
+        if (o.number != ordersNumber) { ordersNumber = o.number; ordersSince = now }
+        val age = ((now - ordersSince) / PULSE_SECONDS).toFloat()
+        val beat = if (age < 1f) kotlin.math.sin(Math.PI.toFloat() * age) else 0f
+        if (age < 1f) postInvalidateOnAnimation()
+
+        text.typeface = bold
+        // Long ones get smaller, so as not to run into what is written on both sides.
+        val most = min(dp(250f), right - left - dp(200f))
+        text.textSize = dp(15f)
+        val size = 15f * min(1f, most / text.measureText(o.text)).coerceAtLeast(0.6f)
+        text.textSize = dp(size)
+        val gap = dp(6f); val pic = dp(15f)
+        val soon = when (val s = o.soon) { null -> ""; 0 -> "now"; else -> "$s s" }
+        val words = text.measureText(o.text)
+        // As wide for any number, or it would shiver as it counts down.
+        val count = if (soon.isEmpty()) 0f else maxOf(text.measureText("00 s"), text.measureText(soon))
+        val wide = pic + gap + words + (if (o.low) gap + pic else 0f) + (if (o.grenade) gap + pic else 0f) + (if (soon.isEmpty()) 0f else 1.5f * gap + pic + 0.7f * gap + count)
+        val mid = width / 2f; val line = y - dp(5f)
+
+        c.save()
+        c.scale(1f + 0.18f * beat, 1f + 0.18f * beat, mid, line)
+        paint.style = Paint.Style.FILL
+        paint.color = Color.argb(120, 6, 6, 20)
+        box.set(mid - wide / 2 - dp(9f), line - dp(11f), mid + wide / 2 + dp(9f), line + dp(11f))
+        c.drawRoundRect(box, dp(11f), dp(11f), paint)
+        if (beat > 0f) {
+            paint.style = Paint.Style.STROKE; paint.strokeWidth = dp(1.5f); paint.color = HINT_LIGHT; paint.alpha = (255 * beat).toInt()
+            c.drawRoundRect(box, dp(11f), dp(11f), paint)
+        }
+        var x = mid - wide / 2
+        icons.draw(c, paint, o.icon, x + pic / 2, line, pic, HINT_LIGHT); x += pic + gap
+        write(c, o.text, x, y, size, Color.WHITE, Paint.Align.LEFT); x += words
+        if (o.low) { x += gap; icons.low(c, paint, x + pic / 2, line, pic, HINT_LIGHT); x += pic }
+        if (o.grenade) { x += gap; icons.grenade(c, paint, x + pic / 2, line, pic, HINT_LIGHT); x += pic }
+        if (soon.isNotEmpty()) {
+            x += 1.5f * gap; icons.clock(c, paint, x + pic / 2, line, pic, HINT_LIGHT); x += pic + 0.7f * gap
+            write(c, soon, x, y, size, HINT_LIGHT, Paint.Align.LEFT)
+        }
+        c.restore()
+        if (o.plan.isNotEmpty()) write(c, "Plan: ${o.plan}", mid, y + dp(18f), 11f, Color.LTGRAY)
+    }
+
     private fun drawMiddle(c: Canvas, hud: HudState) {
         val mid = width / 2f
         if (hud.watching?.way == Way.ABOVE) {
@@ -342,6 +404,14 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
             if (hud.banner.isEmpty()) return
             write(c, hud.banner.joinToString("   "), mid, top + dp(72f), 16f, color(hud.bannerTeam))
             hud.capturing?.let { bar(c, it, top + dp(77f), color(hud.bannerTeam)) }
+            return
+        }
+        if (hud.orders != null && hud.banner.isNotEmpty()) {
+            // Smaller and on one line, below what the commander says.
+            val y = top + dp(if (hud.orders?.plan.isNullOrEmpty()) 100f else 114f)
+            write(c, hud.banner.joinToString("   "), mid, y, 20f, color(hud.bannerTeam))
+            hud.capturing?.let { bar(c, it, y + dp(6f), color(hud.bannerTeam)) }
+            if (hud.hint.isNotEmpty()) write(c, hud.hint, mid, height * 0.72f, 15f)
             return
         }
         val at = height * 0.27f
@@ -521,6 +591,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
     }
 
     private companion object {
+        const val PULSE_SECONDS = 0.5
         val WARNING = Color.rgb(255, 190, 70)
         const val STICK = 58f  // how far it goes, in dp
     }

@@ -25,7 +25,7 @@ fun main(args: Array<String>) {
     var last = seconds(); var nextChange = 0.0
     var frames = 0; var predicted = 0; var distance = 0.0; var before: Vec? = null; var worstJump = 0.0
     val fired = HashSet<Int>(); var ownHits = 0; var lastBanner = ""; var wasAlive = false; var outs = 0
-    val server = ArrayList<String>()
+    val server = ArrayList<String>(); var lastOrders = "none"; var hinted = 0
     while (seconds() < end) {
         Thread.sleep(8)
         val now = seconds(); val dt = now - last; last = now
@@ -77,6 +77,9 @@ fun main(args: Array<String>) {
         wasAlive = g.alive
         before = me
         val hud = g.hud(now)
+        val orders = hud.orders?.let { "${it.number} ${it.icon} ${it.text}" + (if (it.grenade) ", grenade" else "") + (if (it.low) ", low" else "") + "; ${it.plan}" } ?: "none"
+        if (orders != lastOrders) { println("hint: $orders" + (if (g.guide.marked) " at %.0f m, %s s".format(g.guide.distance, hud.orders?.soon) else "")); lastOrders = orders }
+        if (hud.orders != null) { hinted++; if (!g.alive) println("a hint while out!") }
         val banner = hud.banner.firstOrNull() ?: ""
         if (banner != lastBanner) { println("banner: ${hud.banner}"); lastBanner = banner }
         for (line in hud.news + hud.tags) { val text = line.joinToString("") { it.text }; if (text !in server) { server.add(text); println("  $text") } }
@@ -84,7 +87,7 @@ fun main(args: Array<String>) {
     val g = game ?: run { println("never joined: ${client.status}"); return client.leave() }
     val me = g.timeline.latest?.player(g.pid)
     println(
-        "RESULT frames=$frames predicted=$predicted moved=%.0fm corrections=${g.predictor.corrections} fastest=%.1fm/s shots=${fired.size} atEnemies=$ownHits taps=$tapped "
+        "RESULT frames=$frames hinted=$hinted predicted=$predicted moved=%.0fm corrections=${g.predictor.corrections} fastest=%.1fm/s shots=${fired.size} atEnemies=$ownHits taps=$tapped "
             .format(distance, worstJump) +
             "tags=${me?.tags} outs=${me?.outs} (seen $outs) ping=${me?.ping}ms delay=%.0fms arenaSeemsWrong=${g.arenaSeemsWrong}".format(1000 * g.timeline.delay),
     )

@@ -94,6 +94,9 @@ class GameRenderer(
 
     override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) { width = max(1, w); height = max(1, h) }
 
+    /** What the arrows of the commander's hints go around, as [Pointer] takes it. */
+    @Volatile var hintEdge = doubleArrayOf(-0.7, 0.3, 0.7, 0.3, 0.7, -0.5, -0.7, -0.5)
+
     /** How high the screen is in dp, for things that should stay readable. */
     @Volatile var screenHeight = 400.0
 
@@ -154,6 +157,7 @@ class GameRenderer(
         if (g != null && joined?.closed == false) {
             controls.turn(padTurnYaw * dt, padTurnPitch * dt)
             if (g is Spectator) g.aspect = width.toDouble() / height
+            if (g is Game) g.hints = settings.hints
             g.update(now, dt)
         }
         val ready = g?.view != null && textures.size == PictureLoader.COUNT
@@ -223,7 +227,10 @@ class GameRenderer(
         drawModels(scene, g, camera, eye)
         drawLights(scene, g, camera, eye, now)
         if (above != null) drawMarks(g, camera, above, right, up, now) else drawSigns(scene, g, camera, eye, right, up)
-        if (g is Game) drawCrosshair(g, now, aspect, fov)
+        if (g is Game) {
+            if (g.guide.marked) drawHint(g.guide, camera, from, now, dt, aspect)
+            drawCrosshair(g, now, aspect, fov)
+        }
     }
 
     // ---------- Working out where things are ----------
@@ -567,6 +574,62 @@ class GameRenderer(
         endSigns()
     }
 
+    // ---------- The commander's hints ----------
+    private val pointer = Pointer()
+    private val still = Mat4.identity()
+    private var hintAlpha = 0.0
+
+    /** Draws where to go over everything else, or an arrow towards it. Makes no new objects, as it is there most of the time. */
+    private fun drawHint(guide: Guide, camera: FloatArray, from: Camera, now: Double, dt: Double, aspect: Double) {
+        val dp = 2.0 / screenHeight  // the screen is 2 high
+        pointer.find(camera, from.eye, from.yaw, aspect, guide.x, guide.y, guide.z, hintEdge, 26 * dp / aspect, 26 * dp)
+        // Fade, rather than blink when the crosshair sweeps over it.
+        val want = 0.95 * guide.clear * pointer.clearOfCrosshair(aspect, screenHeight)
+        hintAlpha += (want - hintAlpha) * (1.0 - exp(-14.0 * dt))
+        val alpha = hintAlpha.toFloat()
+        if (alpha < 0.02f) return
+        beginSigns(still)
+        glDisable(GL_DEPTH_TEST)
+        val age = now - guide.since
+        val pulse = if (age < PULSE_SECONDS) 1.0 + 0.45 * kotlin.math.sin(Math.PI * age / PULSE_SECONDS) else 1.0
+        val size = (if (guide.watching) 26 else 32) * dp * pulse
+        val x = pointer.x; val y = pointer.y
+        if (!pointer.onScreen) pin(marks.hintArrow, x, y, 1.75 * size, pointer.angle, alpha, aspect)
+        pin(marks.hints[guide.icon.ordinal], x, y, size, 0.0, alpha, aspect)
+        if (!guide.watching) {
+            // The metres, digit by digit. Below it, but above an arrow to the side, as the buttons are below those.
+            val metres = Math.round(guide.distance).toInt().coerceIn(0, 999)
+            val high = 15 * dp; val count = if (metres >= 100) 3 else if (metres >= 10) 2 else 1
+            val step = 0.47 * high; val off = 0.5 * size + 0.6 * high
+            val row = if (pointer.onScreen) y - off else if (abs(pointer.angle) > 50.0) y + off + 0.15 * size else y - off
+            var at = x - 0.5 * step * (count + 0.5)
+            var place = if (count == 3) 100 else if (count == 2) 10 else 1
+            while (place > 0) {
+                pin(marks.digits[metres / place % 10], at, row, high, 0.0, alpha, aspect, x)
+                at += step; place /= 10
+            }
+            pin(marks.digits[10], at + 0.5 * step, row, high, 0.0, alpha, aspect, x)
+        }
+        endSigns()
+    }
+
+    /**
+     * Pins a picture on the screen around a place, turned to the left by some degrees. [x] and [y]
+     * are as [Pointer] gives them; anything further from [origin] is in heights of the screen.
+     */
+    private fun pin(sign: Sign, x: Double, y: Double, high: Double, turned: Double, alpha: Float, aspect: Double, origin: Double = x) {
+        bind(0, GL_TEXTURE_2D, sign.id)
+        val a = Math.toRadians(turned); val c = kotlin.math.cos(a); val s = kotlin.math.sin(a)
+        val wide = high * sign.shape
+        val upX = -s * high / aspect; val upY = c * high
+        val middle = origin + (x - origin) / aspect
+        signProgram.set("uCentre", (middle - 0.5 * upX).toFloat(), (y - 0.5 * upY).toFloat(), 0f)
+        signProgram.set("uRight", (c * wide / aspect).toFloat(), (s * wide).toFloat(), 0f)
+        signProgram.set("uUp", upX.toFloat(), upY.toFloat(), 0f)
+        signProgram.set("uTint", alpha, alpha, alpha, alpha)
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4)
+    }
+
     private val crosshair = GlowMesh()
 
     private fun drawCrosshair(g: Game, now: Double, aspect: Double, fov: Double) {
@@ -600,6 +663,7 @@ class GameRenderer(
     }
 
     private companion object {
+        const val PULSE_SECONDS = 0.5
         const val FLASH_SECONDS = 0.45
         val WHITE = floatArrayOf(1f, 1f, 1f)
         val SHELL = floatArrayOf(1f, 0.5f, 0.12f)

@@ -54,7 +54,7 @@ class PlayActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         if (intent.getBooleanExtra(WATCH, false)) watch = WatchControls()
-        screen = TouchScreen(this, settings, controls, watch) { openMenu() }
+        screen = TouchScreen(this, settings, controls, watch, { renderer.hintEdge = it }) { openMenu() }
         renderer = GameRenderer(assets, settings, controls, watch, screen::show, ::feel) { notes.add(it) }
         surface = GLSurfaceView(this).apply {
             setEGLContextClientVersion(3)

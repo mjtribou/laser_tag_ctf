@@ -3,6 +3,7 @@ package ctf.lasertag.app
 import android.content.Context
 import android.os.Build
 import ctf.lasertag.core.Notes
+import ctf.lasertag.core.UsualServer
 import java.io.File
 import kotlin.math.atan
 import kotlin.math.tan
@@ -19,11 +20,14 @@ private var kept: Notes? = null
 class Settings(context: Context) {
     private val kept = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
+    private val usual = UsualServer(BuildConfig.SERVER, BuildConfig.FORMER_SERVER)
+    private val atUsual get() = usual.isMeant(kept.getString("host", null), kept.getInt("port", UsualServer.DEFAULT_PORT))
+
     var host: String
-        get() = kept.getString("host", null) ?: BuildConfig.SERVER.substringBefore(':')
+        get() = if (atUsual) usual.host else kept.getString("host", null)!!
         set(v) = kept.edit().putString("host", v).apply()
     var port: Int
-        get() = kept.getInt("port", BuildConfig.SERVER.substringAfter(':', "").toIntOrNull() ?: DEFAULT_PORT)
+        get() = if (atUsual) usual.port else kept.getInt("port", UsualServer.DEFAULT_PORT)
         set(v) = kept.edit().putInt("port", v).apply()
     var name: String
         get() = kept.getString("name", null) ?: "Player"
@@ -51,6 +55,10 @@ class Settings(context: Context) {
     @Volatile var quality = kept.getInt("quality", 1)
         set(v) { field = v; kept.edit().putInt("quality", v).apply() }
 
+    /** Whether to show what the commander would have you do. */
+    @Volatile var hints = kept.getBoolean("commander_hints", true)
+        set(v) { field = v; kept.edit().putBoolean("commander_hints", v).apply() }
+
     /** There has to be some way to fire. */
     val fireButtons get() = showFire || !tapFire
 
@@ -61,7 +69,6 @@ class Settings(context: Context) {
     val verticalFov: Double get() = 2 * Math.toDegrees(atan(tan(Math.toRadians(fieldOfView / 2.0)) * 9 / 16))
 
     companion object {
-        const val DEFAULT_PORT = 50007
         val QUALITIES = listOf("Fast", "Balanced", "Sharp")
 
         /** Splits an address that may have a port in it, such as "10.0.0.5:50007". */
