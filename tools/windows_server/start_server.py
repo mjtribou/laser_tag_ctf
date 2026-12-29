@@ -37,7 +37,7 @@ def addresses() -> List[str]:
 
 def where_to_connect(port: int, found: List[str]) -> str:
     at_home = [a for a in found if ipaddress.ip_address(a) not in TAILSCALE]
-    lines = ["", "  Laser Tag is running. In the game, fill in:", ""]
+    lines = ["", "  Laser Tag is running. Choose this computer from the list in the game, or fill in:", ""]
     if at_home:
         lines.append(f"      Server address   {at_home[0]}")
         lines.append(f"      Port             {port}")

@@ -1,6 +1,6 @@
 {
   "server": {
-    "name": "CTF LaserTag Server",
+    "name": "",
     "port": 50007,
     "lan_discovery_port": 50000,
     "join_code": "",

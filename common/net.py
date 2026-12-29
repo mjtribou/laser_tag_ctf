@@ -1,5 +1,6 @@
 # common/net.py
 import asyncio
+import ipaddress
 import json
 import struct
 from dataclasses import dataclass, asdict
@@ -19,6 +20,16 @@ async def read_json(reader: asyncio.StreamReader) -> Dict[str, Any]:
     return json.loads(line.decode("utf-8"))
 
 DISCOVERY_MAGIC = "LASERTAG_DISCOVER_V1"
+TAILSCALE = ipaddress.ip_network("100.64.0.0/10")
+
+
+def is_near(address: str) -> bool:
+    """Whether an address is on a home network or a private one like Tailscale, and not somewhere on the internet."""
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    return ip.is_private or ip.is_loopback or ip in TAILSCALE
 
 async def lan_discovery_broadcast(port: int, timeout: float = 1.0):
     """Broadcasts a UDP discovery packet and listens briefly for replies."""
@@ -136,6 +147,8 @@ async def lan_discovery_server(
 
         def datagram_received(self, data, addr):
             try:
+                if not is_near(addr[0]):
+                    return  # or others could have us send things to whomever they name
                 msg = json.loads(data.decode("utf-8"))
                 if msg.get("magic") != DISCOVERY_MAGIC:
                     return

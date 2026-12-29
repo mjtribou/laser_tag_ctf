@@ -33,11 +33,11 @@ private const val CONNECT_TIMEOUT = 5000  // milliseconds
 private const val ANSWER_TIMEOUT = 5000  // milliseconds for the server to let us in
 private const val SILENCE = 10000  // and without an update before giving up on it
 
-private fun connect(host: String, port: Int): Socket = Socket().apply {
+internal fun connect(host: String, port: Int, patience: Int = CONNECT_TIMEOUT): Socket = Socket().apply {
     tcpNoDelay = true  // every move matters, so do not wait to fill a packet
     soTimeout = ANSWER_TIMEOUT
     try {
-        connect(InetSocketAddress(host, port), CONNECT_TIMEOUT)
+        connect(InetSocketAddress(host, port), patience)
     } catch (e: Exception) {
         close()
         throw e

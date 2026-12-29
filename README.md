@@ -27,7 +27,7 @@ If Panda3D wheels fail, install system prerequisites for your OS (see Panda3D do
 ```bash
 python server.py --config configs/defaults.json
 ```
-- Defaults: TCP `50007`, LAN discovery UDP `50000`
+- Defaults: TCP `50007`, LAN discovery UDP `50000`. Servers appear by themselves in the lists of the desktop client and the Android app, under the name of the computer or the one given with `--name`
 - Server auto-fills teams to 5v5 using bots (see `server.bot_fill`, `bot_per_team_target`).
 
 ### Run a client

@@ -4,7 +4,8 @@ Start
 1. Before you extract the zip: right-click it, choose Properties, tick Unblock, OK. Then extract it.
 2. Double-click "Start Server".
 3. The first time, Windows asks about the network. Tick PRIVATE networks and choose Allow.
-4. The window shows the address to fill in on the phones.
+4. The server appears by itself in the list in the app (1.7 or newer), under the name of this computer.
+   If it does not, fill in the address that the window shows.
 
 If phones cannot connect
 - They have to be on the same Wi-Fi. A guest network usually does not let devices see each other.
