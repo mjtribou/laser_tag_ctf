@@ -196,21 +196,27 @@ class League:
         self.save()
 
     def take_over(self, folder: Path, olds: int = 3) -> None:
-        """Go on with the commanders of another league, given a map. They meet those they were, and some from before."""
+        """Go on with the commanders of another league, given a map if they had none.
+
+        They meet those they were, some from before, and the very first.
+        """
         before = State.read(folder / "league.json")
         for x in before.learners:
             self.state.past.append({"name": f"{x.name}-old", "file": self._bring(folder, x.file), "of": x.name})
-            for p in [p for p in before.past if p["of"] == x.name][-olds - 1:-1]:
+            past = [p for p in before.past if p["of"] == x.name]
+            for p in past[:1] * (len(past) > olds + 1) + past[-olds - 1:-1]:
                 self.state.past.append({**p, "name": f"{p['name']}-old", "file": self._bring(folder, p["file"])})
-            self._enter(x.name, x.style, upgrade(load(self._bring(folder, x.file))[0], to=self.kind.layout))
+            weights, about = load(self._bring(folder, x.file))
+            self._enter(x.name, x.style, weights if about["version"] == self.kind.layout.version else upgrade(weights, to=self.kind.layout))
         self.state.stage = "league"
         self.save()
 
     def _bring(self, folder: Path, file: str) -> str:
         """Copy a network from another league, which may have been moved, and return where it is now."""
-        to = self.folder / "olds" / Path(file).name
+        to = self.folder / "olds" / f"{Path(folder).name}_{Path(file).name}"  # others may have the same name
         to.parent.mkdir(exist_ok=True)
-        to.write_bytes((folder / "weights" / Path(file).name).read_bytes())
+        there = [folder / part / Path(file).name for part in ("weights", "olds")]
+        to.write_bytes(next(f for f in there if f.exists()).read_bytes())
         return str(to)
 
     def graduate(self) -> None:
@@ -321,7 +327,7 @@ class League:
         traces, entries = lessons.traces.pop(learner.name, None), lessons.entries
         if not traces:
             return
-        log = improve(self.nets[learner.name], self.optimisers[learner.name], pack(traces), self.recipe, self.styles.get(learner.style), lessons.indulge[learner.name])
+        log = improve(self.nets[learner.name], self.optimisers[learner.name], pack(traces, effort=self.recipe.effort), self.recipe, self.styles.get(learner.style), lessons.indulge[learner.name])
         learner.updates += 1
         self._write(learner)
         habits = [e["habits"][side == "blue"] for e in entries for side in ("red", "blue") if e[side]["name"] == learner.name]
@@ -330,6 +336,7 @@ class League:
         journal.add(self.folder / "updates.jsonl", {
             "round": lessons.round, "hours": round(self.state.seconds / 3600, 3), "learner": learner.name, "update": learner.updates,
             "file": Path(learner.file).name, "matches": len(traces), "decisions": sum(len(t.rewards) for t in traces),
+            "new_orders": round(sum(sum(t.sent) for t in traces) / max(1, sum(int(k.sum()) for t in traces for k in t.may_keep)), 3),
             "reward": round(float(np.mean([t.rewards.sum() for t in traces])), 4), "style": round(float(np.mean([t.style.sum() for t in traces])), 4),
             "scripted": round(self.against_scripted(learner), 4), "last_copy": round(mine[0], 4), **log,
             **({"finer": self._finer(traces)} if self.kind.spots else {}),
@@ -390,7 +397,7 @@ def main() -> None:
     parser.add_argument("--hours", type=float, default=1.0)
     parser.add_argument("--rounds", type=int, help="stop after this many")
     parser.add_argument("--start", type=Path, help="a network to start a new run from")
-    parser.add_argument("--upgrade", type=Path, help="a finished run for rounds: start with its commanders, given a map. Needs --kind spots")
+    parser.add_argument("--upgrade", type=Path, help="another run for rounds: start with its commanders, given a map if they had none. Needs --kind spots or plans")
     parser.add_argument("--workers", type=int, default=14)
     parser.add_argument("--helpers", action="store_true", help="let other computers help, see training.crew. Then --workers may be 0")
     parser.add_argument("--threads", type=int, default=8, help="for learning, while the workers rest")
@@ -398,12 +405,13 @@ def main() -> None:
     parser.add_argument("--matches", type=int, default=Plan.matches, help="in a round")
     parser.add_argument("--rate", type=float, default=Recipe.rate, help="how fast to learn")
     parser.add_argument("--taste", type=float, default=Recipe.taste, help="how much their styles matter")
+    parser.add_argument("--effort", type=float, default=Recipe.effort, help="what a new order costs, when winning a round is worth 1")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--kind", choices=KINDS, default="classic", help="of game, for a new run")
     args = parser.parse_args()
     torch.set_num_threads(args.threads)
     torch.manual_seed(args.seed)
-    league = League(journal.RUNS / args.run, Plan(matches=args.matches), Recipe(rate=args.rate, taste=args.taste), args.seed, args.kind, args.device)
+    league = League(journal.RUNS / args.run, Plan(matches=args.matches), Recipe(rate=args.rate, taste=args.taste, effort=args.effort), args.seed, args.kind, args.device)
     with Crew(args.workers, kind=league.state.kind, door=league.folder / "helpers.sock" if args.helpers else None) as crew:
         if not league.state.learners:
             league.take_over(args.upgrade) if args.upgrade else league.begin(args.start)

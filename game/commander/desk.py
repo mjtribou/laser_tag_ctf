@@ -1,6 +1,7 @@
 """Puts a commander in charge of each team's bots."""
 from __future__ import annotations
 
+import math
 import random
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional
@@ -15,7 +16,7 @@ from .policy import command, learned, load
 from .scripted import PERSONALITIES, ScriptedCommander
 from .situation import Commander, Situation, look, main_flag
 
-DECIDE_SECONDS = 2.0
+DECIDE_SECONDS = 2.0  # each commander decides once in every stretch of this length, at a moment that nobody can predict
 SOONEST = 0.5  # seconds between decisions, however much happens
 SIDES = {TEAM_RED: "red", TEAM_BLUE: "blue"}
 NOBODY = ("", "none", None)  # every bot for itself
@@ -58,6 +59,8 @@ class CommanderDesk:
         self._ground: Optional[Ground] = None
         self._next = {team: 0.0 for team in SIDES}
         self._last = {team: -1e9 for team in SIDES}
+        self._began = {team: 0.0 for team in SIDES}  # when the first of those stretches did
+        self._dice = random.Random(random.random())
         self._flag_was: Any = None
         self.new_match()
 
@@ -90,7 +93,7 @@ class CommanderDesk:
 
     def due(self, team: int, now: float) -> bool:
         """Return whether a team's commander will be asked for orders at this moment."""
-        self._notice_flag()
+        self._notice_flag(now)
         if self.commanders[team] is None or not self._server.gs.flags:
             return False
         if now >= self._next[team] or now < self._last[team] + SOONEST:
@@ -98,12 +101,20 @@ class CommanderDesk:
         brains = self._server.bot_brains
         return any(brains[pid].order is None for pid, p in self._server.gs.players.items() if p.team == team and pid in brains)
 
-    def _notice_flag(self) -> None:
+    def _plan_next(self, team: int, now: float) -> None:
+        """Pick a moment in the next stretch of time, so that the two teams do not keep step."""
+        if self._last[team] < 0.0:
+            self._began[team] = now
+        done = math.floor((now - self._began[team]) / DECIDE_SECONDS)
+        self._next[team] = max(now + SOONEST, self._began[team] + (done + 1 + self._dice.random()) * DECIDE_SECONDS)
+        self._last[team] = now
+
+    def _notice_flag(self, now: float) -> None:
         state = [(f.carried_by, f.at_base, f.away_until > 0.0) for f in self._server.gs.flags.values()]
         if state != self._flag_was:
             self._flag_was = state
-            for team in SIDES:
-                self._next[team] = min(self._next[team], self._last[team] + SOONEST)
+            for team in SIDES:  # not both at the same moment
+                self._next[team] = min(self._next[team], max(self._last[team] + SOONEST, now + self._dice.uniform(0.0, SOONEST)))
 
     def update(self, now: float) -> None:
         """Ask for new orders when it is time to, or when the flag has changed hands."""
@@ -112,7 +123,7 @@ class CommanderDesk:
                 self._decide(team, commander, now)
 
     def _decide(self, team: int, commander: Commander, now: float) -> None:
-        self._last[team], self._next[team] = now, now + DECIDE_SECONDS
+        self._plan_next(team, now)
         situation = self.situation(team, now)
         mine = {m.pid for m in situation.bots}
         try:
