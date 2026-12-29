@@ -50,6 +50,20 @@ def test_helpers_come_and_go(door):
     assert second.wait(20) == 0  # it stops when the crew does
 
 
+def test_matches_that_have_to_wait_let_others_go_first():
+    """And they start as soon as they are told to look again."""
+    done, open_ = [], threading.Event()
+    with Crew(1, kind=None) as crew:
+        def ready(n):
+            return None if n < 0 and not open_.is_set() else abs(n)
+
+        for n in crew.play([-9, 1, 4], math.sqrt, ready):
+            done.append(n)
+            if len(done) == 2:
+                threading.Timer(0.2, lambda: (open_.set(), crew.look_again())).start()
+    assert done == [1.0, 2.0, 3.0]
+
+
 def test_a_helper_leaves_when_its_time_is_up(door, monkeypatch, capsys):
     monkeypatch.setattr(crew_module, "BEAT", 0.2)
     with Crew(1, kind=None, door=door) as crew:

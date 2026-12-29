@@ -170,8 +170,16 @@ class Crew:
             except Exception as error:
                 print(f"Somebody at the door did not get in: {error!r}", flush=True)
 
-    def play(self, games: Iterable[Any], task: Callable = play):
-        """Yield matches as they finish."""
+    def look_again(self) -> None:
+        """Something that matches were waiting for is ready. May be called from another thread."""
+        self._tell("look again", None)
+
+    def play(self, games: Iterable[Any], task: Callable = play, ready: Optional[Callable[[Any], Any]] = None):
+        """Yield matches as they finish.
+
+        ``ready`` is asked before a match starts, and returns it as it is to be
+        played, or None if it has to wait. Others go first then.
+        """
         games = list(games)
         waiting, left, failures = deque(range(len(games))), set(range(len(games))), Counter()
         self._batch += 1
@@ -181,7 +189,9 @@ class Crew:
         while left:
             for team in self._teams:
                 while waiting and len(team.busy) < team.size:
-                    n = waiting.popleft()
+                    n = self._next(waiting, games, ready)
+                    if n is None:
+                        break
                     team.busy.add(n)
                     team.give((self._batch, n), task, games[n])
             try:
@@ -233,6 +243,19 @@ class Crew:
                 self._teams = []
                 self._start()
                 return
+
+    @staticmethod
+    def _next(waiting: deque, games: List[Any], ready: Optional[Callable[[Any], Any]]) -> Optional[int]:
+        """Take the first match that can start."""
+        if ready is None:
+            return waiting.popleft()
+        for n in waiting:
+            game = ready(games[n])
+            if game is not None:
+                games[n] = game
+                waiting.remove(n)
+                return n
+        return None
 
     def _lose(self, team: Any, left: Set[int], why: str) -> List[int]:
         """Go on without a helper. Returns the matches that it leaves behind."""

@@ -7,6 +7,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from game.constants import TEAM_BLUE, TEAM_RED
 
+from .hints import Adviser
 from .orders import Ground, Order, turns
 from .point_ground import PointGround
 from .point_scripted import POINT_PERSONALITIES, PointCommander
@@ -44,7 +45,9 @@ def make_commander(name: str, seed: Optional[float] = None, rounds: bool = False
 
 class CommanderDesk:
     def __init__(self, server: Any, chosen: Optional[Mapping[str, Any]] = None) -> None:
-        self._server = server
+        self._server = self.server = server
+        self.hints_on = True
+        self.adviser = Adviser(self)
         self._rounds = bool(server.mapdata.capture_points)
         self._chosen = {team: (chosen or {}).get(side, "none") for team, side in SIDES.items()}
         self.commanders: Dict[int, Optional[Commander]] = {team: None for team in SIDES}
@@ -60,6 +63,7 @@ class CommanderDesk:
 
     def new_match(self) -> None:
         """Pick commanders afresh. One given as an object, rather than a name, stays."""
+        self.adviser.forget()
         for team, choice in self._chosen.items():
             commander = None if choice in NOBODY else make_commander(choice, rounds=self._rounds) if isinstance(choice, str) else choice
             self.commanders[team], self.orders[team] = commander, {}
@@ -70,6 +74,7 @@ class CommanderDesk:
 
     def new_round(self) -> None:
         """Start with fresh orders, as soon as anyone looks."""
+        self.adviser.forget()
         for team in SIDES:
             self.orders[team], self._next[team], self._last[team] = {}, 0.0, -1e9
 
@@ -123,16 +128,37 @@ class CommanderDesk:
             self._server.bot_brains[pid].follow(orders[pid], turn, self.ground)
         for watcher in self.watchers:
             watcher(situation, commander, orders)
+        if self._rounds and self.hints_on and any(not m.ours_to_order for m in situation.mates):
+            try:
+                self.adviser.advise(commander, self.situation(team, now))  # with the bots' new orders
+            except Exception as exc:
+                if self.strict:
+                    raise
+                print(f"[commander] {commander.name} has no hints: {exc!r}")
+
+    def people(self) -> List[int]:
+        return [pid for pid in self._server.gs.players if pid not in self._server.bot_brains]
+
+    @staticmethod
+    def sightings(team: int) -> Mapping[int, Any]:
+        """Return where and when a team last saw each enemy."""
+        from game.bot_ai import sightings
+
+        return sightings(team)
+
+    def carrier_spot(self, team: int, carrier: Any, now: float) -> Any:
+        """Return where a team thinks that an enemy with the flag is."""
+        from game.bot_ai import believed_carrier_spot
+
+        m = self._server.mapdata
+        goals = m.capture_points or [m.blue_base if team == TEAM_RED else m.red_base]
+        return believed_carrier_spot(team, carrier, self._server.nav, goals, now)
 
     def situation(self, team: int, now: float) -> Situation:
         """Return what a team knows at this moment."""
-        from game.bot_ai import believed_carrier_spot, sightings
-
-        m = self._server.mapdata
         flag = main_flag(self._server.gs.flags)
         carrier = self._server.gs.players.get(flag.carried_by) if flag.carried_by is not None else None
         spot = (flag.x, flag.y, flag.z)
         if carrier is not None and carrier.team != team:
-            goals = m.capture_points or [m.blue_base if team == TEAM_RED else m.red_base]
-            spot = believed_carrier_spot(team, carrier, self._server.nav, goals, now)
-        return look(self._server, team, self.ground, now, self.orders[team], sightings(team), spot, self.time_left)
+            spot = self.carrier_spot(team, carrier, now)
+        return look(self._server, team, self.ground, now, self.orders[team], self.sightings(team), spot, self.time_left)
