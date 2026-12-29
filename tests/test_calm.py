@@ -6,7 +6,7 @@ from game.commander.plans import LAYOUT
 from game.commander.spot_features import SPOTS
 from game.commander.point_features import POINTS
 from tests.test_spots import SETUP, _loud
-from training.rollout import Game, Player, Trace, pack, play
+from training.rollout import Game, Player, pack, play
 
 torch = pytest.importorskip("torch")
 from training.net import judge, network  # noqa: E402
@@ -18,7 +18,7 @@ def played(tmp_path_factory):
 
     file = tmp_path_factory.mktemp("nets") / "V.npz"
     save(file, _loud(), {"name": "V"}, SPOTS)
-    return play(Game(SETUP, Player("V", str(file)), Player("Comet"), keep=(0, 1)))
+    return play(Game(SETUP, Player("V", str(file)), Player("V2", str(file)), keep=(0, 1)))
 
 
 def test_new_orders_are_counted(played):
@@ -29,16 +29,28 @@ def test_new_orders_are_counted(played):
             assert 0 <= sent <= int(((action[:, 0] == 0) & may_keep).sum())  # keeping an order is free, and so is the first
 
 
-def test_every_new_order_costs_the_same(played):
-    traces = [played.traces[0]]
-    free, dear = pack(traces), pack(traces, effort=0.1)
-    # without what was expected, the return of a decision is what follows, less with every order to come in the round
-    bare = Trace(**{**vars(traces[0]), "values": [], "likely": []})
-    a, b = pack([bare], gamma=1.0)["returns"], pack([bare], gamma=1.0, effort=0.1)["returns"]
-    first = [i for i, r in enumerate(bare.rounds) if i == 0 or bare.rounds[i - 1] != r]
-    for start, end in zip(first, [*first[1:], len(a)]):
-        assert a[start] - b[start] == pytest.approx(0.1 * sum(bare.sent[start:end]), abs=1e-4)
-    assert not np.array_equal(free["gain"], dear["gain"])
+def test_new_orders_have_to_be_worth_their_price(played):
+    """When nothing makes a difference, commanders keep to their orders, the more so the higher the price."""
+    from training.learn import Recipe, improve
+
+    data = pack(list(played.traces.values()))
+    keep = SPOTS.slices["keep"]
+
+    def kept(effort, gain):
+        torch.manual_seed(1)
+        net = network(SPOTS)
+        net.set_weights(_loud())
+        some = {**data, "gain": gain.astype(np.float32)}
+        improve(net, torch.optim.Adam(net.parameters(), 1e-3), some, Recipe(rounds=6, size=64, effort=effort, enough=9.0, staffing=0.0))
+        bias = net.weights()["orders.bias"][keep]
+        return bias[1] - bias[0]
+
+    luck = np.random.default_rng(1).normal(size=len(data["gain"])) * 0.1
+    assert kept(0.0, luck) < kept(0.05, luck) < kept(0.2, luck)
+    # and worth it they can be: here it pays to change orders
+    new = np.array([a[:, 0].mean() for t in played.traces.values() for a in t.actions])
+    pays = (new.mean() - new) * 0.5
+    assert kept(0.001, pays) < kept(0.2, pays)
 
 
 @pytest.mark.parametrize("layout", [POINTS, SPOTS, LAYOUT], ids=["points", "spots", "plans"])
@@ -54,9 +66,9 @@ def test_curiosity_does_not_pay_for_changing_orders(layout):
 
 def test_commanders_decide_soon_after_an_elimination():
     from game.commander.desk import SOONEST
-    from training.match import Match
+    from training.match import Match, Setup
 
-    match, told, outs = Match(SETUP), {0: [], 1: []}, []
+    match, told, outs = Match(Setup("crossroads", "Comet", "Viper", 3, 60.0, 5)), {0: [], 1: []}, []
     desk, players = match.server.commander_desk, match.server.gs.players
     desk.watchers.append(lambda s, c, o: told[s.team].append(match.elapsed))
     were = {pid for pid, p in players.items() if p.alive}
