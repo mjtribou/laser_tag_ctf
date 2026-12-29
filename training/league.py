@@ -86,6 +86,8 @@ class Plan:
     freeze_after: int = 6  # updates, at the least
     freeze_by: int = 18  # and at the most
     better: float = 0.57  # score against its last copy that makes a new one worth keeping
+    arenas: Tuple[str, ...] = ()  # to play on; all of them if there are none here
+    drills: float = 0.0  # share of matches that are drills, see training.drills
 
 
 @dataclass
@@ -285,7 +287,7 @@ class League:
             me, (you, live) = self._latest(learner), self.opponent(learner)
             home = self.dice.random() < 0.5
             keep = (TEAM_RED, TEAM_BLUE) if live else (TEAM_RED if home else TEAM_BLUE,)
-            games.append(Game(setup(self.dice, kind=self.state.kind), *((me, you) if home else (you, me)), keep=keep))
+            games.append(Game(setup(self.dice, kind=self.state.kind, arenas=self.plan.arenas, drills=self.plan.drills), *((me, you) if home else (you, me)), keep=keep))
         # The longest first, so that nobody waits for them: they take longer with more robots
         return sorted(games, key=lambda g: (g.setup.arena not in self.kind.lengthy, -g.setup.per_team))
 
@@ -315,7 +317,7 @@ class League:
             for team, me, you in ((TEAM_RED, *players), (TEAM_BLUE, *players[::-1])):
                 if team in played.traces:
                     traces[me.name].append(played.traces[team])
-                    if me.name != you.name:
+                    if me.name != you.name and not played.game.setup.drill:
                         self._note(me.name, you.name, played.result.score(team))
         teacher.finish()
         self.lessons = Lessons(state.round, traces, entries, {x.name: self.indulge(x) for x in state.learners})
@@ -393,7 +395,7 @@ class League:
 
     def report(self) -> None:
         entries = list(journal.read(self.folder / "matches.jsonl"))
-        ratings = rate(journal.results(entries[-4000:]), self.kind.scripted)
+        ratings = rate(journal.results(journal.whole(entries)[-4000:]), self.kind.scripted)
         (self.folder / "ratings.json").write_text(json.dumps({k: list(v) for k, v in ratings.items()}, indent=1))
         print(print_ratings(ratings), flush=True)
 
@@ -416,14 +418,21 @@ def main() -> None:
     parser.add_argument("--taste", type=float, default=Recipe.taste, help="how much their styles matter")
     parser.add_argument("--steady", type=float, default=0.0, help="with --upgrade: how much likelier they are to keep an order to begin with")
     parser.add_argument("--effort", type=float, default=Recipe.effort, help="what a new order costs, when winning a round is worth 1")
+    parser.add_argument("--arenas", default="", help="only play on these, with commas between them")
+    parser.add_argument("--drills", type=float, default=Plan.drills, help="share of matches that are short drills, for rounds only")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--kind", choices=KINDS, default="classic", help="of game, for a new run")
     args = parser.parse_args()
     if min(args.live, args.past) < 0 or args.live + args.past > 1:
         parser.error("--live and --past are shares of all matches, and cannot be more than 1 together")
+    arenas = tuple(a for a in args.arenas.split(",") if a)
+    if unknown := set(arenas) - set(KINDS[args.kind].arenas):
+        parser.error(f"--arenas: nobody plays {args.kind} on {', '.join(sorted(unknown))}")
+    if args.drills and args.kind == "classic":
+        parser.error("--drills are for rounds")
     torch.set_num_threads(args.threads)
     torch.manual_seed(args.seed)
-    league = League(journal.RUNS / args.run, Plan(matches=args.matches, live=args.live, past=args.past), Recipe(rate=args.rate, taste=args.taste, effort=args.effort), args.seed, args.kind, args.device)
+    league = League(journal.RUNS / args.run, Plan(matches=args.matches, live=args.live, past=args.past, arenas=arenas, drills=args.drills), Recipe(rate=args.rate, taste=args.taste, effort=args.effort), args.seed, args.kind, args.device)
     with Crew(args.workers, kind=league.state.kind, door=league.folder / "helpers.sock" if args.helpers else None) as crew:
         if not league.state.learners:
             league.take_over(args.upgrade, steady=args.steady) if args.upgrade else league.begin(args.start)

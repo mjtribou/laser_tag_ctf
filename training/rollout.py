@@ -16,7 +16,7 @@ from game.constants import TEAM_BLUE, TEAM_RED
 from .maps import pack_maps
 from .match import Match, Result, Setup
 from .plan import KINDS
-from .rewards import HABITS, habits, standing, styles
+from .rewards import HABITS, habits, standing, styles, won
 
 SIDES = {TEAM_RED: "red", TEAM_BLUE: "blue"}
 
@@ -106,6 +106,7 @@ def play(game: Game) -> Played:
     players = {TEAM_RED: game.red, TEAM_BLUE: game.blue}
     traces = {team: Trace() for team in game.keep}
     stood: Dict[int, List[float]] = {team: [] for team in SIDES}
+    settled: Dict[int, List[float]] = {team: [] for team in SIDES}  # only rounds won and lost
     styled: Dict[int, List[Dict[str, float]]] = {team: [] for team in SIDES}
     for team in traces:
         _record(desk.commanders[team], traces[team])
@@ -115,6 +116,7 @@ def play(game: Game) -> Played:
         if not any(m.alive or not layout.only_alive for m in situation.bots):
             return
         stood[team].append(standing(match, team))
+        settled[team].append(won(match, team))
         styled[team].append(habits(situation, orders))
         trace = traces.get(team)
         if trace is None:
@@ -133,7 +135,9 @@ def play(game: Game) -> Played:
     desk.watchers.append(note)
     result = match.run()
     for team, trace in traces.items():
-        after = np.array(stood[team][1:] + [standing(match, team)])
+        # How a round begins is not the doing of whoever gave the last orders of the one before.
+        same = [a == b for a, b in zip(trace.rounds, trace.rounds[1:])]
+        after = np.array([s if again else w for s, w, again in zip(stood[team][1:], settled[team][1:], same)] + [standing(match, team)])
         trace.rewards = (after - np.array(stood[team])).astype(np.float32)
         style = styles(kind).get(players[team].style)
         spans = np.diff(np.array(trace.times + [match.elapsed])) / match.setup.seconds

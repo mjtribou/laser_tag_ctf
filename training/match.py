@@ -22,6 +22,8 @@ from game.commander.orders import Order
 from game.commander.situation import Situation
 from game.constants import TEAM_BLUE, TEAM_RED
 
+from . import drills
+
 TEAMS = (TEAM_RED, TEAM_BLUE)
 START = 1_000_000.0
 _ARENAS: Dict[str, Any] = {}
@@ -41,6 +43,7 @@ class Setup:
     skill: Optional[Mapping[str, Any]] = None  # as "skill" under "bot" in the settings, which it replaces
     hz: int = 60
     pauses: bool = True  # before and after a round, as in the real game; without them more fits in
+    drill: str = ""  # what rounds start with, one of training.drills, instead of everyone at their base
 
 
 @dataclass
@@ -96,7 +99,22 @@ class Match:
                 LaserTagServer.built_arenas = None
             self.server.commander_desk.strict = headless
             self.server._ensure_bot_fill()  # now, so that commanders have someone to command
+            if setup.drill:
+                self._start_with_drill()
         self._was = self._counts()
+
+    def _start_with_drill(self) -> None:
+        if self.setup.drill not in drills.DRILLS or not self.server.mapdata.capture_points:
+            raise ValueError(f"There is no drill '{self.setup.drill}' for {self.setup.arena}")
+        mode = self.server.game_mode
+        as_usual = mode._get_ready
+
+        def get_ready() -> None:
+            as_usual()
+            drills.arrange(self)
+
+        mode._get_ready = get_ready  # before anyone gets their first orders
+        drills.arrange(self)
 
     @contextlib.contextmanager
     def world(self):
@@ -119,7 +137,10 @@ class Match:
     def tick(self) -> None:
         """Play one tick. Call it inside ``world``."""
         self.server.commander_desk.time_left = max(0.0, 1.0 - self.elapsed / self.setup.seconds)
+        ready = self.setup.drill and self.server.game_mode.phase == "ready"
         self.server.tick(self.clock, self._dt)
+        if ready and self.server.game_mode.phase == "live":  # late in a round, as far as anyone knows
+            self.server.game_mode.ends_at = self.clock + drills.SECONDS
         self.clock += self._dt
         self._note_events()
         if self.server.headless:

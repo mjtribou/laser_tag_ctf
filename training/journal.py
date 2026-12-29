@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Tuple
 
 from game.constants import TEAM_BLUE, TEAM_RED
 
@@ -22,6 +22,11 @@ def add(file: Path, entry: Dict[str, Any]) -> None:
     file.parent.mkdir(parents=True, exist_ok=True)
     with open(file, "a", encoding="utf-8") as f:
         f.write(json.dumps(entry, separators=(",", ":")) + "\n")
+
+
+def whole(entries: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Leave out drills, which say little about who is the better commander."""
+    return [e for e in entries if not e.get("drill")]
 
 
 def read(file: Path) -> Iterator[Dict[str, Any]]:
@@ -45,7 +50,7 @@ def _player(player: Player) -> Dict[str, Any]:
 def match_entry(played: Played, **more: Any) -> Dict[str, Any]:
     s, r = played.game.setup, played.result
     return {
-        **more, "arena": s.arena, "seed": s.seed, "seconds": s.seconds, "per_team": s.per_team, "to_win": s.to_win, "skill": s.skill, **({} if s.pauses else {"pauses": False}),
+        **more, "arena": s.arena, "seed": s.seed, "seconds": s.seconds, "per_team": s.per_team, "to_win": s.to_win, "skill": s.skill, **({} if s.pauses else {"pauses": False}), **({"drill": s.drill} if s.drill else {}),
         "red": _player(played.game.red), "blue": _player(played.game.blue), "lasted": r.seconds, "captures": r.captures,
         "tags": r.tags, "pickups": r.pickups, "falls": r.falls,
         "habits": [played.habits[TEAM_RED], played.habits[TEAM_BLUE]], "decisions": [played.decisions[TEAM_RED], played.decisions[TEAM_BLUE]],
@@ -55,7 +60,7 @@ def match_entry(played: Played, **more: Any) -> Dict[str, Any]:
 def game_of(entry: Dict[str, Any]) -> Game:
     """Return the game that a line of matches.jsonl is about, to play it again."""
     setup = Setup(entry["arena"], seed=entry["seed"], seconds=entry["seconds"], per_team=entry["per_team"], to_win=entry["to_win"], skill=entry["skill"],
-                  pauses=entry.get("pauses", True))
+                  pauses=entry.get("pauses", True), drill=entry.get("drill", ""))
     return Game(setup, Player(**entry["red"]), Player(**entry["blue"]))
 
 
