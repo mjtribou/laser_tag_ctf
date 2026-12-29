@@ -86,3 +86,36 @@ def test_commanders_decide_soon_after_an_elimination():
         assert max(waits) <= SOONEST + 0.1  # however recently they had decided
         gaps = [b - a for (a, one), (b, other) in zip(told[team], told[team][1:]) if one == other]
         assert min(gaps) >= SOONEST - 0.02
+
+
+def test_finding_an_enemy_again_is_news_but_seeing_one_all_the_time_is_not():
+    from types import SimpleNamespace
+
+    from game.bot_ai import forget_all_enemies, report_enemy
+    from game.commander.desk import LOST, SOONEST
+    from training.match import Match, Setup
+
+    match = Match(Setup("crossroads", "Comet", "Warden", 3, 30.0, 5))
+    desk = match.server.commander_desk
+    foe = SimpleNamespace(pid=9, x=0.0, y=0.0, z=1.0, vx=0.0, vy=0.0)
+
+    def soon(when, seen=True):
+        """Whether red's commander will decide soon, when it was not going to for long."""
+        if seen:
+            report_enemy(0, foe, when)
+        for team in (0, 1):
+            desk._last[team], desk._next[team] = when - 1.0, when + 100.0
+        desk._notice_enemies(0, when)
+        desk._notice_enemies(1, when)
+        assert desk._next[1] == when + 100.0  # the other team knows nothing of it
+        return desk._next[0] <= when + SOONEST
+
+    forget_all_enemies()
+    try:
+        assert soon(100.0) and not soon(100.1) and not soon(102.0) and not soon(103.0, seen=False)
+        assert not soon(102.0 + LOST - 0.1) and not soon(110.0, seen=False)
+        assert soon(110.0 + LOST)
+        desk.new_round()
+        assert soon(116.0)  # everyone is new again
+    finally:
+        forget_all_enemies()

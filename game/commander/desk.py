@@ -17,6 +17,7 @@ from .scripted import PERSONALITIES, ScriptedCommander
 from .situation import Commander, Situation, look, main_flag
 
 DECIDE_SECONDS = 2.0  # each commander decides once in every stretch of this length, at a moment that nobody can predict
+LOST = 5.0  # seconds without a sighting, after which seeing that enemy again is news
 SOONEST = 0.5  # seconds between decisions, however much happens
 SIDES = {TEAM_RED: "red", TEAM_BLUE: "blue"}
 NOBODY = ("", "none", None)  # every bot for itself
@@ -63,6 +64,7 @@ class CommanderDesk:
         self._dice = random.Random(random.random())
         self._flag_was: Any = None
         self._alive_were: Set[int] = set()
+        self._seen: Dict[int, Dict[int, float]] = {team: {} for team in SIDES}  # when each enemy last was, in this round
         self.new_match()
 
     def new_match(self) -> None:
@@ -80,7 +82,7 @@ class CommanderDesk:
         """Start with fresh orders, as soon as anyone looks."""
         self.adviser.forget()
         for team in SIDES:
-            self.orders[team], self._next[team], self._last[team] = {}, 0.0, -1e9
+            self.orders[team], self._next[team], self._last[team], self._seen[team] = {}, 0.0, -1e9, {}
 
     @property
     def ground(self) -> Ground:
@@ -97,6 +99,8 @@ class CommanderDesk:
         self._notice(now)
         if self.commanders[team] is None or not self._server.gs.flags:
             return False
+        if self._rounds:
+            self._notice_enemies(team, now)
         if now >= self._next[team] or now < self._last[team] + SOONEST:
             return now >= self._next[team]
         brains = self._server.bot_brains
@@ -110,6 +114,19 @@ class CommanderDesk:
         self._next[team] = max(now + SOONEST, self._began[team] + (done + 1 + self._dice.random()) * DECIDE_SECONDS)
         self._last[team] = now
 
+    def _soon(self, team: int, now: float) -> None:
+        """Have a commander decide after a short while, not both at the same moment."""
+        self._next[team] = min(self._next[team], max(self._last[team] + SOONEST, now + self._dice.uniform(0.0, SOONEST)))
+
+    def _notice_enemies(self, team: int, now: float) -> None:
+        """In rounds, have a commander decide soon when its team finds an enemy that it had lost track of, or never seen."""
+        news, seen = False, self._seen[team]
+        for pid, (_, when) in self.sightings(team).items():
+            news |= when > seen.get(pid, -math.inf) + LOST
+            seen[pid] = when
+        if news:
+            self._soon(team, now)
+
     def _notice(self, now: float) -> None:
         """Have both commanders decide soon if a flag has changed hands or, in rounds, if somebody is out."""
         gs = self._server.gs
@@ -119,8 +136,8 @@ class CommanderDesk:
         self._alive_were = alive
         if state != self._flag_was or fell:
             self._flag_was = state
-            for team in SIDES:  # not both at the same moment
-                self._next[team] = min(self._next[team], max(self._last[team] + SOONEST, now + self._dice.uniform(0.0, SOONEST)))
+            for team in SIDES:
+                self._soon(team, now)
 
     def update(self, now: float) -> None:
         """Ask for new orders when it is time to, or when something decisive has happened."""
