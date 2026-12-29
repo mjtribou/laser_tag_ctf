@@ -1448,6 +1448,8 @@ async def main_async(args):
             names = ", ".join(sorted(p.stem for p in Path("configs/maps").glob("*.json")))
             raise SystemExit(f"There is no arena '{args.map}'. Choose from: {names}")
         cfg.setdefault("map", {})["file"] = path.as_posix()
+    if args.commanders:
+        cfg["server"]["bot"]["commanders"] = {"red": args.commanders[0], "blue": args.commanders[-1]}
     server = LaserTagServer(cfg)
     # The arena stays in memory for good, so keep Python from pausing the game to re-check it.
     gc.collect()
@@ -1499,7 +1501,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default="configs/defaults.json")
     ap.add_argument("--map", help="arena to play: a name from configs/maps, or a path to a map file")
+    ap.add_argument("--commanders", nargs="+", metavar="NAME", help="who commands the bots: one for both teams, or red's and then blue's. A name, random, scripted, learned or none")
     args = ap.parse_args()
+    if args.commanders and len(args.commanders) > 2:
+        ap.error("there are only two teams to command")
     try:
         asyncio.run(main_async(args))
     except KeyboardInterrupt:
