@@ -469,12 +469,14 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
             postInvalidateOnAnimation()
         }
         if (!hud.alive || hud.mostHealth < 2) return
-        val wide = dp(26f); val gap = dp(5f); val y = bottom - dp(8f)
+        val wide = dp(38f); val gap = dp(6f); val y = bottom - dp(20f)  // above the line with the frame rate
         var x = width / 2f - (hud.mostHealth * (wide + gap) - gap) / 2
         for (i in 0 until hud.mostHealth) {
-            box.set(x, y - dp(7f), x + wide, y)
+            box.set(x, y - dp(10f), x + wide, y)
             paint.style = Paint.Style.FILL
-            paint.color = if (i >= hud.health) Color.argb(110, 0, 0, 0) else if (hud.health == 1) RED_LIGHT else Color.rgb(110, 240, 140)
+            paint.color = if (i >= hud.health) Color.argb(150, 6, 6, 20) else if (hud.health == 1) RED_LIGHT else Color.rgb(110, 240, 140)
+            c.drawRoundRect(box, dp(3f), dp(3f), paint)
+            paint.style = Paint.Style.STROKE; paint.strokeWidth = dp(1f); paint.color = Color.argb(150, 255, 255, 255)
             c.drawRoundRect(box, dp(3f), dp(3f), paint)
             x += wide + gap
         }
