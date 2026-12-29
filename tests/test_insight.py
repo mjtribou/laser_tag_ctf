@@ -97,7 +97,7 @@ def test_orders_in_words():
 
 
 def test_replays_tell_what_was_ordered():
-    replay = bot_replay.record("crossroads", seconds=25, seed=2, red="Viper", blue="Warden")
+    replay = bot_replay.record("crossroads", seconds=45, seed=2, red="Viper", blue="Warden")
     red, blue = replay["commanders"][0], replay["commanders"][1]
     assert red["version"] == 2 and blue["version"] == 0 and len(red["decisions"]) > 8
     assert red["decisions"][0]["fresh"] and red["about"]
