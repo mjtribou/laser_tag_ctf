@@ -62,6 +62,9 @@ class Mixer(private val rate: Int, private val soundRate: Int) {
         return voice
     }
 
+    /** Returns whether a sound is still going on. */
+    fun plays(voice: Int) = busy.get(voice) != 0
+
     /** Moves a sound that goes on, or changes its pitch. */
     fun move(voice: Int, reach: Reach, pitch: Double) {
         if (voice < 0) return

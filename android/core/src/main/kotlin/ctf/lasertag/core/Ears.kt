@@ -76,8 +76,8 @@ class Ears(private val rate: Int) {
     }
 
     /** Fills in a sound that is inside your head, or has no place. */
-    fun centre(strength: Double, out: Reach) {
-        out.loud = strength.toFloat(); out.open = share(OPEN).toFloat(); out.ahead = 1f
+    fun centre(strength: Double, out: Reach, dull: Double = 0.0) {
+        out.loud = strength.toFloat(); out.open = share(OPEN * (SHUT / OPEN).pow(dull)).toFloat(); out.ahead = 1f
         out.left = 1f; out.right = 1f; out.leftShade = 1f; out.rightShade = 1f; out.leftLate = 0f; out.rightLate = 0f
     }
 

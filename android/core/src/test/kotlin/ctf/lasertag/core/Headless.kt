@@ -10,10 +10,13 @@ import kotlin.math.hypot
  * Runs roughly towards the enemy, jumps, shoots at whoever is in sight, and throws grenades. With "watch"
  * after the other arguments it only watches, and changes the view now and then. With "tap" it
  * fires as someone who taps does: the shot comes 0.12 s after aiming, with the view turned away.
+ * With "hear=FILE" at the end, it writes what there was to hear to a WAV file.
  */
-fun main(args: Array<String>) {
-    val (host, port, length) = args
-    if (args.getOrNull(3) == "watch") return watch(host, port.toInt(), length.toDouble())
+fun main(all: Array<String>) {
+    val (host, port, length) = all
+    val recording = all.last().takeIf { it.startsWith("hear=") }?.let { Recording(File(it.substring(5))) }
+    val args = all.filter { !it.startsWith("hear=") }
+    if (args.getOrNull(3) == "watch") return watch(host, port.toInt(), length.toDouble(), recording)
     val maps = File(System.getProperty("game")).resolve("configs/maps")
     val tapping = args.getOrNull(3) == "tap"
     var tap: Aim? = null; var nextTap = 0.0; var tapped = 0
@@ -65,6 +68,7 @@ fun main(args: Array<String>) {
             if (tapping && now > nextTap) { tap = controls.aim(now); nextTap = now + 0.7; controls.turn(25.0, 0.0) }
         }
         g.update(now, dt)
+        recording?.update(now, dt, g)
         frames++
         if (g.predictor.active) predicted++
         g.shots.filter { it.owner == s.pid }.forEach { fired.add(fired.size); if (g.players.any { p -> p.state.team != s.team && hypot(p.at.x - it.to.x, p.at.y - it.to.y) < 1.2 && kotlin.math.abs(p.at.z - it.to.z) < 1.5 }) ownHits++ }
@@ -91,10 +95,48 @@ fun main(args: Array<String>) {
             .format(distance, worstJump) +
             "tags=${me?.tags} outs=${me?.outs} (seen $outs) ping=${me?.ping}ms delay=%.0fms arenaSeemsWrong=${g.arenaSeemsWrong}".format(1000 * g.timeline.delay),
     )
+    recording?.save()
     client.leave()
 }
 
-private fun watch(host: String, port: Int, length: Double) {
+/** Mixes a match as the app does, but into a file. */
+private class Recording(private val file: File) {
+    private val game = File(System.getProperty("game"))
+    private val sounds = Sounds { game.resolve("sounds/$it").readBytes() }
+    private val mixer = Mixer(48000, sounds.rate)
+    private val listening = Listening(sounds, Noises(game.resolve("configs/noises.json").readText()), mixer)
+    private val out = java.io.ByteArrayOutputStream()
+    private val heard = java.util.TreeMap<String, Int>()
+    private var due = 0.0; private var cost = 0L; private var mixing = 0L; private var worst = 0L; private var frames = 0; private var peak = 0f
+
+    fun update(now: Double, dt: Double, m: Match) {
+        for (n in m.noises) heard.merge(n.kind, 1, Int::plus)
+        val begun = System.nanoTime()
+        listening.update(now, m)
+        val took = System.nanoTime() - begun
+        cost += took; frames++
+        if (frames > 500) worst = maxOf(worst, took)
+        due += dt * 48000
+        val piece = FloatArray(2 * Mixer.PIECE)
+        val from = System.nanoTime()
+        while (due >= Mixer.PIECE) {
+            due -= Mixer.PIECE
+            mixer.mix(piece, Mixer.PIECE)
+            for (v in piece) { peak = maxOf(peak, kotlin.math.abs(v)); val i = (v * 32767).toInt(); out.write(i); out.write(i shr 8) }
+        }
+        mixing += System.nanoTime() - from
+    }
+
+    fun save() {
+        val head = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        head.put("RIFF".toByteArray()).putInt(36 + out.size()).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(2).putInt(48000).putInt(192000).putShort(4).putShort(16)
+        head.put("data".toByteArray()).putInt(out.size())
+        file.writeBytes(head.array() + out.toByteArray())
+        println("SOUND $heard; %.3f ms a frame, at worst %.2f; mixing takes %.1f %% of a core; peak %.2f, dropped ${mixer.dropped}".format(cost / 1e6 / frames, worst / 1e6, 100.0 * mixing / 1e9 / (out.size() / 192000.0), peak))
+    }
+}
+
+private fun watch(host: String, port: Int, length: Double, recording: Recording?) {
     val maps = File(System.getProperty("game")).resolve("configs/maps")
     val client = GameClient(host, port, Visit("Headless", watch = true, note = ::println)) { name -> maps.resolve("$name.json").takeIf { it.exists() }?.let { Arena.parse(it.readText(), name) } }
     client.start()
@@ -113,6 +155,7 @@ private fun watch(host: String, port: Int, length: Double) {
         if (s !== session) { session = s; on = Spectator(s, controls, watch); joined++ }
         val v = on!!
         v.update(now, dt)
+        recording?.update(now, dt, v)
         if (v.view == null) continue
         frames++
         if (v.camera == null) blind++
@@ -135,5 +178,6 @@ private fun watch(host: String, port: Int, length: Double) {
         }
     }
     println("RESULT frames=$frames without a camera=$blind joined=$joined changes=$changes shortest=%.1fs".format(shortest))
+    recording?.save()
     client.leave()
 }

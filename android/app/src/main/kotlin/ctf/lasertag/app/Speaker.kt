@@ -159,7 +159,11 @@ class Speaker private constructor(private val context: Context, private val note
 
         override fun run() {
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
-            try { play() } catch (e: Exception) { note("The sound stopped: $e") }
+            var tries = 0
+            while (running && tries++ < 20) {
+                // Plugging something in may take the sound card away for a moment.
+                try { play() } catch (e: Exception) { note("The sound stopped: $e"); sleep(500) }
+            }
         }
 
         private fun play() {

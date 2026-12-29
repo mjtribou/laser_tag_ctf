@@ -58,6 +58,9 @@ class Listening(private val sounds: Sounds, private val noises: Noises, private 
     private val random = Random()
     private val takes = HashMap<String, Int>()
     private val reach = Reach()
+    /** Sounds that go on while you turn: what is playing under each number. */
+    private class Placed(val kind: String, val at: Vec, val wall: Double, val much: Double, val pitch: Double)
+    private val placed = arrayOfNulls<Placed>(Mixer.VOICES)
     private val hum = sounds.effects.getValue("motor")[0]
 
     /** Silences all that goes on. */
@@ -70,6 +73,12 @@ class Listening(private val sounds: Sounds, private val noises: Noises, private 
 
     fun update(now: Double, m: Match) {
         val from = m.listener ?: return
+        for ((voice, p) in placed.withIndex()) {
+            if (p == null) continue
+            if (!mixer.plays(voice)) { placed[voice] = null; continue }
+            place(p.kind, p.at, from, p.wall, p.much)
+            mixer.move(voice, reach, p.pitch)
+        }
         for (n in m.noises) play(n, from, m)
         roll(now, from, m)
     }
@@ -78,10 +87,12 @@ class Listening(private val sounds: Sounds, private val noises: Noises, private 
         val clips = sounds.effects[n.kind] ?: return
         val own = n.pid != null && n.pid == m.pid && n.kind in OWN
         val at = n.at
+        var wall = 0.0
         if (at == null || own) {
             mixer.ears.centre(noises.heard(n.kind, 0.0, 0.0, n.much).strength * (if (own) OWN.getValue(n.kind) else 1.0), reach)
         } else {
-            place(n.kind, at, from, wall(m, from, at), n.much)
+            wall = wall(m, from, at)
+            place(n.kind, at, from, wall, n.much)
         }
         if (reach.loud <= 0f) return
         val take = ((takes[n.kind] ?: -1) + 1) % clips.size
@@ -91,7 +102,8 @@ class Listening(private val sounds: Sounds, private val noises: Noises, private 
             "shot", "wall_hit", "robot_hit", "bounce", "landing" -> 0.96 + 0.08 * random.nextDouble()
             else -> 1.0
         }
-        mixer.play(clips[take], reach, pitch)
+        val voice = mixer.play(clips[take], reach, pitch)
+        if (voice >= 0) placed[voice] = if (at == null || own) null else Placed(n.kind, at, wall, n.much, pitch)
     }
 
     /** Works out how a noise gets to you, into [reach]. */
@@ -125,21 +137,28 @@ class Listening(private val sounds: Sounds, private val noises: Noises, private 
             place("motor", at, from, mine.wall, motor.much)
             val pitch = speedOf(motor.much) + 0.013 * (p.state.pid * 7 % 9 - 4)
             if (!fresh) mixer.move(mine.voice, reach, pitch)
-            else if (reach.loud > 0f) mine.voice = mixer.play(hum, reach, pitch, loop = true, from = random.nextInt(hum.size))
+            else if (reach.loud > 0f) mine.voice = begin(reach, pitch)
             if (reach.loud <= 0f && !fresh) { mixer.stop(mine.voice); mine.voice = -1 }
         }
         if (motors.values.any { it.seen != now }) motors.values.removeAll { (it.seen != now).also { gone -> if (gone) mixer.stop(it.voice) } }
 
-        mixer.ears.centre(noises.heard("motor", 0.0, 0.0, m.ownMotor).strength * OWN.getValue("motor"), reach)
+        // Your own is felt more than heard, so that it does not cover the treble of others.
+        mixer.ears.centre(noises.heard("motor", 0.0, 0.0, m.ownMotor).strength * OWN.getValue("motor"), reach, dull = 0.5)
         if (reach.loud <= 0f) { mixer.stop(ownVoice); ownVoice = -1 }
-        else if (ownVoice < 0) ownVoice = mixer.play(hum, reach, speedOf(m.ownMotor), loop = true)
+        else if (ownVoice < 0) ownVoice = begin(reach, speedOf(m.ownMotor))
         else mixer.move(ownVoice, reach, speedOf(m.ownMotor))
+    }
+
+    private fun begin(reach: Reach, pitch: Double): Int {
+        val voice = mixer.play(hum, reach, pitch, loop = true, from = random.nextInt(hum.size))
+        if (voice >= 0) placed[voice] = null
+        return voice
     }
 
     private companion object {
         const val MOTOR_REACH = 32.0
         /** How loud your own noises are to yourself, next to those of someone right beside you. */
-        val OWN = mapOf("shot" to 0.5, "motor" to 0.3, "landing" to 0.6, "launch" to 0.8, "portal" to 0.8, "throw" to 0.8, "reload" to 0.7, "out" to 0.8)
+        val OWN = mapOf("shot" to 0.5, "motor" to 0.15, "landing" to 0.6, "launch" to 0.8, "portal" to 0.8, "throw" to 0.8, "reload" to 0.7, "out" to 0.8)
 
         /** The faster it turns, the higher it sings. */
         fun speedOf(much: Double) = 0.72 + 0.38 * much.pow(0.37)
