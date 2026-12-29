@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import random
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from game.constants import TEAM_BLUE, TEAM_RED
@@ -9,7 +10,7 @@ from game.constants import TEAM_BLUE, TEAM_RED
 from .orders import Ground, Order, turns
 from .point_ground import PointGround
 from .point_scripted import POINT_PERSONALITIES, PointCommander
-from .policy import LAYOUTS, PolicyCommander, learned, load
+from .policy import command, learned, load
 from .scripted import PERSONALITIES, ScriptedCommander
 from .situation import Commander, Situation, look, main_flag
 
@@ -35,7 +36,7 @@ def make_commander(name: str, seed: Optional[float] = None, rounds: bool = False
         key = random.choice(sorted(choices or known))
     if key in trained:
         weights, about = load(trained[key])
-        return PolicyCommander(trained[key].stem, weights, seed, about.get("warmth", 1.0), about=about.get("about", ""), layout=LAYOUTS[about["version"]])
+        return command(trained[key].stem, weights, about, seed, warmth=about.get("warmth", 1.0), about=about.get("about", ""))
     if key not in known:
         raise ValueError(f"There is no commander '{name}'. Choose from: random, scripted, learned, none, {', '.join([*people, *files])}")
     return (PointCommander if rounds else ScriptedCommander)(known[key], seed)
@@ -78,7 +79,7 @@ class CommanderDesk:
             m = self._server.mapdata
             cover = [n.pos for n in (m.nav_nodes or ()) if "cover" in getattr(n, "tags", ())]
             nav = self._server.nav
-            self._ground = nav.make_once(lambda: PointGround(nav, m, cover) if self._rounds else Ground(
+            self._ground = nav.make_once(lambda: PointGround(nav, m, cover, Path(str(self._server.cfg.get("map", {}).get("file", ""))).stem) if self._rounds else Ground(
                 nav, m.red_base, m.blue_base, m.neutral_flag_stand, cover))
         return self._ground
 

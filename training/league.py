@@ -33,11 +33,12 @@ from game.constants import TEAM_BLUE, TEAM_RED
 
 from . import journal
 from .learn import Recipe, improve
-from .net import Net
+from .net import network
 from .plan import KINDS, Kind, setup
 from .ratings import print_ratings, rate
 from .rewards import Style, styles
 from .crew import Crew
+from .upgrade import upgrade
 from .rollout import Game, Player, pack
 from .taste import head_start
 
@@ -110,7 +111,7 @@ class League:
 
     # ---------- Who is in it ----------
     def _seat(self, learner: Learner, weights: Dict[str, np.ndarray], memory: Optional[Dict[str, Any]] = None) -> None:
-        net = Net(self.kind.layout)
+        net = network(self.kind.layout)
         net.set_weights(weights)
         self.nets[learner.name] = net
         self.optimisers[learner.name] = torch.optim.Adam(net.parameters(), self.recipe.rate, eps=1e-5)
@@ -130,8 +131,26 @@ class League:
         learner.file = str(file)
 
     def begin(self, start: Optional[Path]) -> None:
-        self._enter(SCHOOL, "", load(start)[0] if start else Net(self.kind.layout).weights())
+        self._enter(SCHOOL, "", load(start)[0] if start else network(self.kind.layout).weights())
         self.save()
+
+    def take_over(self, folder: Path, olds: int = 3) -> None:
+        """Go on with the commanders of another league, given a map. They meet those they were, and some from before."""
+        before = State.read(folder / "league.json")
+        for x in before.learners:
+            self.state.past.append({"name": f"{x.name}-old", "file": self._bring(folder, x.file), "of": x.name})
+            for p in [p for p in before.past if p["of"] == x.name][-olds - 1:-1]:
+                self.state.past.append({**p, "name": f"{p['name']}-old", "file": self._bring(folder, p["file"])})
+            self._enter(x.name, x.style, upgrade(load(self._bring(folder, x.file))[0]))
+        self.state.stage = "league"
+        self.save()
+
+    def _bring(self, folder: Path, file: str) -> str:
+        """Copy a network from another league, which may have been moved, and return where it is now."""
+        to = self.folder / "olds" / Path(file).name
+        to.parent.mkdir(exist_ok=True)
+        to.write_bytes((folder / "weights" / Path(file).name).read_bytes())
+        return str(to)
 
     def graduate(self) -> None:
         """Everyone with a style of their own starts from what the first one has learned, with a push in their direction."""
@@ -285,6 +304,7 @@ def main() -> None:
     parser.add_argument("--hours", type=float, default=1.0)
     parser.add_argument("--rounds", type=int, help="stop after this many")
     parser.add_argument("--start", type=Path, help="a network to start a new run from")
+    parser.add_argument("--upgrade", type=Path, help="a finished run for rounds: start with its commanders, given a map. Needs --kind spots")
     parser.add_argument("--workers", type=int, default=14)
     parser.add_argument("--helpers", action="store_true", help="let other computers help, see training.crew. Then --workers may be 0")
     parser.add_argument("--threads", type=int, default=8, help="for learning, while the workers rest")
@@ -299,7 +319,7 @@ def main() -> None:
     league = League(journal.RUNS / args.run, Plan(matches=args.matches), Recipe(rate=args.rate, taste=args.taste), args.seed, args.kind)
     with Crew(args.workers, kind=league.state.kind, door=league.folder / "helpers.sock" if args.helpers else None) as crew:
         if not league.state.learners:
-            league.begin(args.start)
+            league.take_over(args.upgrade) if args.upgrade else league.begin(args.start)
         league.run(crew, args.hours, args.rounds)
 
 

@@ -7,7 +7,7 @@ from typing import Dict, Iterator, Optional
 import numpy as np
 import torch
 
-from .net import Batch, Net, judge
+from .net import Batch, MapNet, Maps, Net, judge, judge_spots
 from .rewards import Style
 from .taste import WELL_STAFFED, staffing, taste
 
@@ -26,15 +26,22 @@ class Recipe:
 
 
 def _batches(data: Dict[str, np.ndarray], size: int) -> Iterator[Dict[str, torch.Tensor]]:
+    data = dict(data)
+    maps = {k: torch.from_numpy(v) for k, v in data.pop("maps", {}).items()}  # the same for all
     tensors = {k: torch.from_numpy(v) for k, v in data.items()}
     n = len(data["whole"])
     for pick in torch.randperm(n).split(size):
         if len(pick) >= min(64, n):
-            yield {k: v[pick] for k, v in tensors.items()}
+            yield {**{k: v[pick] for k, v in tensors.items()}, **maps}
 
 
 def _look(net: Net, b: Dict[str, torch.Tensor]):
-    outputs, values = net(Batch(b["mates"], b["is_mate"], b["enemies"], b["is_enemy"], b["whole"]))
+    seen = Batch(b["mates"], b["is_mate"], b["enemies"], b["is_enemy"], b["whole"])
+    if isinstance(net, MapNet):
+        maps = Maps(*(b[name] for name in Maps._fields))
+        reading = net.read(seen, maps)
+        return *judge_spots(net, reading, maps, b["actions"], b["may_keep"]), reading.values, reading.outputs
+    outputs, values = net(seen)
     likely, choice = judge(outputs, b["actions"], b["may_keep"], net.layout)
     return likely, choice, values, outputs
 

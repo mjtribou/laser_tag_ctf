@@ -87,8 +87,8 @@ def flag_job(job: Job, end: End, stance: Stance = Stance.RUSH, by: Route = Route
 
 
 class PointGround:
-    def __init__(self, nav: Any, mapdata: Any, cover: Iterable[Sequence[float]]) -> None:
-        self.nav, self.path = nav, nav.path
+    def __init__(self, nav: Any, mapdata: Any, cover: Iterable[Sequence[float]], name: str = "") -> None:
+        self.nav, self.path, self.name = nav, nav.path, name
         self.base = tuple(float(v) for v in mapdata.red_base)
         self.flags, self.points = ([tuple(float(v) for v in p) for p in places] for places in (mapdata.flag_stands, mapdata.capture_points))
         self.length = 2.0 * abs(self.base[0])  # from base to base

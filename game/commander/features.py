@@ -7,7 +7,7 @@ arena as far as the network can tell.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Mapping, Sequence, Tuple
 
 import numpy as np
@@ -63,6 +63,7 @@ class Layout:
     describe: Callable[[Dict[int, Order]], str]
     matters: Mapping[str, Tuple[Job, ...]]  # for heads that only matter for some jobs
     only_alive: bool = False  # whether those who are out get no orders, as they stay out
+    more: Mapping[str, Tuple[int, int]] = field(default_factory=dict)  # layers of the network besides the usual ones
 
     @property
     def outputs(self) -> int:

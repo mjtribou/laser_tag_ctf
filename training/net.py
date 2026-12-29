@@ -10,6 +10,12 @@ from torch import nn
 from game.commander.features import CLASSIC, Layout
 from game.commander.orders import Job
 from game.commander.policy import layers
+from game.commander.spot_features import KEY, SPOT_COLUMN, SPOTS, WATCH_COLUMN
+
+from .upgrade import LOOK_NEARBY, usual_orders
+
+ROOT = KEY ** 0.5
+OPEN_SPOTS = 0.3  # how much an open mind about spots counts next to one about orders: there are far more of them
 
 
 class Batch(NamedTuple):
@@ -72,3 +78,85 @@ def judge(outputs: torch.Tensor, actions: torch.Tensor, may_keep: torch.Tensor, 
     total = keep + (1 - actions[..., 0].float()) * rest
     p_new = torch.where(may_keep, logs["keep"][..., 0].exp(), torch.ones_like(keep))
     return total, may_keep.float() * open_["keep"] + p_new * choice
+
+
+class MapNet(Net):
+    """The network that reads the map as well. game/commander/spot_policy.py is the same with numpy."""
+
+    def __init__(self, layout: Layout = SPOTS) -> None:
+        super().__init__(layout)
+        for name in ("told", "goto", "eye", "from"):  # silent at first, so that it plays as without a map
+            nn.init.zeros_(getattr(self, name).weight)
+        with torch.no_grad():
+            self.pull.weight.copy_(torch.tensor([LOOK_NEARBY]))
+            self.orders.bias.copy_(torch.from_numpy(usual_orders(layout)))
+
+    def read(self, b: Batch, m: "Maps") -> "Reading":
+        mates = self.mate2(self.mate1(b.mates).relu()).relu()
+        enemies = self.enemy2(self.enemy1(b.enemies).relu()).relu()
+        trunk = self.trunk1(torch.cat([*self._pool(mates, b.is_mate), *self._pool(enemies, b.is_enemy), b.whole], -1)).relu()
+        trunk = self.trunk2(trunk).relu()
+        s = self.map1(m.facts).relu()
+        for n in "23":
+            s = (getattr(self, f"map{n}")(s) + getattr(self, f"near{n}")(m.near @ s) + getattr(self, f"sight{n}")(m.sight @ s)).relu()
+        here = self.now(torch.cat([s[m.which], m.moving], -1)).relu()  # decisions x spots x numbers
+        keys = self.key(here).transpose(1, 2) / ROOT
+        way = m.walk[m.which.unsqueeze(1), m.at.clamp(min=0)]  # decisions x robots x spots
+        look, go, _ = self.pull.weight[0]
+        share = (self.ask(mates) @ keys + look * way).softmax(-1)
+        bots = self.bot1(torch.cat([mates, trunk.unsqueeze(1).expand(-1, mates.shape[1], -1)], -1))
+        bots = (bots + self.told(share @ here)).relu()
+        return Reading(self.orders(bots), self.value(self.value1(trunk).relu()).squeeze(-1), self.goto(bots) @ keys + go * way,
+                       self.eye(bots) @ keys, getattr(self, "from")(here), keys)
+
+
+class Maps(NamedTuple):
+    """The arenas that a batch was played on, each once, and what goes with every decision."""
+
+    facts: torch.Tensor  # arenas x spots x numbers
+    near: torch.Tensor
+    sight: torch.Tensor
+    walk: torch.Tensor  # in lengths of the arena
+    outlook: torch.Tensor
+    pull: torch.Tensor  # arenas x places x spots
+    which: torch.Tensor  # the arena of each decision
+    moving: torch.Tensor  # decisions x spots x numbers
+    at: torch.Tensor  # decisions x robots
+
+
+class Reading(NamedTuple):
+    outputs: torch.Tensor
+    values: torch.Tensor
+    goto: torch.Tensor
+    eye: torch.Tensor
+    origin: torch.Tensor  # decisions x spots x KEY: with the keys, what each spot adds as a place to watch from
+    keys: torch.Tensor
+
+
+def judge_spots(net: MapNet, r: Reading, m: Maps, actions: torch.Tensor, may_keep: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+    """The same as judge, with the spots that were picked."""
+    likely, choice = judge(r.outputs, actions, may_keep, net.layout)
+    slices, column = net.layout.slices, {name: i for i, name in enumerate(net.layout.slices)}
+    going = (actions[..., column["job"]] == int(Job.GO)).float() * (1 - actions[..., column["keep"]].float())
+    rows = torch.arange(len(actions), device=actions.device).unsqueeze(1)
+    pull = m.pull[m.which.unsqueeze(1), actions[..., column["place"]]]
+    goto = (r.goto + net.pull.weight[0, 2] * pull).log_softmax(-1)
+    spot, watch = actions[..., SPOT_COLUMN], actions[..., WATCH_COLUMN]
+    sure = goto.gather(-1, spot.unsqueeze(-1)).squeeze(-1)
+    seen = m.outlook[m.which.unsqueeze(1), spot]
+    some = seen.any(-1)
+    eye = (r.eye + r.origin[rows, spot] @ r.keys).masked_fill(~(seen | ~some.unsqueeze(-1)), -1e9).log_softmax(-1)
+    watching = ((actions[..., column["eyes"]] == 1) & some).float()
+    sure = sure + watching * eye.gather(-1, watch.clamp(min=0).unsqueeze(-1)).squeeze(-1)
+
+    def chance(head: str, option: int) -> torch.Tensor:
+        return r.outputs[..., slices[head]].softmax(-1)[..., option]
+
+    open_goto, open_eye = (-(lg.exp() * lg.clamp(min=-50.0)).sum(-1) for lg in (goto, eye))
+    new = torch.where(may_keep, chance("keep", 0), torch.ones_like(sure))
+    finer = open_goto + chance("eyes", 1) * some.float() * open_eye
+    return likely + going * sure, choice + OPEN_SPOTS * new * chance("job", int(Job.GO)) * finer
+
+
+def network(layout: Layout) -> Net:
+    return MapNet(layout) if layout is SPOTS else Net(layout)

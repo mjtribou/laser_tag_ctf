@@ -9,9 +9,11 @@ import numpy as np
 from game.commander.desk import make_commander
 from game.commander.features import CLASSIC, SKILL, View
 from game.commander.point_features import POINTS
-from game.commander.policy import LAYOUTS, PolicyCommander, load
+from game.commander.policy import LAYOUTS, PolicyCommander, command, load
+from game.commander.spot_features import SpotView
 from game.constants import TEAM_BLUE, TEAM_RED
 
+from .maps import pack_maps
 from .match import Match, Result, Setup
 from .plan import KINDS
 from .rewards import HABITS, habits, standing, styles
@@ -57,7 +59,7 @@ class Player:
         if not self.file:
             return make_commander(self.name, seed, rounds)
         weights, about = _network(self.file)
-        return (Blind if self.blind else PolicyCommander)(self.name, weights, seed, self.warmth, layout=LAYOUTS[about["version"]])
+        return Blind(self.name, weights, seed, self.warmth, layout=LAYOUTS[about["version"]]) if self.blind else command(self.name, weights, about, seed, warmth=self.warmth)
 
 
 @dataclass(frozen=True)
@@ -200,4 +202,6 @@ def pack(traces: List[Trace], gamma: float = 0.99, smooth: float = 0.95) -> Dict
     out["gain"], out["returns"] = np.concatenate(gains), np.concatenate(returns)
     if all(t.likely for t in traces):
         out["likely"] = padded([k for t in traces for k in t.likely], most[0])
+    if isinstance(views[0], SpotView):
+        out.update(pack_maps(views))
     return out
