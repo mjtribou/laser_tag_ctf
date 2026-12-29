@@ -20,8 +20,9 @@ import argparse
 import json
 import random
 import signal
+import threading
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -87,6 +88,61 @@ class Plan:
     better: float = 0.57  # score against its last copy that makes a new one worth keeping
 
 
+@dataclass
+class Lessons:
+    """What a round of matches has to teach."""
+
+    round: int
+    traces: Dict[str, list]
+    entries: List[Dict[str, Any]]
+    indulge: Dict[str, float]  # as things were at the end of it
+
+
+class Teacher:
+    """Lets everyone learn from the last round, one after the other, while matches go on."""
+
+    def __init__(self, league: "League", crew: Optional[Crew] = None) -> None:
+        self._league, self._crew = league, crew
+        self._lessons, league.lessons = league.lessons, None
+        self._learners = list(league.state.learners)
+        self._done: Dict[str, Learner] = {} if self._lessons else {x.name: x for x in self._learners}
+        self._error: Optional[BaseException] = None
+        self._thread = threading.Thread(target=self._work, daemon=True)
+        if self._lessons:
+            self._thread.start()
+
+    def _work(self) -> None:
+        try:
+            for learner in self._learners:
+                self._league._teach(learner, self._lessons)
+                self._done[learner.name] = learner
+                if self._crew:
+                    self._crew.look_again()
+        except BaseException as error:
+            self._error = error
+            if self._crew:
+                self._crew.look_again()
+
+    def ready(self, game: Game) -> Optional[Game]:
+        """Return a match with everyone as they are now, or None if one of them is still learning."""
+        if self._error:
+            raise self._error
+        who = {}
+        for side in ("red", "blue"):
+            player = getattr(game, side)
+            if any(player.name == x.name for x in self._learners):
+                if player.name not in self._done:
+                    return None
+                who[side] = replace(player, file=self._done[player.name].file)
+        return replace(game, **who)
+
+    def finish(self) -> None:
+        if self._lessons:
+            self._thread.join()
+        if self._error:
+            raise self._error
+
+
 class League:
     def __init__(self, folder: Path, plan: Plan, recipe: Recipe, seed: int = 1, kind: str = "classic", device: str = "cpu") -> None:
         self.device = device  # to learn on
@@ -96,6 +152,7 @@ class League:
         self.dice = random.Random(seed)
         self.nets: Dict[str, Net] = {}
         self.optimisers: Dict[str, torch.optim.Optimizer] = {}
+        self.lessons: Optional[Lessons] = None  # from the last round, for the next
         self.state = State(kind=kind)
         if (self.folder / "league.json").exists():
             self.state = State.read(self.folder / "league.json")
@@ -226,11 +283,18 @@ class League:
         cell[0] += (score - cell[0]) * max(0.06, 1.0 / (cell[1] + 1))
 
     def round(self, crew: Crew) -> None:
+        """Play a round of matches, while everyone learns from the one before.
+
+        Nobody plays before they have learned from it. But they do not wait for
+        the others, so that the workers have something to do in the meantime.
+        """
         began, state = time.time(), self.state
+        games = self.draw()
+        teacher = Teacher(self, crew)
         state.round += 1
         traces: Dict[str, list] = {x.name: [] for x in state.learners}
         entries = []
-        for played in crew.play(self.draw()):
+        for played in crew.play(games, ready=teacher.ready):
             entry = journal.match_entry(played, round=state.round, stage=state.stage)
             journal.add(self.folder / "matches.jsonl", entry)
             entries.append(entry)
@@ -240,25 +304,31 @@ class League:
                     traces[me.name].append(played.traces[team])
                     if me.name != you.name:
                         self._note(me.name, you.name, played.result.score(team))
+        teacher.finish()
+        self.lessons = Lessons(state.round, traces, entries, {x.name: self.indulge(x) for x in state.learners})
         waited = time.time() - began
-        for learner in state.learners:
-            self._teach(learner, traces[learner.name], entries)
-        state.seconds += time.time() - began
+        state.seconds += waited
         self.save()
         print(f"round {state.round} ({state.stage}, {state.seconds / 3600:.2f} h): {len(entries) / waited * 60:.0f} matches a minute, "
               + ", ".join(f"{x.name} {self.against_scripted(x):.2f}" for x in state.learners), flush=True)
 
-    def _teach(self, learner: Learner, traces: list, entries: List[Dict[str, Any]]) -> None:
+    def learn(self) -> None:
+        """Learn from the last round, if that is still to be done."""
+        Teacher(self).finish()
+        self.save()
+
+    def _teach(self, learner: Learner, lessons: "Lessons") -> None:
+        traces, entries = lessons.traces.pop(learner.name, None), lessons.entries
         if not traces:
             return
-        log = improve(self.nets[learner.name], self.optimisers[learner.name], pack(traces), self.recipe, self.styles.get(learner.style), self.indulge(learner))
+        log = improve(self.nets[learner.name], self.optimisers[learner.name], pack(traces), self.recipe, self.styles.get(learner.style), lessons.indulge[learner.name])
         learner.updates += 1
         self._write(learner)
         habits = [e["habits"][side == "blue"] for e in entries for side in ("red", "blue") if e[side]["name"] == learner.name]
         scores = self.state.scores.get(learner.name, {})
         mine = scores.get(f"{learner.name}-{learner.frozen}", [0.5, 0])
         journal.add(self.folder / "updates.jsonl", {
-            "round": self.state.round, "hours": round(self.state.seconds / 3600, 3), "learner": learner.name, "update": learner.updates,
+            "round": lessons.round, "hours": round(self.state.seconds / 3600, 3), "learner": learner.name, "update": learner.updates,
             "file": Path(learner.file).name, "matches": len(traces), "decisions": sum(len(t.rewards) for t in traces),
             "reward": round(float(np.mean([t.rewards.sum() for t in traces])), 4), "style": round(float(np.mean([t.style.sum() for t in traces])), 4),
             "scripted": round(self.against_scripted(learner), 4), "last_copy": round(mine[0], 4), **log,
@@ -298,11 +368,13 @@ class League:
             if self.state.stage == "school":
                 rookie = self.state.learners[0]
                 if spent > hours * 3600 * self.plan.school_share or (rookie.updates >= 15 and self.against_scripted(rookie) >= self.plan.ready):
+                    self.learn()
                     self.graduate()
                     self.save()
             start = time.time()
             self.round(crew)
             longest = max(longest, time.time() - start)
+        self.learn()
         self.report()
 
     def report(self) -> None:
