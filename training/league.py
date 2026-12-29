@@ -79,6 +79,9 @@ class State:
         return cls(**raw)
 
 
+DOUBT = 20  # matches that a record is worth before anyone has played
+
+
 @dataclass
 class Plan:
     matches: int = 120  # a round
@@ -86,6 +89,7 @@ class Plan:
     ready: float = 0.6  # score against the scripted ones to leave school early
     live: float = 0.45  # share of matches against the latest versions
     past: float = 0.3  # against frozen copies; the rest are against scripted commanders
+    strongest: int = 12  # of the older copies, which are the only ones to be met
     freeze_after: int = 6  # updates, at the least
     freeze_by: int = 18  # and at the most
     better: float = 0.57  # score against its last copy that makes a new one worth keeping
@@ -286,8 +290,23 @@ class League:
         return self.state.scores.get(me, {}).get(you, [0.5, 0])[0]
 
     def _tough(self, me: str, names: List[str]) -> str:
-        """Pick an opponent, those that ``me`` does badly against most often."""
-        return self.dice.choices(names, [0.08 + (1.0 - self.score(me, n)) ** 2 for n in names])[0]
+        """Pick an opponent, those that ``me`` does badly against most often. The others teach little, but must not be forgotten."""
+        return self.dice.choices(names, [0.03 + (1.0 - self.score(me, n)) ** 2 for n in names])[0]
+
+    def _rivals(self) -> Dict[str, Dict[str, Any]]:
+        """Return the older copies worth playing: the strongest, and those that have played too little to tell.
+
+        How strong is judged by all commanders together, as each has met them only so often.
+        """
+        def record(name: str) -> Tuple[float, int]:
+            cells = [self.state.scores.get(x.name, {}).get(name, [0.5, 0]) for x in self.state.learners]
+            played = sum(n for _, n in cells)
+            return (sum(score * n for score, n in cells) + 0.5 * DOUBT) / (played + DOUBT), played
+
+        past = {p["name"]: (p, *record(p["name"])) for p in self.state.past}
+        known = sorted((n for n, (_, _, played) in past.items() if played >= 2 * DOUBT), key=lambda n: past[n][1])
+        chosen = {*known[: self.plan.strongest], *(n for n, (_, _, played) in past.items() if played < 2 * DOUBT)}
+        return {n: p for n, (p, _, _) in past.items() if n in chosen}
 
     def _latest(self, learner: Learner) -> Player:
         return Player(learner.name, learner.file, learner.style)
@@ -299,8 +318,8 @@ class League:
             rival = self.dice.choice(self.state.learners)
             return self._latest(rival), True
         if roll < plan.live + plan.past and self.state.past:
-            past = {p["name"]: p for p in self.state.past}
-            mine = f"{learner.name}-{learner.frozen}"
+            mine, past = f"{learner.name}-{learner.frozen}", self._rivals()
+            past.update((p["name"], p) for p in self.state.past if p["name"] == mine)
             # A quarter against its own last copy, to see whether it has got better
             pick = mine if mine in past and self.dice.random() < 0.25 else self._tough(learner.name, list(past))
             return Player(pick, past[pick]["file"]), False

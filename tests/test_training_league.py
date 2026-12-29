@@ -185,6 +185,41 @@ def test_tough_opponents_come_up_more_often(league):
     assert not any(league.opponent(viper)[0].file for _ in range(100))
 
 
+def test_only_the_strongest_older_copies_are_met(league):
+    league.graduate()
+    league.plan = Plan(live=0.0, past=1.0, strongest=3)
+    viper = league.state.learners[0]
+    viper.frozen, mine = 1, "Viper-1"
+    league.state.past += [{"name": mine, "file": "x.npz", "of": "Viper"}] + [{"name": f"Old-{n}", "file": "x.npz", "of": "Old"} for n in range(10)] + [{"name": "New", "file": "x.npz", "of": "Old"}]
+    for n in range(10):
+        for k in range(60):
+            league._note(league.state.learners[k % 4].name, f"Old-{n}", float(k // 4 % 10 >= n))  # the higher the number, the stronger
+    assert {"Old-7", "Old-8", "Old-9", "New"} <= set(league._rivals()) and not {f"Old-{n}" for n in range(7)} & set(league._rivals())
+    met = Counter(league.opponent(viper)[0].name for _ in range(400))
+    assert met[mine] > 60 and met["New"] and met["Old-9"] and not met["Old-0"], "and its own last copy, to see whether it has got better"
+
+
+def test_a_few_lucky_matches_do_not_make_a_copy_the_best():
+    from training import report
+
+    dice, matches = random.Random(3), []
+
+    def play(me, you, chance, count, **file):
+        for _ in range(count):
+            won = dice.random() < chance
+            matches.append({"round": 1, "stage": "league", "arena": "a", "red": {"name": me, **file}, "blue": {"name": you, **({"file": "g"} if you.startswith("Viper-") else {})},
+                            "captures": [int(won), int(not won)]})
+
+    play("Viper", "Comet", 0.3, 2000, file="early")
+    play("Viper", "Viper-1", 0.35, 1000, file="early")
+    play("Viper", "Comet", 0.75, 900, file="late")
+    play("Viper", "Viper-2", 0.0, 3, file="late")
+    rated = report._rated(matches, 903, ["Comet"])
+    assert set(rated) == {"Viper", "Viper-1", "Viper-2", "Comet"}
+    assert 150 < rated["Viper"].rating < 230 and -110 < rated["Viper-1"].rating < 40, "judged by matches from before, against who Viper was then"
+    assert rated["Viper-1"].unsure < 60 < rated["Viper-2"].unsure and rated["Viper-1"].matches == 1000
+
+
 def test_a_copy_is_kept_when_it_beats_the_last_one(league):
     league.graduate()
     viper = league.state.learners[0]
