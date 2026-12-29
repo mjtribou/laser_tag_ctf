@@ -375,6 +375,7 @@ def _summary(replay: Dict[str, Any], name: str, made: float, code: str) -> Dict[
         "made": time.strftime("%Y-%m-%d %H:%M", time.localtime(made)),
         "stamp": round(made),
         "code": code,
+        "version": max((c.get("version", 0) for c in replay.get("commanders", {}).values()), default=0),  # of learned commanders
     }
 
 
