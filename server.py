@@ -1542,7 +1542,14 @@ async def main_async(args, arena: Optional[str] = None, only: bool = True) -> bo
     gc.collect()
     gc.freeze()
 
-    srv = await asyncio.start_server(server.handle_client, "0.0.0.0", cfg["server"]["port"])
+    for tries_left in reversed(range(1 if only else 20)):
+        try:
+            srv = await asyncio.start_server(server.handle_client, "0.0.0.0", cfg["server"]["port"])
+            break
+        except OSError:  # the last match may take a moment to let go of the port, as on Windows
+            if not tries_left:
+                raise
+            await asyncio.sleep(0.25)
     print(f"[tcp] listening on :{cfg['server']['port']}")
 
     loop = asyncio.get_running_loop()

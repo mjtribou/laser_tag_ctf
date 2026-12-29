@@ -213,6 +213,9 @@ Set `BOT_DEBUG=1` when launching the client (e.g. `BOT_DEBUG=1 python client.py`
 Clients mirror many of these options in `configs/client_settings.json` (video, audio, HUD, cosmetics, discovery preferences).
 
 
+## On a Windows computer
+`python tools/make_windows_server.py LaserTagServer-Windows.zip` packs the server with its own Python, also when you run it on Linux. On Windows, unblock the zip, extract it and double-click `Start Server`: the window says what address to fill in on the phones. It also runs on Windows 11 on ARM, as an x64 program, since Panda3D has no version for that.
+
 ## On the internet
 Put a code that is hard to guess in a file, and start the server with it:
 ```bash
