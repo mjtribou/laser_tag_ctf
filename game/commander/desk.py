@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 import random
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional, Set
 
 from game.constants import TEAM_BLUE, TEAM_RED
 
@@ -62,6 +62,7 @@ class CommanderDesk:
         self._began = {team: 0.0 for team in SIDES}  # when the first of those stretches did
         self._dice = random.Random(random.random())
         self._flag_was: Any = None
+        self._alive_were: Set[int] = set()
         self.new_match()
 
     def new_match(self) -> None:
@@ -93,7 +94,7 @@ class CommanderDesk:
 
     def due(self, team: int, now: float) -> bool:
         """Return whether a team's commander will be asked for orders at this moment."""
-        self._notice_flag(now)
+        self._notice(now)
         if self.commanders[team] is None or not self._server.gs.flags:
             return False
         if now >= self._next[team] or now < self._last[team] + SOONEST:
@@ -109,15 +110,20 @@ class CommanderDesk:
         self._next[team] = max(now + SOONEST, self._began[team] + (done + 1 + self._dice.random()) * DECIDE_SECONDS)
         self._last[team] = now
 
-    def _notice_flag(self, now: float) -> None:
-        state = [(f.carried_by, f.at_base, f.away_until > 0.0) for f in self._server.gs.flags.values()]
-        if state != self._flag_was:
+    def _notice(self, now: float) -> None:
+        """Have both commanders decide soon if a flag has changed hands or, in rounds, if somebody is out."""
+        gs = self._server.gs
+        state = [(f.carried_by, f.at_base, f.away_until > 0.0) for f in gs.flags.values()]
+        alive = {pid for pid, p in gs.players.items() if p.alive} if self._rounds else set()
+        fell = any(pid in gs.players for pid in self._alive_were - alive)  # and has not just left
+        self._alive_were = alive
+        if state != self._flag_was or fell:
             self._flag_was = state
             for team in SIDES:  # not both at the same moment
                 self._next[team] = min(self._next[team], max(self._last[team] + SOONEST, now + self._dice.uniform(0.0, SOONEST)))
 
     def update(self, now: float) -> None:
-        """Ask for new orders when it is time to, or when the flag has changed hands."""
+        """Ask for new orders when it is time to, or when something decisive has happened."""
         for team, commander in self.commanders.items():
             if self.due(team, now):
                 self._decide(team, commander, now)

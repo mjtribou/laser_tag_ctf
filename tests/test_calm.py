@@ -50,3 +50,27 @@ def test_curiosity_does_not_pay_for_changing_orders(layout):
     # Evenly split between keeping and not is as open as that can be, so nothing pulls either way
     assert outputs.grad[..., layout.slices["keep"]].abs().max() < 1e-6 and choice.min() > 1.0
     assert network(layout) is not None
+
+
+def test_commanders_decide_soon_after_an_elimination():
+    from game.commander.desk import SOONEST
+    from training.match import Match
+
+    match, told, outs = Match(SETUP), {0: [], 1: []}, []
+    desk, players = match.server.commander_desk, match.server.gs.players
+    desk.watchers.append(lambda s, c, o: told[s.team].append(match.elapsed))
+    were = {pid for pid, p in players.items() if p.alive}
+    with match.world():
+        while not match.over:
+            match.tick()
+            alive = {pid for pid, p in players.items() if p.alive}
+            if were - alive and match.server.game_mode.phase == "live":
+                outs.append(match.elapsed)
+            were = alive
+    outs = [t for t in outs if t < match.elapsed - 1.5]
+    assert len(outs) >= 3
+    for team in told:
+        waits = [min((d - t for d in told[team] if d >= t - 0.02), default=9.0) for t in outs]
+        assert max(waits) <= SOONEST + 0.1  # however recently they had decided
+        gaps = [b - a for a, b in zip(told[team], told[team][1:])]
+        assert min(gaps) >= SOONEST - 0.02
