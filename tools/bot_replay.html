@@ -118,7 +118,7 @@ window.listReplays = list => {
   // A page about training may be kept here as well, see training/report.py
   if (location.protocol.startsWith('http')) fetch('training.json', {method:'HEAD'}).then(r => { if (r.ok) { const a = make('a', 'Commander training'); a.href = 'training.html'; $('list').prepend(a); } }).catch(() => {});
   // Replays from before the list have no game version. Some are of arenas that are gone.
-  for (const [heading, belongs] of [['Learning league', e => e.code && e.kind === 'league'], ['Matches', e => e.code && e.kind === 'match'], ['Scenarios', e => e.code && e.kind === 'scenario'], ['Older versions', e => !e.code]]) {
+  for (const [heading, belongs] of [['Learned commanders with a map', e => e.code && e.kind === 'league' && e.version >= 3], ['Learned commanders', e => e.code && e.kind === 'league' && e.version === 2], ['Learning league', e => e.code && e.kind === 'league' && !(e.version >= 2)], ['Matches', e => e.code && e.kind === 'match'], ['Scenarios', e => e.code && e.kind === 'scenario'], ['Older versions', e => !e.code]]) {
     const entries = list.filter(belongs); if (!entries.length) continue;
     const box = make('section'); box.append(make('h2', heading)); $('list').append(box);
     for (const e of entries) {
@@ -130,7 +130,7 @@ window.listReplays = list => {
   }
   if (!list.length) return note('No replays yet. Run tools/bot_replay.py to make one.');
   const asked = new URLSearchParams(location.hash.slice(1)).get('replay');
-  open(list.some(e => e.name === asked) ? asked : (list.find(e => e.code) ?? list[0]).name, true);
+  open(list.some(e => e.name === asked) ? asked : (list.find(e => e.version >= 3) ?? list.find(e => e.code) ?? list[0]).name, true);
 };
 function open(name, first) {
   if (name === wanted) return;
@@ -232,7 +232,7 @@ function fillMinds() {
   const box = $('minds'); box.replaceChildren(); cards = minds().map(([team, c]) => {
     const card = make('div', undefined, `mind t${team}`), body = make('div'), graph = c.decisions.some(d => d.value !== undefined) ? line(c, team) : null;
     card.append(make('h2', c.name)); if (c.about) card.append(make('p', c.about, 'dim'));
-    if (graph) { graph.append(Object.assign(document.createElementNS('http://www.w3.org/2000/svg', 'title'), { textContent: 'How well it thinks it is going: up is good for its team' })); card.append(graph, make('p', 'How well it thinks it is going, through the match', 'dim')); }
+    if (graph) { graph.append(Object.assign(document.createElementNS('http://www.w3.org/2000/svg', 'title'), { textContent: 'How well it thinks it is going: up is good for its team' })); card.append(graph, make('p', 'How well it thinks it is going', 'dim')); }
     card.append(body); box.append(card); return { c, team, body, graph, shown: null };
   });
   for (const id of ['with-orders', 'with-known', 'only']) $(id).hidden = !cards.length;
@@ -249,7 +249,7 @@ function showMinds() {
       const top = cause(d), asked = !!d.weights;
       for (const [, text, weight] of [...d.facts].sort((a, b) => b[2] - a[2])) say(asked ? `${text[0].toUpperCase() + text.slice(1)}: changes ${percent(weight)} of its orders` : text[0].toUpperCase() + text.slice(1), weight >= STRONG ? 'why' : '');
       if (!d.changed.length) say('Sticks to its orders', 'dim');
-      else if (asked && !(top?.[2] >= STRONG)) say(`${d.changed.length} of ${alive.length} orders changed without a trigger`, 'dim');
+      else if (asked && !(top?.[2] >= STRONG)) say(`${d.changed.length} of ${alive.length} orders changed, with no clear trigger`, 'dim');
       else say(`${d.changed.length} of ${alive.length} orders changed`, 'dim');
     }
     const list = make('ul'); k.body.append(list);
@@ -261,7 +261,7 @@ function reactions() {  // for the list of events: when something changed a comm
   for (const [team, c] of minds()) for (const d of c.decisions) {
     const top = cause(d); if (!top || top[2] < STRONG || !d.changed.length) continue;
     const to = {}; for (const id of d.changed) if (d.orders[id]) to[d.orders[id][2]] = (to[d.orders[id][2]] ?? 0) + 1;
-    out.push([d.f / R.fps, 'reaction', team, `${c.name}, as ${top[1]}: ${Object.entries(to).map(([what, n]) => `${n} ${what}`).join('; ')}`]);
+    out.push([d.f / R.fps, 'reaction', team, `${c.name} reacts (${top[1]}): ${Object.entries(to).map(([what, n]) => `${n} ${what}`).join('; ')}`]);
   }
   return out;
 }

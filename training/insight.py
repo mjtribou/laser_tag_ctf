@@ -239,7 +239,7 @@ def words(order: Order, ours: bool = False) -> str:
         return _WORDS[name[:-2] if letter else name].format(letter)
     if order.job is Job.TAKE:
         return f"bring it to {letter}" if ours else f"take flag {letter}"
-    return f"escort to {letter}" if order.job is Job.ESCORT else f"stop them, {letter}"
+    return f"escort to {letter}" if order.job is Job.ESCORT else f"stop them near {letter}"
 
 
 def manner(order: Order, now: float) -> str:
