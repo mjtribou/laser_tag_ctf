@@ -26,7 +26,7 @@ class GameRenderer(
     private val felt: (Feel) -> Unit,
     private val note: (String) -> Unit,
 ) : GLSurfaceView.Renderer {
-    enum class Feel { TAGGED_SOMEONE, OUT }
+    enum class Feel { TAGGED_SOMEONE, HURT, OUT }
 
     private val look = Look(text("configs/defaults.json"))
     private val theme = Theme.load(text("configs/themes.json"), look.theme)
@@ -118,6 +118,7 @@ class GameRenderer(
     private var robots = HashMap<Int, List<FloatArray>>()
     private var hits = 0
     private var hitAt = -1.0
+    private var hurt = 0
     private var wasAlive = false
     private var frames = 0
     private var framesSince = 0.0
@@ -150,7 +151,7 @@ class GameRenderer(
             session = joined
             game = joined?.let { if (watch != null) Spectator(it, controls, watch) else Game(it, controls) }
             tracers.clear(); flashes.clear(); blasts.clear(); bearings.clear(); robots.clear()
-            hits = 0; wasAlive = false
+            hits = 0; hurt = 0; wasAlive = false
             arm.hide()
         }
         val g = game
@@ -171,6 +172,7 @@ class GameRenderer(
         if (g != null && ready) {
             show(g.hud(now), g.timeline.latest?.players ?: emptyList(), rate)
             if (g is Game && g.hits > hits) { hits = g.hits; hitAt = now; felt(Feel.TAGGED_SOMEONE) }
+            if (g is Game && g.hurt > hurt) { hurt = g.hurt; felt(Feel.HURT) }
             if (wasAlive && !g.alive) { controls.crouch = false; felt(Feel.OUT) }
             wasAlive = g.alive
         }

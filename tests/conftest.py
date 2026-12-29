@@ -42,6 +42,7 @@ def make_server(clock, monkeypatch):
         cfg["map"]["file"] = map_file
         cfg["server"]["bot"].update(fill=bots > 0, per_team_target=bots, skill={})  # all perfect, unless asked otherwise
         cfg["server"].update(server or {})
+        cfg["gameplay"].update(hits_to_tag=1, rapid_fire_rate_hz=10.0)  # most tests are about where shots go; see test_hits.py for more
         cfg["gameplay"].update(gameplay or {})
         return LaserTagServer(cfg)
 

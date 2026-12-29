@@ -1026,7 +1026,7 @@ class PlayerRole(ClientRole):
         if app.predictor is not None:
             data["moves"] = app.new_moves
 
-        min_dt = 1.0 / max(1e-6, app.rapid_fire_rate)
+        min_dt = 1.0 / max(1e-6, float((app.client.gameplay or {}).get("rapid_fire_rate_hz", app.rapid_fire_rate)))
         if fire_pressed and app.render_time >= app.reload_end and app.shots_left > 0 and (app.render_time - app.last_local_fire) >= min_dt:
             app._apply_recoil()
             data["fire"] = True
@@ -1432,7 +1432,12 @@ class GameApp(ShowBase):
         self.last_local_fire = 0.0
         self.ammo_text = OnscreenText(text=str(self.shots_left), pos=(1.25, -0.95), fg=(1,1,1,1), align=TextNode.ARight, scale=0.07, mayChange=True)
         self.grenade_text = OnscreenText(text="", pos=(1.25, -0.86), fg=(1, 1, 1, 1), align=TextNode.ARight, scale=0.045, mayChange=True)
+        self.health_text = OnscreenText(text="", pos=(1.25, -0.77), fg=(0.45, 1.0, 0.55, 1), align=TextNode.ARight, scale=0.05, mayChange=True)
+        self.hit_marker = OnscreenText(text="x", pos=(0, 0), fg=(1, 0.85, 0.3, 1), scale=0.11, mayChange=True)
+        self.hit_marker.hide()
+        self._landed, self._marked_at, self._was_hit_at, self._health = None, -1.0, -1.0, 0
         if self.spectator:
+            self.health_text.hide()
             self.crosshair.hide()
             self.ammo_text.hide()
             self.grenade_text.hide()
@@ -2366,6 +2371,22 @@ class GameApp(ShowBase):
         tenths = max(0, min(9, tenths))
         return f"{secs:02d}.{tenths}"
 
+    def _show_hits(self, me: Dict[str, Any]) -> None:
+        """Show how many hits you can still take, and mark the ones you land. Older servers do not say."""
+        health, most, landed = int(me.get("hp", 1)), int(me.get("max_hp", 1)), me.get("landed")
+        if health < self._health and me.get("alive"):
+            self._was_hit_at = self.render_time
+        self._health = health
+        hurt = self.render_time - self._was_hit_at < 0.4
+        self.health_text.setText(f"HITS LEFT {health}" if most > 1 and me.get("alive") else "")
+        self.health_text.setFg((1.0, 0.3, 0.2, 1.0) if hurt or health == 1 else (0.45, 1.0, 0.55, 1.0))
+        self.health_text.setScale(0.08 if hurt else 0.05)
+        if landed is not None:
+            if self._landed is not None and landed > self._landed:
+                self._marked_at = self.render_time
+            self._landed = landed
+        self.hit_marker.show() if self.render_time - self._marked_at < 0.2 else self.hit_marker.hide()
+
     def _update_round_hud(self, snapshot: Optional[Dict[str, Any]]) -> None:
         """Show the time left in a round and who is still in it, or how long until the flag returns."""
         rounds = (snapshot or {}).get("rounds") or {}
@@ -3084,6 +3105,7 @@ class GameApp(ShowBase):
         if latest and my_pid is not None:
             me_latest = next((p for p in latest.get("players", [] ) if p["pid"] == my_pid), None)
             if me_latest:
+                self._show_hits(me_latest)
                 self.shots_left = int(me_latest.get("shots", self.shots_left))
                 if self._own_ammo is not None:
                     # Leave out shots the server has yet to hear about, or they could be fired twice.

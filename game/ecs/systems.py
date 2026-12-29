@@ -22,6 +22,7 @@ from .components import (
     Physics,
     PlayerInfo,
     PlayerInput,
+    PlayerStats,
     Position,
     Projectile,
     QueuedShot,
@@ -197,6 +198,9 @@ class CombatSystem(System):
                         weapon.reload_end = now_t + reload_sec
 
                     if hit_entity is not None:
+                        stats = self.world.get_component(entity, PlayerStats)
+                        if stats is not None:
+                            stats.landed += 1
                         victim_health = self.world.get_component(hit_entity, Health)
                         out = True
                         if victim_health and victim_health.alive:

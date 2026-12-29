@@ -56,7 +56,7 @@ def see(s: Situation, mirror: bool = False) -> View:
         end = end_of(order.place) if order is not None else None
         # The first 17 are as in features.see.
         mates.append([
-            float(m.alive), 0.0, *spot(m.spot), m.spot[2] / 5.0,
+            m.health, 0.0, *spot(m.spot), m.spot[2] / 5.0,
             apart(m.spot, s.flag_spot), float(m.carrying), float(m.ours_to_order), min(1.0, m.sees / 3.0), m.ammo,
             m.skill.wits, m.skill.aim, m.skill.eyes, ranks[m.pid] / max(1, len(s.mates) - 1),
             apart(m.spot, carrier.spot) if carrier is not None else 0.0,
@@ -70,7 +70,7 @@ def see(s: Situation, mirror: bool = False) -> View:
             m.grenade, float(order is not None and order.grenade), float(order is not None and order.together),
         ])
     enemies = [[
-        float(e.alive), float(e.spot is not None), *(spot(e.spot) if e.spot is not None else (0.0, 0.0)),
+        e.health if e.alive else 0.0, float(e.spot is not None), *(spot(e.spot) if e.spot is not None else (0.0, 0.0)),
         min(1.0, e.seen_ago / MEMORY), float(e.carrying), apart(e.spot, s.flag_spot) if e.spot is not None else 0.0,
         float(e.spot is not None and e.seen_ago < 1.0), 1.0 if e.spot is None else e.spot[2] / 5.0,
         *(apart(e.spot, ground.points[end]) if e.spot is not None else 2.0 for end in ends),

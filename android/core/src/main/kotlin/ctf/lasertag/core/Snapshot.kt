@@ -11,6 +11,10 @@ class PlayerState(
     val hat: String?, val hatSkin: String?,
     /** How many grenades they have, or null if the server does not limit them, and seconds until the next. */
     val grenades: Int?, val grenadeIn: Double,
+    /** How many more hits they can take, and how many at first. Older servers do not say: one is enough there. */
+    val health: Int = 1, val mostHealth: Int = 1,
+    /** How many of their shots have hit someone, or null if the server does not say. */
+    val landed: Int? = null,
 )
 
 /** [key] tells the flags apart. [backIn] is how many seconds a flag stays away, or 0. */
@@ -115,6 +119,7 @@ class Snapshot(
                 tags = m.int("tags"), outs = m.int("outs"), captures = m.int("captures"), defences = m.int("defences"),
                 ping = m.int("ping"), hat = hat["type"] as? String, hatSkin = hat["skin"] as? String,
                 grenades = m.intOrNull("grenades"), grenadeIn = m.num("grenade_in"),
+                health = m.int("hp", 1), mostHealth = m.int("max_hp", 1), landed = m.intOrNull("landed"),
             )
         }
 

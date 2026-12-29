@@ -39,6 +39,7 @@ from game.ecs import (
     Physics as ECSPhysics,
     PlayerInfo,
     PlayerInput as ECSPlayerInput,
+    PlayerStats,
     Position as ECSPosition,
     Position,
     Projectile,
@@ -759,6 +760,8 @@ class LaserTagServer:
                     dx, dy, dz = pl.x - pos.x, pl.y - pos.y, pl.z - pos.z
                     dist = (dx*dx + dy*dy + dz*dz) ** 0.5
                     if dist <= radius and self._blast_reaches((pos.x, pos.y, pos.z), pl):
+                        if thrower is not None:
+                            self.ecs.get_component(self.pid_to_entity[g["owner"]], PlayerStats).landed += 1
                         if not self._blast(pid):
                             continue
                         k = float(self.cfg["gameplay"].get("grenade_knockback", 3.0))

@@ -160,6 +160,11 @@ class PlayerView:
 
     # --- Health ---
     @property
+    def health(self) -> float:
+        """How much they can still take, as a share: 0 if they are out."""
+        return self._health.hp / max(1, self._health.max_hp) if self._health.alive else 0.0
+
+    @property
     def alive(self) -> bool:
         return self._health.alive
 
