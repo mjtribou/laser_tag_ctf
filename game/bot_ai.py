@@ -89,6 +89,7 @@ class SimpleBotBrain:
 # --- Shared nav-cache across all brains (one grid per map/settings) ---
 _ENEMY_MEMORY: Dict[int, Dict[int, Tuple[Tuple[float, float, float], float]]] = defaultdict(dict)
 _ENEMY_MEMORY_TTL = 12.0
+NOTICE_SECONDS = 0.25  # that an enemy has to be in a person's view to count as seen
 _PACE: Dict[Tuple[int, int], float] = {}  # by team and enemy: how fast they were going when last seen
 # For each team: which enemy has the flag, where they were last seen, and when.
 _CARRIER_SEEN: Dict[int, Tuple[int, Tuple[float, float, float], float]] = {}
@@ -105,6 +106,35 @@ def forget_all_enemies() -> None:
 def report_carrier(team: int, carrier: Any, now: float) -> None:
     """Tell a team where an enemy with a flag is."""
     _CARRIER_SEEN[team] = (carrier.pid, (carrier.x, carrier.y, carrier.z), now)
+
+
+def report_enemy(team: int, enemy: Any, now: float) -> None:
+    """Tell a team that an enemy is in sight."""
+    _ENEMY_MEMORY[team][enemy.pid] = ((float(enemy.x), float(enemy.y), float(enemy.z)), float(now))
+    _PACE[team, enemy.pid] = math.hypot(getattr(enemy, "vx", 0.0), getattr(enemy, "vy", 0.0))
+
+
+class Lookout:
+    """A person's eyes, for their team: whoever is in their view for a moment counts as reported.
+
+    The rules are those for bots: a part of the robot has to be in the open, and
+    in front of them.
+    """
+
+    def __init__(self, team: int, clear: Clear, fov_deg: Sequence[float]) -> None:
+        self.team, self._clear, self._fov = team, clear, (math.radians(fov_deg[0]), math.radians(fov_deg[1]))
+        self._since: Dict[int, float] = {}  # by enemy, when they came into view
+
+    def look(self, me: Any, players: Iterable[Any], now: float) -> int:
+        """Look around, tell the team, and return how many are in sight."""
+        seen = [p for p in players if p.team != me.team and p.alive and visible_part(me, p, self._clear, self._fov) is not None] if me.alive else []
+        self._since = {p.pid: self._since.get(p.pid, now) for p in seen}
+        noticed = [p for p in seen if now - self._since[p.pid] >= NOTICE_SECONDS]
+        for enemy in noticed:
+            report_enemy(self.team, enemy, now)
+            if enemy.carrying_flag is not None:
+                report_carrier(self.team, enemy, now)
+        return len(noticed)
 
 
 def sightings(team: int) -> Dict[int, Tuple[Tuple[float, float, float], float]]:
@@ -664,11 +694,7 @@ class AStarBotBrain:
         pid = getattr(enemy, "pid", None)
         if pid is None:
             return
-        if now is None:
-            now = time.time()
-        bucket = self._enemy_memory_bucket()
-        bucket[pid] = ((float(enemy.x), float(enemy.y), float(enemy.z)), float(now))
-        _PACE[self.team, pid] = math.hypot(getattr(enemy, "vx", 0.0), getattr(enemy, "vy", 0.0))
+        report_enemy(self.team, enemy, time.time() if now is None else now)
 
     def _forget_stale_enemies(self, now: float) -> None:
         bucket = self._enemy_memory_bucket()
