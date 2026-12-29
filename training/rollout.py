@@ -9,7 +9,7 @@ import numpy as np
 from game.commander.desk import make_commander
 from game.commander.features import CLASSIC, SKILL, View
 from game.commander.point_features import POINTS
-from game.commander.policy import LAYOUTS, PolicyCommander, command, load
+from game.commander.policy import PolicyCommander, command, layout_of, load
 from game.commander.spot_features import SpotView
 from game.constants import TEAM_BLUE, TEAM_RED
 
@@ -59,7 +59,7 @@ class Player:
         if not self.file:
             return make_commander(self.name, seed, rounds)
         weights, about = _network(self.file)
-        return Blind(self.name, weights, seed, self.warmth, layout=LAYOUTS[about["version"]]) if self.blind else command(self.name, weights, about["version"], seed, warmth=self.warmth)
+        return Blind(self.name, weights, seed, self.warmth, layout=layout_of(about["version"])) if self.blind else command(self.name, weights, about["version"], seed, warmth=self.warmth)
 
 
 @dataclass(frozen=True)

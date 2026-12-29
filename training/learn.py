@@ -7,6 +7,8 @@ from typing import Any, Dict, Iterator, Optional
 import numpy as np
 import torch
 
+from game.commander.plans import PLAN_COLUMN
+
 from .net import Batch, MapNet, Maps, Net, judge, judge_spots
 from .rewards import Style
 from .taste import WELL_STAFFED, staffing, taste
@@ -39,7 +41,7 @@ def _look(net: Net, b: Dict[str, torch.Tensor]):
     seen = Batch(b["mates"], b["is_mate"], b["enemies"], b["is_enemy"], b["whole"])
     if isinstance(net, MapNet):
         maps = Maps(*(b[name] for name in Maps._fields))
-        reading = net.read(seen, maps)
+        reading = net.read(seen, maps, b["actions"][:, 0, PLAN_COLUMN] if "plan" in net.layout.more else None)
         return *judge_spots(net, reading, maps, b["actions"], b["may_keep"]), reading.values, reading.outputs
     outputs, values = net(seen)
     likely, choice = judge(outputs, b["actions"], b["may_keep"], net.layout)

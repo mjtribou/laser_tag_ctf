@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Dict, Mapping, Tuple
 
 from game.commander.features import CLASSIC, Layout
+from game.commander.plans import LAYOUT
 from game.commander.point_features import POINTS
 from game.commander.point_scripted import POINT_PERSONALITIES
 from game.commander.scripted import PERSONALITIES
@@ -38,6 +39,7 @@ KINDS: Dict[str, Kind] = {
     "rounds": Kind(POINTS, POINT_PERSONALITIES, {"crossroads": 1, "carousel": 1, "bearpit": 1, "stockyard": 1, "wormhole": 1}, seconds=120.0, to_win=5, pauses=False),
 }
 KINDS["spots"] = replace(KINDS["rounds"], layout=SPOTS, spots=True)  # the same game, for commanders with a map
+KINDS["plans"] = replace(KINDS["spots"], layout=LAYOUT)  # and for those that make plans as well
 
 
 def skills(dice: random.Random, uneven: float = 0.08) -> Dict[str, Any]:

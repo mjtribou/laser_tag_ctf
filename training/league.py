@@ -145,7 +145,7 @@ class League:
             self.state.past.append({"name": f"{x.name}-old", "file": self._bring(folder, x.file), "of": x.name})
             for p in [p for p in before.past if p["of"] == x.name][-olds - 1:-1]:
                 self.state.past.append({**p, "name": f"{p['name']}-old", "file": self._bring(folder, p["file"])})
-            self._enter(x.name, x.style, upgrade(load(self._bring(folder, x.file))[0]))
+            self._enter(x.name, x.style, upgrade(load(self._bring(folder, x.file))[0], to=self.kind.layout))
         self.state.stage = "league"
         self.save()
 
