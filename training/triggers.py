@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import multiprocessing
 import os
 import random
 from collections import defaultdict
@@ -21,6 +20,7 @@ import numpy as np
 from game.commander.policy import load
 from game.constants import TEAM_BLUE, TEAM_RED
 
+from .crew import Crew
 from .insight import AIMS, GROUPS, Insight
 from .match import Match
 from .plan import KINDS, setup
@@ -115,8 +115,8 @@ def main() -> None:
         you = dice.choice([p for p in players if p is not me]) if dice.random() < 0.6 else Player(dice.choice(list(kind.scripted)))
         jobs.append((1000 + 2 * i, state["kind"], *((me, you) if dice.random() < 0.5 else (you, me))))
     rows: List[Dict[str, Any]] = []
-    with multiprocessing.get_context("spawn").Pool(args.workers, maxtasksperchild=10) as pool:
-        for i, part in enumerate(pool.imap_unordered(watch, jobs), 1):
+    with Crew(args.workers, kind=state["kind"]) as crew:
+        for i, part in enumerate(crew.play(jobs, watch), 1):
             rows += part
             if i % 40 == 0:
                 print(f"{i} matches, {len(rows)} decisions", flush=True)
@@ -126,4 +126,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    from training.triggers import main as run  # under its own name, for the workers
+
+    run()

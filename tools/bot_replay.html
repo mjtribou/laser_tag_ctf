@@ -236,7 +236,7 @@ function fillMinds() {
     card.append(body); box.append(card); return { c, team, body, graph, shown: null };
   });
   for (const id of ['with-orders', 'with-known', 'only']) $(id).hidden = !cards.length;
-  if (!cards.length) $('plans').checked = true;
+  $('plans').checked = !cards.length;
 }
 function showMinds() {
   for (const k of cards) {
