@@ -3,6 +3,7 @@ package ctf.lasertag.app
 import android.app.Activity
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
 import android.opengl.GLSurfaceView
 import android.os.Build
 import android.os.Bundle
@@ -52,10 +53,11 @@ class PlayActivity : Activity() {
         super.onCreate(state)
         settings = Settings(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        volumeControlStream = AudioManager.STREAM_MUSIC
 
         if (intent.getBooleanExtra(WATCH, false)) watch = WatchControls()
         screen = TouchScreen(this, settings, controls, watch, { renderer.hintEdge = it }) { openMenu() }
-        renderer = GameRenderer(assets, settings, controls, watch, screen::show, ::feel) { notes.add(it) }
+        renderer = GameRenderer(assets, settings, controls, watch, Speaker.of(this), screen::show, ::feel) { notes.add(it) }
         surface = GLSurfaceView(this).apply {
             setEGLContextClientVersion(3)
             setEGLConfigChooser(ChooseConfig(if (settings.quality > 0) 4 else 0))
@@ -105,12 +107,14 @@ class PlayActivity : Activity() {
     override fun onResume() {
         super.onResume()
         surface.onResume()
+        Speaker.of(this).resume()
     }
 
     override fun onPause() {
         letGo()
         renderer.pause()
         surface.onPause()
+        Speaker.of(this).run { silence(); pause() }
         super.onPause()
     }
 

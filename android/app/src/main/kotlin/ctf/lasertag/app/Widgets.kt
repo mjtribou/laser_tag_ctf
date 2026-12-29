@@ -70,6 +70,19 @@ fun Context.slider(name: String, low: Int, high: Int, value: Int, words: (Int) -
     }
 }
 
+/** The settings for sound. They work at once. */
+private fun Context.soundSettings(s: Settings): List<View> {
+    val speaker = Speaker.of(this)
+    val sliders = listOf(
+        slider("Effects", 0, 100, s.effectsVolume, { "$it" }) { s.effectsVolume = it; speaker.settingsChanged() },
+        slider("Music", 0, 100, s.musicVolume, { "$it" }) { s.musicVolume = it; speaker.settingsChanged() },
+        slider("Made for", 0, 2, s.listenWith, { Settings.LISTEN_WITH[it] }) { s.listenWith = it; speaker.settingsChanged() },
+    )
+    fun see() { for (v in sliders) v.alpha = if (s.sound) 1f else 0.4f }
+    see()
+    return listOf(tick("Sound", s.sound) { s.sound = it; see(); speaker.settingsChanged() }) + sliders
+}
+
 /** The settings that can be changed both before and during a game. */
 fun Context.playSettings(s: Settings): List<View> {
     val left = tick("Second fire button on the left", s.leftFire) { s.leftFire = it }
@@ -87,7 +100,7 @@ fun Context.playSettings(s: Settings): List<View> {
         tick("Commander hints", s.hints) { s.hints = it },
         tick("Vibrate", s.vibrate) { s.vibrate = it },
         tick("Show frame rate and ping", s.showRate) { s.showRate = it },
-    )
+    ) + soundSettings(s)
 }
 
 val RED_LIGHT = Color.rgb(255, 92, 70)

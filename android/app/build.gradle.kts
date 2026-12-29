@@ -24,7 +24,8 @@ abstract class CopyGameFiles : DefaultTask() {
     @TaskAction fun run() {
         system.sync {
             from(root) {
-                include("configs/maps/*.json", "configs/themes.json", "configs/defaults.json")
+                include("configs/maps/*.json", "configs/themes.json", "configs/defaults.json", "configs/noises.json")
+                include("sounds/*")
                 include("models/robot_textured.glb", "models/hats.glb", "models/flag.glb")
                 include("models/textures/*.jpg")
             }
@@ -34,7 +35,7 @@ abstract class CopyGameFiles : DefaultTask() {
 }
 val copyGameFiles by tasks.registering(CopyGameFiles::class) {
     root.set(gameRoot)
-    files.from(gameRoot.resolve("configs"), gameRoot.resolve("models"))
+    files.from(gameRoot.resolve("configs"), gameRoot.resolve("models"), gameRoot.resolve("sounds"))
 }
 
 android {
@@ -46,8 +47,8 @@ android {
         applicationId = "ctf.lasertag.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
         buildConfigField("String", "SERVER", "\"${address("laserTag.server")}\"")
         buildConfigField("String", "FORMER_SERVER", "\"${address("laserTag.formerServer")}\"")
     }
@@ -64,7 +65,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    androidResources { noCompress += "glb" }
+    androidResources { noCompress += listOf("glb", "ogg") }
     lint { abortOnError = true }
 }
 

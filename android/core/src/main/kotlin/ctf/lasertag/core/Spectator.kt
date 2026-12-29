@@ -57,10 +57,12 @@ class Spectator(session: Session, private val controls: Controls, private val wa
 
     override var camera: Camera? = null
         private set
+    val fromAbove get() = way == Way.ABOVE
+    override val listener get() = if (fromAbove) above.listener() else camera
     override val followed get() = director.pid.takeIf { way == Way.FOLLOW }
 
     override fun update(now: Double, dt: Double) {
-        shots.clear(); explosions.clear(); effects.clear()
+        shots.clear(); explosions.clear(); effects.clear(); noises.clear()
         takeUpdates()
         timeline.advance(now, dt)
         watchConnection(now, dt, timeline.late)

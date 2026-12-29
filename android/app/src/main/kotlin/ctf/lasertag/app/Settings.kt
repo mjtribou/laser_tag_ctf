@@ -59,6 +59,17 @@ class Settings(context: Context) {
     @Volatile var hints = kept.getBoolean("commander_hints", true)
         set(v) { field = v; kept.edit().putBoolean("commander_hints", v).apply() }
 
+    @Volatile var sound = kept.getBoolean("sound", true)
+        set(v) { field = v; kept.edit().putBoolean("sound", v).apply() }
+    /** How loud, from 0 to 100. */
+    @Volatile var effectsVolume = kept.getInt("effects_volume", 80)
+        set(v) { field = v; kept.edit().putInt("effects_volume", v).apply() }
+    @Volatile var musicVolume = kept.getInt("music_volume", 60)
+        set(v) { field = v; kept.edit().putInt("music_volume", v).apply() }
+    /** Whether to make sounds for headphones: 0 finds out, 1 does and 2 does not. */
+    @Volatile var listenWith = kept.getInt("listen_with", 0)
+        set(v) { field = v; kept.edit().putInt("listen_with", v).apply() }
+
     /** There has to be some way to fire. */
     val fireButtons get() = showFire || !tapFire
 
@@ -70,6 +81,7 @@ class Settings(context: Context) {
 
     companion object {
         val QUALITIES = listOf("Fast", "Balanced", "Sharp")
+        val LISTEN_WITH = listOf("Automatic", "Headphones", "Speakers")
 
         /** Splits an address that may have a port in it, such as "10.0.0.5:50007". */
         fun split(address: String, port: Int): Pair<String, Int> {

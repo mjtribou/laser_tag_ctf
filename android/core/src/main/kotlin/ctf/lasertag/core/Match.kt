@@ -27,6 +27,12 @@ abstract class Match(protected val session: Session, val timeline: Timeline = Ti
     val shots = ArrayList<Shot>()
     val explosions = ArrayList<Vec>()
     val effects = ArrayList<Effect>()
+    /** What was to be heard, with your own noises first. */
+    val noises = ArrayList<Noise>()
+    /** The robots' motors, and how loud your own is. */
+    val motors get() = finder.motors
+    open val ownMotor get() = 0.0
+    protected val finder by lazy { NoiseFinder(arena.blocks, arena.capturePoints, rules.runSpeed, pid.takeIf { it != NOBODY }, session.team.takeIf { pid != NOBODY }) }
     private val newExplosions = NewExplosions()
     private var newestBeam = 0.0
     private val beams = ArrayDeque<Beam>()  // received but not shown yet, oldest first
@@ -35,6 +41,8 @@ abstract class Match(protected val session: Session, val timeline: Timeline = Ti
     open val alive get() = false
     /** Where to look from, or null if that is not known yet. */
     abstract val camera: Camera?
+    /** From where to listen, and which way. */
+    open val listener: Camera? get() = camera
     /** Whom the camera follows, if anyone. */
     abstract val followed: Int?
 
@@ -116,6 +124,7 @@ abstract class Match(protected val session: Session, val timeline: Timeline = Ti
         for (s in timeline.passed()) {
             newExplosions.of(s.explosions).mapTo(explosions) { it.at }
             effects.addAll(s.effects)
+            noises.addAll(finder.hear(s))
         }
     }
 

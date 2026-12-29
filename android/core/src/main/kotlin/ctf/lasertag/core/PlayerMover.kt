@@ -25,6 +25,8 @@ data class MoverState(
 class Rules(private val given: Map<String, Any?>) {
     fun get(name: String, default: Double): Double = given.num(name, default)
 
+    val runSpeed = get("run_speed", 7.0)
+    val jumpSpeed = get("jump_speed", 3.0)
     val radius = get("player_radius", 0.5)
     val height = get("player_height", 2.0)
     val fireRate = get("rapid_fire_rate_hz", 10.0)

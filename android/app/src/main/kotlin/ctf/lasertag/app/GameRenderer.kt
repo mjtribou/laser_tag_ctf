@@ -22,6 +22,7 @@ class GameRenderer(
     private val controls: Controls,
     /** Set to watch the match instead of playing in it. */
     private val watch: WatchControls?,
+    private val speaker: Speaker,
     private val show: (HudState, List<PlayerState>, Int) -> Unit,
     private val felt: (Feel) -> Unit,
     private val note: (String) -> Unit,
@@ -110,6 +111,7 @@ class GameRenderer(
     private var last = 0.0
     private var session: Session? = null
     private var game: Match? = null
+    private var song: String? = ""  // none has been chosen yet
     private val tracers = Tracers()
     private val flashes = ArrayList<Pair<Effect, Double>>()  // launches and warps, and when they were
     private val blasts = ArrayList<Pair<Vec, Double>>()  // grenades that went off, and when
@@ -152,6 +154,7 @@ class GameRenderer(
             tracers.clear(); flashes.clear(); blasts.clear(); bearings.clear(); robots.clear()
             hits = 0; wasAlive = false
             arm.hide()
+            speaker.listening?.stop()
         }
         val g = game
         if (g != null && joined?.closed == false) {
@@ -159,7 +162,9 @@ class GameRenderer(
             if (g is Spectator) g.aspect = width.toDouble() / height
             if (g is Game) g.hints = settings.hints
             g.update(now, dt)
-        }
+            speaker.listening?.update(now, g)
+        } else speaker.listening?.stop()
+        Sounds.musicFor(g?.view?.after).let { if (it != song) { song = it; speaker.playMusic(it) } }
         val ready = g?.view != null && textures.size == PictureLoader.COUNT
         if (!ready) {
             glClearColor(0.04f, 0.04f, 0.11f, 1f)

@@ -19,6 +19,8 @@ os.chdir(ROOT)
 from game.arena_features import ArenaFeatures
 from game.hats import choose_hat
 from game.map_gen import load_from_file
+from game.noise import heard, kinds, landing, rolling, wall_between
+from game.noise_finder import NoiseFinder, OwnNoises
 from game.player_movement import PlayerMover
 from game.prediction import Move, MoverState, carry_out
 from game.shooting import shot_chance, shot_direction, spread_degrees, trace
@@ -90,6 +92,103 @@ for path in sorted(Path("configs/maps").glob("*.json")):
         end, who, hit = trace(solid, arena.cube_size, eye, direction, 200.0, places.items(), 0.4, 1.8)
         shots.append({"arena": path.stem, "pid": n, "number": n * 37, "eye": eye, "yaw": yaw, "pitch": pitch, "spread": spread,
                       "chance": chance, "direction": direction, "places": places, "end": end, "who": who, "hit": hit})
+
+
+def listen(rng, solid, points):
+    """Make up the updates of half a minute in which everything happens that makes a noise, and note what is heard."""
+    finder = NoiseFinder(solid, 1.0, points, GAMEPLAY["run_speed"], me=0, team=0)
+    updates, noises = [], []
+    robots = [{"pid": pid, "name": f"n{pid}", "team": pid % 2, "x": 4.0 * pid, "y": 0.0, "z": 0.9, "yaw": 0.0, "pitch": 0.0, "alive": True} for pid in range(5)]
+    going = [[0.0, 0.0, 0.0] for _ in robots]
+    grenades, explosions, beams, tags, news, now, held = [], [], [], [], [], 1000.0, None
+    for i in range(900):
+        dt = rng.choice((0.033, 0.034, 0.05))
+        now += dt
+        for p, v in zip(robots, going):
+            if rng.random() < 0.05:
+                speed, way = rng.choice((0.0, 2.5, 4.5, 7.0)), rng.uniform(0, 6.28)
+                v[0], v[1] = speed * math.cos(way), speed * math.sin(way)
+                p["crouching"] = speed == 2.5 and rng.random() < 0.7
+            if rng.random() < 0.03 and p["z"] <= 0.9:
+                v[2] = rng.choice((5.0, 10.0))
+            v[2] -= 9.81 * dt
+            p["x"], p["y"], p["z"] = p["x"] + v[0] * dt, p["y"] + v[1] * dt, p["z"] + v[2] * dt
+            if p["z"] < 0.9:
+                p["z"], v[2] = 0.9, 0.0
+            if rng.random() < 0.01:
+                p["x"] += 20.0  # through a portal
+            p["reload"] = 1.0 if rng.random() < 0.02 else max(0.0, p.get("reload", 0.0) - dt)
+            if rng.random() < 0.1:
+                start = [p["x"], p["y"], p["z"] + 0.54]
+                end, _, hit = trace(solid, 1.0, start, shot_direction(rng.uniform(-3, 3), rng.uniform(-0.3, 0.3), 0.0, (0.0, 0.0)), 200.0, (), 0.4, 1.8)
+                if rng.random() < 0.3:
+                    end, hit = (robots[0]["x"], robots[0]["y"] - 0.4, robots[0]["z"]), True
+                beams.append(dict(zip(("sx", "sy", "sz", "ex", "ey", "ez"), (*start, *end)), t=now - 0.01 * rng.random(), owner=p["pid"], team=p["team"], hit=hit))
+        beams = [b for b in beams if now - b["t"] < 0.12]
+        effects = [{"kind": rng.choice(("launch", "portal", "unknown")), "x": rng.uniform(-9, 9), "y": 1.0, "z": 0.0}] if rng.random() < 0.05 else []
+        if effects and rng.random() < 0.5:
+            finder.already(effects[0]["kind"], (effects[0]["x"], 2.0, 1.0))
+            effects[0]["own"] = True
+        if rng.random() < 0.02:
+            grenades.append({"id": i, "team": 0, "x": 0.0, "y": 0.0, "z": 2.0, "v": [rng.uniform(-9, 9), rng.uniform(-9, 9), 4.0], "until": now + 2.0})
+        for g in grenades:
+            g["v"][2] -= 9.81 * dt
+            for axis, k in zip("xyz", range(3)):
+                g[axis] += g["v"][k] * dt
+            if g["z"] < 0.2:
+                g["z"], g["v"] = 0.2, [0.7 * g["v"][0], 0.7 * g["v"][1], 0.6 * abs(g["v"][2])]
+        explosions += [{**{k: g[k] for k in ("id", "x", "y", "z")}, "until": now + 0.5} for g in grenades if g["until"] <= now]
+        grenades, explosions = [g for g in grenades if g["until"] > now], [e for e in explosions if e["until"] > now]
+        if rng.random() < 0.03:
+            victim, attacker = rng.randrange(5), rng.randrange(5)
+            tags.append({"t": now, "attacker": attacker, "victim": victim, "cause": "beam", "attacker_name": "a", "victim_name": "b"})
+        if rng.random() < 0.05:
+            event = rng.choice(("pickup", "drop", "capture", "round_start", "round_win", "round_draw", "match_start", "capturing", "flag_back"))
+            news.append({"t": now, "event": event, "actor": rng.randrange(5), "team": rng.randrange(2)})
+        tags, news = [e for e in tags if now - e["t"] < 4.0], [e for e in news if now - e["t"] < 4.0]
+        clock = 20.0 - (now - 1000.0) % 20.0
+        held = None if rng.random() < 0.01 else (held + dt if held is not None and held < 5.0 else 0.0 if rng.random() < 0.02 else None)
+        rounds = {"phase": "live" if clock < 17.0 else "ready", "seconds": clock if clock < 17.0 else clock - 17.0, "round": 1, "wins": {"0": 0, "1": 0}, "alive": {"0": 1, "1": 1}, "to_win": 5,
+                  "capture": None if held is None else {"team": 1, "seconds": 5.0 - held, "of": 5.0, "point": 1}, "result": None}
+        update = json.loads(json.dumps({
+            "time": now, "players": robots, "beams": beams, "effects": effects, "grenades": grenades, "explosions": explosions,
+            "killfeed": tags, "messages": news, "rounds": rounds if i > 100 else None}))
+        updates.append(update)
+        noises.append({"noises": finder.hear(update), "motors": {pid: m[1] for pid, m in finder.motors.items()}})
+    return {"points": points, "updates": updates, "heard": noises}
+
+
+def do_it_yourself(rng):
+    """Move about, and note what you hear of it yourself."""
+    own, steps, noises = OwnNoises(7.0, 5.0), [], []
+    at, speed = [0.0, 0.0, 0.9], [0.0, 0.0, 0.0]
+    for _ in range(600):
+        speed[2] -= 9.81 / 60
+        if at[2] <= 0.9:
+            speed[2] = rng.choice((0.0, 0.0, 0.0, 5.0, 10.0))
+        speed[0] = rng.uniform(0, 7)
+        at = [a + v / 60 for a, v in zip(at, speed)]
+        at[2] = max(0.9, at[2])
+        if rng.random() < 0.02:
+            at[1] += 15.0
+        steps.append([*at, *speed, rng.random() < 0.5])
+        noises.append({"noises": own.move(tuple(at), tuple(speed), steps[-1][6]), "motor": own.motor})
+    return {"steps": steps, "heard": noises}
+
+
+here = load_from_file("configs/maps/crossroads.json")
+solid = set(cells_of(here))
+left = []
+for _ in range(400):
+    a, b = ([rng.uniform(-30, 30), rng.uniform(-20, 20), rng.uniform(1.0, 6.0)] for _ in range(2))
+    kind, much = rng.choice(sorted(kinds())), round(rng.uniform(0.01, 1.0), 3)
+    wall = wall_between(solid, 1.0, tuple(a), tuple(b))
+    left.append({"from": a, "to": b, "kind": kind, "much": much, "wall": wall, "heard": heard(kind, math.dist(a, b), wall, much)})
+save("noise", {
+    "left": left, "rolling": [[v, c, rolling(v, 7.0, c)] for v in (0.0, 0.2, 1.0, 2.5, 4.5, 7.0, 9.0) for c in (False, True)],
+    "landing": [[v, landing(v)] for v in (1.0, 2.5, 5.0, 11.0, 30.0)],
+    "match": listen(rng, solid, here.capture_points), "own": do_it_yourself(rng),
+})
 
 save("arenas", arenas)
 save("runs", {"every": EVERY, "gameplay": GAMEPLAY, "runs": runs})

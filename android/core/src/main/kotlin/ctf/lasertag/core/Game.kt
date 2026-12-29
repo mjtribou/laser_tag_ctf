@@ -9,6 +9,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 const val FLAG_CARRY_HEIGHT = 0.8
+private const val OWN_HIT = 10.0  // metres
 
 /** Which way you were looking at some [time], by the clock of [seconds]. Angles are in degrees. */
 class Aim(val yaw: Double, val pitch: Double, val time: Double)
@@ -126,8 +127,11 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
     var arenaSeemsWrong = false
         private set
 
+    private val ownNoises = OwnNoises(rules.runSpeed, rules.jumpSpeed)
+    override val ownMotor get() = ownNoises.motor
+
     override fun update(now: Double, dt: Double) {
-        shots.clear(); explosions.clear(); effects.clear()
+        shots.clear(); explosions.clear(); effects.clear(); noises.clear()
         receive()
         timeline.advance(now, dt)
         watchConnection(now, dt, predictor.waitingFor)
@@ -145,6 +149,7 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
         if (jump && moves.isEmpty() && predictor.active) controls.pressAgain()
 
         findMe(dt)
+        hearYourself(crouch)
         val state = view.after.player(pid) ?: newest.player(pid) ?: return
         if (newest.rounds != null) for (tap in taps) watching.next(now, state, view.after.players)
         watching.update(now, state, view.after.players, firing && newest.rounds != null)
@@ -248,6 +253,17 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
         alive = shown.state.alive
     }
 
+    /** Your own noises come at once, and are left out when the server tells of them. */
+    private fun hearYourself(crouch: Boolean) {
+        val at = me
+        if (at == null || !predictor.active) return ownNoises.stop()
+        for (n in ownNoises.move(at, predictor.velocity(), crouch)) {
+            // Coming out of a portal, the other end is already far away.
+            noises.add(if ((n.at!! - at).length() < 1.0) n.copy(pid = pid) else n)
+            if (n.kind != "landing") finder.already(n.kind, n.at)
+        }
+    }
+
     // ---------- Shooting ----------
     private fun fire(
         now: Double, dt: Double, firing: Boolean, taps: List<Aim>, strafe: Double, forward: Double, crouch: Boolean,
@@ -283,9 +299,18 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
         val direction = Shooting.direction(Math.toRadians(aimYaw), Math.toRadians(aimPitch), spread, Shooting.chance(pid, lastShot))
         val trace = trace(eye()!!, direction, shown?.view ?: view)
         shots.add(Shot(team, pid, null, trace.end, trace.hit, 0.0))
+        noises.add(Noise("shot", eye(), 1.0, pid))
+        if (trace.hit) {
+            // However far away a robot is, you hear that you hit it.
+            val far = if (trace.who != null) min(OWN_HIT, (trace.end - eye()!!).length()) else null
+            noises.add(finder.struck(eye()!!, if (far != null) eye()!! + direction * far else trace.end, trace.who))
+        }
         recoil = Shooting.recoilAfterShot(rules, recoil)
         lastFired = now
-        if (--ammo == 0) reloadUntil = now + rules.reloadSeconds
+        if (--ammo == 0) {
+            reloadUntil = now + rules.reloadSeconds
+            noises.add(Noise("reload", eye(), 1.0, pid))
+        }
         return true
     }
 
@@ -325,6 +350,8 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
         grenadeSince = null
         // Even a tap throws it a little way.
         data["grenade"] = max(0.15, now - (since ?: return false))
+        noises.add(Noise("throw", eye(), 1.0, pid))
+        finder.already("throw", eye()!!)
         return true
     }
 
