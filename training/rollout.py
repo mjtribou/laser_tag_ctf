@@ -13,6 +13,7 @@ from game.commander.policy import PolicyCommander, command, layout_of, load
 from game.commander.spot_features import SpotView
 from game.constants import TEAM_BLUE, TEAM_RED
 
+from .drills import Watcher
 from .maps import pack_maps
 from .match import Match, Result, Setup
 from .plan import KINDS
@@ -78,6 +79,7 @@ class Played:
     habits: Dict[int, Dict[str, float]]
     decisions: Dict[int, int]
     traces: Dict[int, Trace]
+    moments: List[Dict[str, Any]] = field(default_factory=list)  # to begin drills from
 
 
 _LOADED: Dict[str, Any] = {}
@@ -133,7 +135,8 @@ def play(game: Game) -> Played:
             trace.may_keep.append(np.array([before[pid] is not None for pid in view.pids]))
 
     desk.watchers.append(note)
-    result = match.run()
+    watcher = Watcher(match) if kind == "rounds" and not game.setup.drill else None
+    result = match.run(watcher.look if watcher else None)
     for team, trace in traces.items():
         # How a round begins is not the doing of whoever gave the last orders of the one before.
         same = [a == b for a, b in zip(trace.rounds, trace.rounds[1:])]
@@ -144,7 +147,7 @@ def play(game: Game) -> Played:
         trace.style = np.array([style.reward(h, span) if style else 0.0 for h, span in zip(styled[team], spans)], np.float32)
     means = {t: {h: round(float(np.mean([s[h] for s in styled[t]])), 3) if styled[t] else 0.0 for h in HABITS} for t in SIDES}
     result.seconds = round(result.seconds, 2)
-    return Played(game, result, means, {t: len(stood[t]) for t in SIDES}, traces)
+    return Played(game, result, means, {t: len(stood[t]) for t in SIDES}, traces, watcher.moments if watcher else [])
 
 
 def _record(commander, trace: Trace) -> None:

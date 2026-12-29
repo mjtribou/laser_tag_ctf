@@ -137,6 +137,11 @@ class Lookout:
         return len(noticed)
 
 
+def remember(team: int, seen: Dict[int, Tuple[Tuple[float, float, float], float]]) -> None:
+    """Have a team know where and when it last saw enemies, to go on from a moment in another match."""
+    _ENEMY_MEMORY[team].update(seen)
+
+
 def sightings(team: int) -> Dict[int, Tuple[Tuple[float, float, float], float]]:
     """Return where and when a team last saw each enemy it still remembers."""
     return _ENEMY_MEMORY.get(team, {})
