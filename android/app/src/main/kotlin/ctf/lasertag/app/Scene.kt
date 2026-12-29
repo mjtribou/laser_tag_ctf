@@ -18,7 +18,7 @@ import kotlin.math.hypot
 import kotlin.math.sin
 
 /** Everything about an arena that can be worked out before joining, away from the graphics thread. */
-class Scene(val arena: Arena, look: Look, theme: Theme) {
+class Scene(val arena: Arena, look: Look, val theme: Theme) {
     val blocks = BlockMesh(arena.blocks, look.blocks)
     val trim = Trim.build(arena, theme)
     val beacons = GlowMesh()
@@ -51,9 +51,12 @@ class Scene(val arena: Arena, look: Look, theme: Theme) {
 }
 
 /** An arena on the graphics chip. */
-class SceneShapes(val scene: Scene, theme: Theme, shadowProgram: Program, shadowSize: Int) {
+class SceneShapes(val scene: Scene, shadowProgram: Program, shadowSize: Int) {
     private val array = newVertexArray()
     private val buffers: IntArray
+    private val theme = scene.theme
+    val sky: GlowShapes
+    val stars: GlowShapes
     val trim = GlowShapes(scene.trim)
     val beacons = GlowShapes(scene.beacons)
     val rings = GlowShapes(scene.rings)
@@ -76,6 +79,21 @@ class SceneShapes(val scene: Scene, theme: Theme, shadowProgram: Program, shadow
         glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, true, BlockMesh.STRIDE, 12)
         buffers = intArrayOf(corners, newBuffer(GL_ELEMENT_ARRAY_BUFFER, 4 * mesh.indices.limit(), mesh.indices))
         glBindVertexArray(0)
+
+        fun overhead(around: Double, up: Double) = Vec(cos(up) * cos(around), cos(up) * sin(around), sin(up)) * 100.0
+        val dome = GlowMesh(); val points = GlowMesh()
+        val bands = listOf(Triple(-1.57 to 0.0, theme.skyBelow, theme.skyHorizon), Triple(0.0 to 0.3, theme.skyHorizon, theme.skyMiddle), Triple(0.3 to 1.57, theme.skyMiddle, theme.skyTop))
+        for (i in 0 until 32) {
+            val a = 2 * PI * i / 32; val b = 2 * PI * (i + 1) / 32
+            for ((range, low, high) in bands) dome.quad(listOf(overhead(a, range.first), overhead(b, range.first), overhead(b, range.second), overhead(a, range.second)), listOf(low, low, high, high))
+        }
+        val random = java.util.Random(1)
+        repeat(theme.stars) {
+            val shine = (0.15 + 0.85 * random.nextDouble()).let { (it * it).toFloat() }
+            points.point(overhead(2 * PI * random.nextDouble(), kotlin.math.asin(0.12 + 0.88 * random.nextDouble())), floatArrayOf(shine, shine, shine))
+        }
+        sky = GlowShapes(dome)
+        stars = GlowShapes(points)
 
         // Nothing solid ever moves, so the shadows are only drawn once.
         val radius = 0.5 * hypot(scene.arena.sizeX, scene.arena.sizeY) + 5.0
@@ -128,15 +146,22 @@ class SceneShapes(val scene: Scene, theme: Theme, shadowProgram: Program, shadow
         glDeleteVertexArrays(1, intArrayOf(array), 0)
         glDeleteBuffers(2, buffers, 0)
         glDeleteTextures(1, intArrayOf(shadow), 0)
-        trim.delete(); beacons.delete(); rings.delete()
+        sky.delete(); stars.delete(); trim.delete(); beacons.delete(); rings.delete()
         letters.forEach { it.second.delete() }
     }
 }
 
-/** Shapes that are used again and again: a ring, a column of light, a box, a dark spot, and the sky. */
-class Stencils(theme: Theme) {
+/** Shapes that are used again and again: a ring, a column of light, a ball, a soft light and a dark spot. */
+class Stencils {
     val ring = GlowShapes(GlowMesh().apply { ring(Vec.ZERO, 0.7, 1.0, WHITE, 24) })
-    val box = GlowShapes(GlowMesh().apply { box(Vec(-0.5, -0.5, -0.5), Vec(0.5, 0.5, 0.5), WHITE) })
+    /** A flat round light that fades towards its edge. */
+    val light = GlowShapes(GlowMesh().apply {
+        fun at(ring: Int, i: Int) = Vec(ring / 8.0 * cos(2 * PI * i / 24), ring / 8.0 * sin(2 * PI * i / 24), 0.0)
+        fun shine(ring: Int) = (ring / 8f).let { WHITE + (1 - it) * (1 - it) * (1 + 0.6f * it) }
+        for (ring in 0 until 8) for (i in 0 until 24) quad(
+            listOf(at(ring, i), at(ring + 1, i), at(ring + 1, i + 1), at(ring, i + 1)), listOf(shine(ring), shine(ring + 1), shine(ring + 1), shine(ring)),
+        )
+    })
     val swirl = GlowShapes(GlowMesh().apply {
         val layers = 10; val sides = 24
         for (i in 0 until sides) for (j in 0 until layers) {
@@ -161,25 +186,5 @@ class Stencils(theme: Theme) {
             quad(listOf(Vec.ZERO, at(i), at(i + 1), at(i + 2)), listOf(dark, none, none, none))
         }
     })
-    val sky: GlowShapes
-    val stars: GlowShapes
-
-    init {
-        fun at(around: Double, up: Double) = Vec(cos(up) * cos(around), cos(up) * sin(around), sin(up)) * 100.0
-        val dome = GlowMesh(); val points = GlowMesh()
-        val bands = listOf(Triple(-1.57 to 0.0, theme.skyBelow, theme.skyHorizon), Triple(0.0 to 0.3, theme.skyHorizon, theme.skyMiddle), Triple(0.3 to 1.57, theme.skyMiddle, theme.skyTop))
-        for (i in 0 until 32) {
-            val a = 2 * PI * i / 32; val b = 2 * PI * (i + 1) / 32
-            for ((range, low, high) in bands) dome.quad(listOf(at(a, range.first), at(b, range.first), at(b, range.second), at(a, range.second)), listOf(low, low, high, high))
-        }
-        val random = java.util.Random(1)
-        repeat(theme.stars) {
-            val shine = (0.15 + 0.85 * random.nextDouble()).let { (it * it).toFloat() }
-            points.point(at(2 * PI * random.nextDouble(), kotlin.math.asin(0.12 + 0.88 * random.nextDouble())), floatArrayOf(shine, shine, shine))
-        }
-        sky = GlowShapes(dome)
-        stars = GlowShapes(points)
-    }
-
     private companion object { val WHITE = floatArrayOf(1f, 1f, 1f) }
 }

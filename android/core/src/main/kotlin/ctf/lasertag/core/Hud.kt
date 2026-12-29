@@ -9,6 +9,8 @@ data class Bit(val text: String, val team: Int? = null)
 data class HudState(
     val team: Int = RED,
     val score: List<Int> = listOf(0, 0),
+    /** Who commands each team, or null if nobody does. */
+    val commanders: List<String?> = listOf(null, null),
     val timer: String = "",
     val hurry: Boolean = false,
     val below: List<Bit> = emptyList(),

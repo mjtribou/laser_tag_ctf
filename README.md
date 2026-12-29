@@ -111,6 +111,8 @@ Every player gets a hat in their team's colours: `ballcap`, `top_hat`, `headband
 
 Both take a `type` and a `skin`, and `any` leaves the choice to the game. Shapes and skins are made by `tools/make_hat_textures.py`; run it again after editing (it takes about 20 seconds).
 
+The grenade's shape and paint come from `tools/make_grenade.py`. `render/grenades.py` gives it its light.
+
 ### Sounds
 You hear where things happen, best with headphones: to your left or right, in front or behind (duller), near or far, and behind a wall (much duller and quieter). Motors give away how fast someone moves. Running carries about 30 m, walking 15 m, and crouching next to nothing.
 

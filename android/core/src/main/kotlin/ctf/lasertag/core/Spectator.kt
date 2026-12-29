@@ -77,6 +77,7 @@ class Spectator(session: Session, private val controls: Controls, private val wa
         for (shot in shots) shot.owner?.let { director.shot(now, it) }
         choose(now, s, first)
         look(now, dt)
+        followOther(followed, now, dt)
     }
 
     private fun choose(now: Double, s: Snapshot, first: Boolean) {
@@ -127,6 +128,6 @@ class Spectator(session: Session, private val controls: Controls, private val wa
                 },
             )
         }
-        return matchHud(now, s, NEUTRAL).copy(alive = false, watching = plate)
+        return matchHud(now, s, NEUTRAL).copy(alive = false, watching = plate, orders = guide.line(now))
     }
 }

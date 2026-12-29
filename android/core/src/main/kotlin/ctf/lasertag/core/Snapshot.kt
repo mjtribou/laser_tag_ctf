@@ -75,6 +75,10 @@ class Snapshot(
     val you: OwnState?,
     /** What the commander would have you do, if there is one. */
     val hint: Hint? = null,
+    /** The same for those whom you may watch, by their number. */
+    val hints: Map<Int, Hint> = emptyMap(),
+    /** Who commands each team, or null if nobody does. */
+    val commanders: List<String?> = listOf(null, null),
 ) {
     private val byPid = players.associateBy { it.pid }
     fun player(pid: Int?): PlayerState? = byPid[pid]
@@ -108,6 +112,10 @@ class Snapshot(
             rounds = m["rounds"].asMap().takeIf { it.isNotEmpty() }?.let(::rounds),
             you = m["you"].asMap().takeIf { it.isNotEmpty() }?.let(::own),
             hint = m["hint"].asMap().takeIf { it.isNotEmpty() }?.let(Hint::parse),
+            hints = m["hints"].asMap().entries.mapNotNull { (who, hint) ->
+                Hint.parse(hint.asMap())?.let { (who.toIntOrNull() ?: return@mapNotNull null) to it }
+            }.toMap(),
+            commanders = m["commanders"].asMap().let { c -> listOf(RED, BLUE).map { (c[it.toString()] as? String)?.trim()?.take(20)?.ifEmpty { null } } },
         )
 
         private fun Map<String, Any?>.xyz() = Vec(num("x"), num("y"), num("z"))

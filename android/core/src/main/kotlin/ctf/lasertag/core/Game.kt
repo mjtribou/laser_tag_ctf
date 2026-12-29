@@ -79,9 +79,6 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
     private val mover = PlayerMover(arena.blocks, rules)
     val predictor = Predictor(mover, ArenaFeatures(arena, mover.height))
     val watching = Watching()
-    /** The commander's hints, and whether you want them. */
-    val guide = Guide()
-    var hints = true
 
     var yaw = 0.0
         private set
@@ -195,12 +192,8 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
     }
 
     private fun followHints(now: Double, dt: Double) {
-        val newest = timeline.latest!!
-        val at = me
-        // Not a moment longer than you are in the round.
-        if (!hints || !alive || at == null || newest.matchOver || newest.player(pid)?.alive != true) { guide.stop(); return }
-        guide.hear(newest.hint, newest.time - timeline.serverTime(0.0), now)
-        guide.update(dt, at, 0.5 * rules.height)
+        // Not a moment longer than you are in the round. After that, those of whom you watch.
+        if (alive) follow(timeline.latest!!.hint, pid, me, now, dt) else followOther(watching.pid, now, dt)
     }
 
     /** Remembers when you were pulled back, to tell the server for its log. */

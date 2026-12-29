@@ -30,7 +30,6 @@ class GameRenderer(
     enum class Feel { TAGGED_SOMEONE, HURT, OUT }
 
     private val look = Look(text("configs/defaults.json"))
-    private val theme = Theme.load(text("configs/themes.json"), look.theme)
     val usualRules get() = look.gameplay
     private val scenes = ConcurrentHashMap<Arena, Scene>()
     @Volatile var client: GameClient? = null
@@ -38,14 +37,16 @@ class GameRenderer(
     private fun text(name: String) = assets.open(name).use { it.readBytes().toString(Charsets.UTF_8) }
 
     /** Reads an arena and works out its shapes. Takes a moment, so not for the graphics thread. */
-    fun loadArena(name: String): Arena? {
-        val file = "$name.json"
+    fun loadArena(playing: Playing): Arena? {
+        val name = playing.arena; val file = "$name.json"
         if (file !in (assets.list("configs/maps") ?: emptyArray())) return null
         val arena = Arena.parse(text("configs/maps/$file"), name)
         scenes.clear()
-        scenes[arena] = Scene(arena, look, theme)
+        scenes[arena] = Scene(arena, look, light(playing.light))
         return arena
     }
+
+    private fun light(name: String?) = Theme.load(text("configs/themes.json"), name ?: look.theme)
 
     // ---------- Made anew whenever the graphics chip forgets everything ----------
     private lateinit var blockProgram: Program
@@ -57,6 +58,7 @@ class GameRenderer(
     private lateinit var robot: ModelShapes
     private lateinit var hats: ModelShapes
     private lateinit var flag: ModelShapes
+    private lateinit var grenade: ModelShapes
     private lateinit var arm: Arm
     private lateinit var flagSkin: Skin
     private lateinit var lights: GlowShapes
@@ -74,9 +76,9 @@ class GameRenderer(
         glowProgram = Program(GLOW_VERTEX, GLOW_FRAGMENT)
         signProgram = Program(SIGN_VERTEX, SIGN_FRAGMENT)
         shadowProgram = Program(SHADOW_VERTEX, SHADOW_FRAGMENT)
-        stencils = Stencils(theme)
+        stencils = Stencils()
         fun model(name: String) = ModelShapes(Model(assets.open("models/$name.glb").use { it.readBytes() }))
-        robot = model("robot_textured"); hats = model("hats"); flag = model("flag")
+        robot = model("robot_textured"); hats = model("hats"); flag = model("flag"); grenade = model("grenade")
         robotMiddle = robot.model.heights().let { (it.first + it.second) / 2 }
         arm = Arm(robot.model)
         flagSkin = Skin(plainTexture(255, 255, 255, 255), plainTexture(128, 128, 150, 0), plainTexture(150, 0, 0, 0))
@@ -113,6 +115,7 @@ class GameRenderer(
     private var game: Match? = null
     private var song: String? = ""  // none has been chosen yet
     private val tracers = Tracers()
+    private val grenades = Grenades()
     private val flashes = ArrayList<Pair<Effect, Double>>()  // launches and warps, and when they were
     private val blasts = ArrayList<Pair<Vec, Double>>()  // grenades that went off, and when
     private class Bearing(var heading: Double, var seen: Double)
@@ -152,7 +155,7 @@ class GameRenderer(
         if (joined !== session) {
             session = joined
             game = joined?.let { if (watch != null) Spectator(it, controls, watch) else Game(it, controls) }
-            tracers.clear(); flashes.clear(); blasts.clear(); bearings.clear(); robots.clear()
+            tracers.clear(); grenades.clear(); flashes.clear(); blasts.clear(); bearings.clear(); robots.clear()
             hits = 0; hurt = 0; wasAlive = false
             arm.hide()
             speaker.listening?.stop()
@@ -161,7 +164,7 @@ class GameRenderer(
         if (g != null && joined?.closed == false) {
             controls.turn(padTurnYaw * dt, padTurnPitch * dt)
             if (g is Spectator) g.aspect = width.toDouble() / height
-            if (g is Game) g.hints = settings.hints
+            g.hints = settings.hints
             g.update(now, dt)
             speaker.listening?.update(now, g)
         } else speaker.listening?.stop()
@@ -200,7 +203,7 @@ class GameRenderer(
         val scene = sceneShapes?.takeIf { it.scene.arena === g.arena } ?: run {
             sceneShapes?.delete()
             val most = IntArray(1).also { glGetIntegerv(GL_MAX_TEXTURE_SIZE, it, 0) }[0]
-            SceneShapes(scenes[g.arena] ?: Scene(g.arena, look, theme), theme, shadowProgram, minOf(most, if (settings.quality == 0) 2048 else 4096))
+            SceneShapes(scenes[g.arena] ?: Scene(g.arena, look, light(null)), shadowProgram, minOf(most, if (settings.quality == 0) 2048 else 4096))
                 .also { sceneShapes = it }
         }
         val from = g.camera ?: return
@@ -221,23 +224,23 @@ class GameRenderer(
         if (g is Game && g.alive) arm.update(dt, eye, g.yaw, g.pitch, g.predictor.velocity()) else arm.hide()
         startEffects(g, now, eye)
         tracers.update(dt, eye, right, up)
+        grenades.update(now, dt, g.view!!, g.arena.blocks, g.rules.get("grenade_fuse", 3.0))
+        grenades.trails(tracers.mesh, now, eye) { vivid(color(it)) }
 
         glBindFramebuffer(GL_FRAMEBUFFER, 0)
         glViewport(0, 0, width, height)
         glDepthMask(true)
         glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
-        drawSky(from)
+        drawSky(from, scene)
         glEnable(GL_DEPTH_TEST)
         glDepthFunc(GL_LEQUAL)
         glDisable(GL_BLEND)
         drawBlocks(scene, camera, eye)
         drawModels(scene, g, camera, eye)
-        drawLights(scene, g, camera, eye, now)
+        drawLights(scene, g, camera, eye, right, up, now)
         if (above != null) drawMarks(g, camera, above, right, up, now) else drawSigns(scene, g, camera, eye, right, up)
-        if (g is Game) {
-            if (g.guide.marked) drawHint(g.guide, camera, from, now, dt, aspect)
-            drawCrosshair(g, now, aspect, fov)
-        }
+        if (above == null && g.guide.marked) drawHint(g.guide, camera, from, now, dt, aspect)
+        if (g is Game) drawCrosshair(g, now, aspect, fov)
     }
 
     // ---------- Working out where things are ----------
@@ -294,6 +297,7 @@ class GameRenderer(
         program.matrix("uShadowCamera", scene.shadowCamera)
         program.set("uGap", scene.shadowGap)
         program.set("uEye", eye.x.toFloat(), eye.y.toFloat(), eye.z.toFloat())
+        val theme = scene.scene.theme
         val two = theme.lights.take(2)
         program.vectors("uLightFrom", FloatArray(6) { i -> two.getOrNull(i / 3)?.from?.let { f -> (listOf(f.x, f.y, f.z)[i % 3] / f.length()).toFloat() } ?: 0f })
         program.vectors("uLightColor", FloatArray(6) { i -> two.getOrNull(i / 3)?.color?.get(i % 3) ?: 0f })
@@ -309,7 +313,7 @@ class GameRenderer(
         glowProgram.set("uTint", tint[0], tint[1], tint[2], alpha)
     }
 
-    private fun drawSky(from: Camera) {
+    private fun drawSky(from: Camera, scene: SceneShapes) {
         glDisable(GL_DEPTH_TEST)
         glDisable(GL_CULL_FACE)
         glDisable(GL_BLEND)
@@ -318,8 +322,8 @@ class GameRenderer(
         glowProgram.use()
         glowProgram.set("uPoint", max(2f, height / 400f))
         glow(turned)
-        stencils.sky.draw()
-        stencils.stars.draw(GL_POINTS)
+        scene.sky.draw()
+        scene.stars.draw(GL_POINTS)
         glDepthMask(true)
     }
 
@@ -358,6 +362,7 @@ class GameRenderer(
         light(modelProgram, scene, camera, eye)
         modelProgram.set("uBase", 0); modelProgram.set("uDetail", 1); modelProgram.set("uGlow", 2)
         modelProgram.set("uAlpha", 1f)
+        modelProgram.set("uShine", 1f)
         modelProgram.set("uFlash", 0f)
         val frustum = Mat4.Frustum(camera)
         val body = Vec(1.2, 1.2, 1.6)
@@ -374,6 +379,13 @@ class GameRenderer(
             wear(hatSkin, color(p.state.team))
             hats.draw(modelProgram, hat, Mat4.times(robots[p.state.pid]!![hatPlace], hats.model.nodes[hat].local), wires = !p.state.alive)
         }
+        val grenadeSkin = skin("grenade")
+        for (one in grenades.all) {
+            wear(grenadeSkin, color(one.team))
+            modelProgram.set("uShine", (0.35 + 2.2 * one.shine + 2.0 * one.ending).toFloat())
+            grenade.draw(modelProgram, grenade.model.pose(Mat4.times(Mat4.move(one.at), one.turn)))
+        }
+        modelProgram.set("uShine", 1f)
         if (g.alive) {
             wear(robotSkin, color((g as Game).team))
             modelProgram.set("uFlash", 1.5f * arm.glare)
@@ -411,16 +423,8 @@ class GameRenderer(
         }
     }
 
-    private fun drawLights(scene: SceneShapes, g: Match, camera: FloatArray, eye: Vec, now: Double) {
+    private fun drawLights(scene: SceneShapes, g: Match, camera: FloatArray, eye: Vec, right: Vec, up: Vec, now: Double) {
         glowProgram.use()
-        val view = g.view!!
-        for (after in view.after.grenades) {
-            val before = view.before.grenades.firstOrNull { it.id == after.id } ?: after
-            val at = before.at.mix(after.at, view.share)
-            val beat = if ((now * 8).toInt() % 2 == 0) 1f else 0.45f
-            glow(Mat4.times(camera, Mat4.times(Mat4.move(at), Mat4.scale(0.36f))), vivid(color(after.team)).map { it * beat }.toFloatArray())
-            stencils.box.draw()
-        }
         glEnable(GL_BLEND)
         glDepthMask(false)
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
@@ -458,11 +462,34 @@ class GameRenderer(
             glow(Mat4.times(camera, Mat4.times(Mat4.move(at), Mat4.scale((0.22 * reach * (0.4 + 0.6 * left)).toFloat()))), FLASH, (0.9 * left).toFloat())
             stencils.ball.draw()
         }
+        for (one in grenades.all) drawGrenadeLight(one, camera, eye, right, up)
         lights.fill(tracers.mesh)
         glow(camera)
         lights.draw()
         glDepthMask(true)
         glDisable(GL_BLEND)
+    }
+
+    /** As render/grenades.py: a halo that beats, and a pool of light on the floor. */
+    private fun drawGrenadeLight(one: Grenades.Flying, camera: FloatArray, eye: Vec, right: Vec, up: Vec) {
+        val tint = vivid(color(one.team)); val toward = eye - one.at; val away = toward.length()
+        fun spot(at: Vec, x: Vec, y: Vec, size: Double, tint: FloatArray, alpha: Double) {
+            val place = Mat4.identity()
+            for ((i, v) in listOf(x, y).withIndex()) { place[4 * i] = (v.x * size).toFloat(); place[4 * i + 1] = (v.y * size).toFloat(); place[4 * i + 2] = (v.z * size).toFloat() }
+            place[12] = at.x.toFloat(); place[13] = at.y.toFloat(); place[14] = at.z.toFloat()
+            glow(Mat4.times(camera, place), tint, alpha.toFloat())
+            stencils.light.draw()
+        }
+        val near = one.near
+        if (near > 0.0) spot(
+            one.at + Vec(0.0, 0.0, 0.03 - one.drop!!), Vec(1.0, 0.0, 0.0), Vec(0.0, 1.0, 0.0),
+            1.7 * (0.8 + 0.2 * one.shine + 0.6 * (1 - near)), tint, 0.55 * one.shine * near * near,
+        )
+        // Far away it is drawn wider, to be seen. A halo would end in a hard line where it meets the floor, so there the pool takes over.
+        val far = max(1.0, away / 14.0)
+        val at = one.at + toward * (minOf(0.3 * (1 - one.clear), 0.5 * away) / max(away, 1e-6))
+        spot(at, right, up, 0.62 * far * (0.6 + 0.4 * one.clear) * (0.75 + 0.35 * one.shine + 0.7 * one.ending), tint, 0.75 * (0.35 + 0.65 * one.clear) * one.shine)
+        spot(at, right, up, 0.27 * far * (0.8 + 0.3 * one.shine + (0.2 + 0.6 * one.clear) * one.ending), WHITE, (0.12 + 0.4 * one.ending) * one.shine)
     }
 
     /** Draws a soft dark spot on the floor under a player, which shows how high they are. */

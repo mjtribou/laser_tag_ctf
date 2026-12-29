@@ -156,7 +156,7 @@ class TapTest {
     private fun join() {
         serve()
         val flat = """{"bounds": [40, 40], "red_base": [0, -15, 0], "blue_base": [0, 15, 0], "blocks": [{"pos": [0, 0, -0.5], "size": [40, 40, 1]}]}"""
-        client = GameClient("127.0.0.1", server.localPort, Visit("me")) { Arena.parse(flat, it) }
+        client = GameClient("127.0.0.1", server.localPort, Visit("me")) { Arena.parse(flat, it.arena) }
         client.start()
         val end = seconds() + 15
         while (client.session == null && seconds() < end) Thread.sleep(5)

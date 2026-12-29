@@ -164,7 +164,7 @@ class LinkTest {
 
     private fun play(server: Server, watch: Boolean, length: Double, each: (Match, Double) -> Unit): List<String> {
         val notes = CopyOnWriteArrayList<String>()
-        val client = GameClient("127.0.0.1", server.socket.localPort, Visit("me", watch, note = { notes.add(it) })) { Arena.parse(game.resolve("configs/maps/$it.json").readText(), it) }
+        val client = GameClient("127.0.0.1", server.socket.localPort, Visit("me", watch, note = { notes.add(it) })) { Arena.parse(game.resolve("configs/maps/${it.arena}.json").readText(), it.arena) }
         client.start()
         var match: Match? = null; val begun = seconds()
         while (seconds() < begun + length) {

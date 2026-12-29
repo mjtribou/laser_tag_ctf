@@ -44,12 +44,16 @@ internal fun connect(host: String, port: Int, patience: Int = CONNECT_TIMEOUT): 
     }
 }
 
-/** Asks a server which arena it is playing. */
-fun askForArena(host: String, port: Int): String? = connect(host, port).use { socket ->
+/** What a server is playing: the arena, and the name of its lighting, which older servers do not give. */
+data class Playing(val arena: String, val light: String? = null)
+
+/** Asks a server what it is playing. */
+fun askForArena(host: String, port: Int): Playing? = connect(host, port).use { socket ->
     socket.getOutputStream().write("{\"type\": \"info\"}\n".toByteArray())
-    val name = Json.parseObject(PackedLines(socket.getInputStream()).readLine() ?: "{}")["map"] as? String
-    // The name comes from another computer, so only accept a plain one.
-    name?.takeIf { Regex("[\\w-]+").matches(it) }
+    val about = Json.parseObject(PackedLines(socket.getInputStream()).readLine() ?: "{}")
+    // The names come from another computer, so only accept plain ones.
+    fun name(key: String) = (about[key] as? String)?.takeIf { Regex("[\\w-]+").matches(it) }
+    name("map")?.let { Playing(it, name("theme")) }
 }
 
 /** How to join a server: under which name, and whether to [watch] only, which takes no place in a team. */
@@ -173,19 +177,19 @@ sealed class Status {
 /**
  * Joins a server and stays on it, joining again if the connection is lost.
  *
- * [loadArena] returns an arena by name, or null if this app does not have it. It is called on
+ * [loadArena] returns an arena to play in, or null if this app does not have it. It is called on
  * the network's own thread, before joining, so it may take its time.
  */
 class GameClient(
     private val host: String, private val port: Int, private val visit: Visit,
-    private val loadArena: (String) -> Arena?,
+    private val loadArena: (Playing) -> Arena?,
 ) {
     @Volatile var status: Status = Status.Connecting(1)
         private set
     @Volatile var session: Session? = null
         private set
     @Volatile private var leaving = false
-    private var arena: kotlin.Pair<String, Arena>? = null
+    private var arena: kotlin.Pair<Playing, Arena>? = null
     private val thread = Thread({ stay() }, "network").apply { isDaemon = true }
 
     fun start() = thread.start()
@@ -236,8 +240,8 @@ class GameClient(
     private fun arena(): Arena {
         val playing = askForArena(host, port) ?: throw Hopeless("The server did not say which arena it is playing")
         arena?.let { if (it.first == playing) return it.second }
-        status = Status.Loading(playing)
-        val loaded = loadArena(playing) ?: throw Hopeless("The server is playing \"$playing\", which this version of the app does not have")
+        status = Status.Loading(playing.arena)
+        val loaded = loadArena(playing) ?: throw Hopeless("The server is playing \"${playing.arena}\", which this version of the app does not have")
         return loaded.also { arena = playing to it }
     }
 
