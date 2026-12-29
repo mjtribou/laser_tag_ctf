@@ -54,7 +54,5 @@ def noted(self, cfg, *a, **k):
 
 client.GameApp.__init__ = noted
 # main() starts this file again for every match, with the server's address added.
-whole, sys.argv = sys.argv, ["client.py", "--host", "127.0.0.1", "--port", port, "--config", config, "--name", "Follow", *sys.argv[5:]]
-if client.NEXT_SERVER not in os.environ:
-    sys.argv = whole
+sys.argv = ["client.py", "--host", "127.0.0.1", "--port", port, "--config", config, "--name", "Follow", *sys.argv[5:]]
 client.main()

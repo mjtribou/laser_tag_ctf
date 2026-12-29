@@ -25,6 +25,7 @@ def _load(path):
     return module
 
 
+sys.path.insert(0, str(ROOT / "tools"))
 start = _load(ROOT / "tools" / "windows_server" / "start_server.py")
 pack = _load(ROOT / "tools" / "make_windows_server.py")
 

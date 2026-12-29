@@ -76,7 +76,7 @@ from panda3d.core import GeomNode, GeomVertexReader, GeomVertexWriter, GeomTrian
 from panda3d.core import loadPrcFileData
 
 from common.link import PackedReader
-from common.net import send_json, read_json, lan_discovery_broadcast, lan_discovery_query
+from common.net import send_json, read_json, lan_discovery_broadcast
 from server_browser_utils import (KNOWN_SERVERS_FILE, format_uptime, load_known_servers, save_known_servers)
 from game.constants import (
     TEAM_RED, TEAM_BLUE, TEAM_NEUTRAL, PLAYER_HEIGHT, BASE_CAPTURE_RADIUS, CAPTURE_POINT_RADIUS, POINT_NAMES, FLAG_CARRY_HEIGHT, FLAG_PICKUP_RADIUS,
@@ -398,8 +398,9 @@ class AsyncRunner:
 class ServerBrowserApp(ShowBase):
     """Simple UI for browsing and selecting known or discovered servers."""
 
-    def __init__(self, cfg, settings, default_port: int, known_path: str):
+    def __init__(self, cfg, settings, default_port: int, known_path: str, name: str = "", codes: Optional[Dict[str, str]] = None):
         ShowBase.__init__(self)
+        self.name, self.codes = name, dict(codes or {})  # join codes by "host:port"
         self.set_background_color(0.05, 0.05, 0.07, 1)
         self.disableMouse()
 
@@ -470,6 +471,13 @@ class ServerBrowserApp(ShowBase):
             scrollBarWidth=0.06,
         )
         self.row_widgets: List[DirectButton] = []
+        self._fields: Dict[str, DirectEntry] = {}
+        for label, x, wide, value in (("Your name", -1.25, 14, self.name), ("Join code, if it asks for one", 0.05, 12, "")):
+            OnscreenText(text=label, pos=(x, 0.77), fg=(0.7, 0.7, 0.75, 1), align=TextNode.ALeft, scale=0.04)
+            self._fields[label.split()[0]] = DirectEntry(
+                pos=(x, 0, 0.69), scale=0.055, width=wide, numLines=1, initialText=value,
+                frameColor=(0.15, 0.15, 0.2, 1), text_fg=(1, 1, 1, 1),
+            )
 
         btn_y = -0.8
         self.join_btn = DirectButton(
@@ -577,51 +585,29 @@ class ServerBrowserApp(ShowBase):
                     data["name"] = label
             results[key] = data
 
-        for key, saved in remaining_saved.items():
-            host = saved.get("host")
-            if not host:
-                continue
-            port = int(saved.get("port", 0) or self.default_port)
-            disc_port = int(saved.get("discovery_port", 0) or self.discovery_port)
-            label = saved.get("label") or host
-            try:
-                res = await lan_discovery_query(host, disc_port, timeout=timeout)
-            except Exception:
-                res = {}
-            if res:
-                resp_host = res.get("addr", host)
-                resp_port = int(res.get("tcp_port", port))
-                stats = res.get("stats", {}) or {}
-                resp_key = f"{resp_host}:{resp_port}"
-                entry_name = saved.get("label") or res.get("name") or resp_host
-                results[resp_key] = {
-                    "key": resp_key,
-                    "name": entry_name,
-                    "host": resp_host,
-                    "port": resp_port,
-                    "discovery_port": int(res.get("discovery_port", disc_port)),
-                    "info": stats,
-                    "online": True,
-                    "manual": True,
-                    "source": "manual",
-                    "saved_host": host,
-                    "saved_port": port,
-                }
-            else:
-                offline_key = f"{host}:{port}"
-                results[offline_key] = {
-                    "key": offline_key,
-                    "name": label,
-                    "host": host,
-                    "port": port,
-                    "discovery_port": disc_port,
-                    "info": {},
-                    "online": False,
-                    "manual": True,
-                    "source": "manual_offline",
-                    "saved_host": host,
-                    "saved_port": port,
-                }
+        # The saved ones may be on the internet, where servers only answer those who connect.
+        answers = await asyncio.gather(*(
+            asyncio.to_thread(ask_server, saved["host"], int(key.rpartition(":")[2]), timeout) for key, saved in remaining_saved.items()
+        ))
+        for (key, saved), about in zip(remaining_saved.items(), answers):
+            port = int(key.rpartition(":")[2])
+            online = about.get("type") == "info"
+            stats = about.get("stats") if isinstance(about.get("stats"), dict) else {}
+            if stats.get("id"):  # the same one may be near, and have answered under another address
+                results = {k: entry for k, entry in results.items() if entry["info"].get("id") != stats["id"]}
+            results[key] = {
+                "key": key,
+                "name": saved.get("label") or str(about.get("name") or saved["host"]),
+                "host": saved["host"],
+                "port": port,
+                "discovery_port": int(saved.get("discovery_port", 0) or self.discovery_port),
+                "info": stats,
+                "online": online,
+                "manual": True,
+                "source": "manual" if online else "manual_offline",
+                "saved_host": saved["host"],
+                "saved_port": port,
+            }
 
         def sort_key(item: Dict[str, Any]):
             return (
@@ -703,6 +689,7 @@ class ServerBrowserApp(ShowBase):
         entry = self.servers[idx]
         self.selected_key = entry.get("key")
         self.selected_server = entry
+        self._fields["Join"].enterText(self.codes.get(str(self.selected_key), ""))
         self._update_buttons()
         for i, btn in enumerate(self.row_widgets):
             btn["frameColor"] = self._row_frame_color(i == idx)
@@ -719,6 +706,11 @@ class ServerBrowserApp(ShowBase):
             self._set_status("Select a server to join.")
             return
         self.selected_server = self.servers[self.selected_index]
+        self.name = self._fields["Your"].get().strip()[:24]
+        code = self._fields["Join"].get().strip()
+        self.codes.pop(str(self.selected_key), None)
+        if code:
+            self.codes[str(self.selected_key)] = code
         self.cancelled = False
         self._shutting_down = True
         self.userExit()
@@ -927,7 +919,7 @@ class NetworkClient:
         self.reader = PackedReader(self.reader)
         welcome = await read_json(self.reader)
         if welcome.get("type") == "refused":
-            wrong = "The server does not accept this join code" if self.code else "The server asks for a join code. Give it with --code"
+            wrong = "The server does not accept this join code" if self.code else "The server asks for a join code. Fill it in when you choose the server, or give it with --code"
             raise Refused({"full": "The server is full", "code": wrong}.get(welcome.get("why"), "The server refused"))
         self.pid = welcome.get("pid")
         self.team = welcome.get("team")
@@ -1101,16 +1093,22 @@ class SpectatorRole(ClientRole):
         return None
 
 
-def arena_from_server(host: str, port: int, timeout: float = 3.0) -> Tuple[Optional[str], Optional[str]]:
-    """Ask a server which arena it is playing, and in what light. Gives None for what it does not say or we do not have."""
+def ask_server(host: str, port: int, timeout: float = 3.0) -> Dict[str, Any]:
+    """Return what a server says about itself, which is nothing if it does not answer."""
     try:
         with socket.create_connection((host, port), timeout=timeout) as conn:
             conn.sendall(b'{"type": "info"}\n')
             about = json.loads(conn.makefile("rb").readline() or b"{}")
-        name, theme = about.get("map"), about.get("theme")
-    except (OSError, ValueError, AttributeError) as exc:
-        print(f"[map] could not ask the server for its arena: {exc}")
-        return None, None
+    except (OSError, ValueError) as exc:
+        print(f"[net] the server does not answer: {exc}")
+        return {}
+    return about if isinstance(about, dict) else {}
+
+
+def arena_from_server(host: str, port: int, timeout: float = 3.0) -> Tuple[Optional[str], Optional[str]]:
+    """Ask a server which arena it is playing, and in what light. Gives None for what it does not say or we do not have."""
+    about = ask_server(host, port, timeout)
+    name, theme = about.get("map"), about.get("theme")
     # The names come from another computer, so only accept the plain name of a map we have.
     theme = theme if isinstance(theme, str) and re.fullmatch(r"[\w-]+", theme) else None
     if not isinstance(name, str) or not re.fullmatch(r"[\w-]+", name):
@@ -3293,8 +3291,10 @@ def _save_client_state(path: str, state: Dict[str, Any]):
         print(f"[settings] failed to save client state: {e}")
 
 
-def run_server_browser(cfg: Dict[str, Any], settings: Dict[str, Any], default_port: int) -> Optional[Dict[str, Any]]:
-    browser = ServerBrowserApp(cfg, settings, default_port=default_port, known_path=KNOWN_SERVERS_FILE)
+def run_server_browser(cfg: Dict[str, Any], settings: Dict[str, Any], default_port: int, state: Dict[str, Any], name: str) -> Optional[Dict[str, Any]]:
+    """Let the player choose a server. Remembers their name and join codes in ``state``. Returns None if they would rather not play."""
+    codes = state.get("join_codes")
+    browser = ServerBrowserApp(cfg, settings, default_port=default_port, known_path=KNOWN_SERVERS_FILE, name=name, codes=codes if isinstance(codes, dict) else {})
     try:
         browser.run()
     finally:
@@ -3303,12 +3303,14 @@ def run_server_browser(cfg: Dict[str, Any], settings: Dict[str, Any], default_po
         except Exception:
             pass
         try:
-            if hasattr(browser, "destroy"):
-                browser.destroy()
+            browser.destroy()
         except Exception:
             pass
-    if getattr(browser, "cancelled", True):
+    if browser.cancelled:
         return None
+    state["join_codes"] = browser.codes
+    if browser.name:
+        state["name"] = browser.name
     return browser.selected_server
 
 
@@ -3398,7 +3400,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="lasertag-") as folder:
         note = Path(folder) / "server.json"
         while True:
-            match = subprocess.Popen([sys.executable, *sys.argv, *where], env={**os.environ, NEXT_SERVER: str(note)})
+            match = subprocess.Popen([sys.executable, *sys.orig_argv[1:], *where], env={**os.environ, NEXT_SERVER: str(note)})
             while True:
                 try:
                     code = match.wait()
@@ -3437,15 +3439,15 @@ def play() -> None:
     args = ap.parse_args()
     cfg = load_config(args.config)
     settings = load_settings(args.settings)
-    if args.code:
-        settings.setdefault("network", {})["join_code"] = args.code
+    state_file = os.path.join("configs", "client_state.json")
+    state = _load_client_state(state_file)
 
     # Apply PRC (window, vsync, audio device) before engine init
     apply_prc_from_settings(settings)
 
     # Name and team preference
     prof = settings.get("profile", {}) if settings else {}
-    profile_name = args.name if args.name is not None else prof.get("name", "Player")
+    profile_name = args.name or state.get("name") or prof.get("name", "Player")
     team_pref = str(prof.get("team_preference", "auto")) if prof else "auto"
 
     # Choose server
@@ -3454,11 +3456,13 @@ def play() -> None:
     selection = None
     if host is None or host == "":
         try:
-            selection = run_server_browser(cfg, settings, default_port=default_port)
+            selection = run_server_browser(cfg, settings, default_port, state, profile_name)
+            if selection is None:
+                return  # they closed the window
         except Exception as e:
             print(f"[browser] failed to open server browser: {e}")
-            selection = None
         if selection:
+            profile_name = args.name or state.get("name") or profile_name
             host = selection.get("host") or host
             sel_port = selection.get("port")
             if sel_port is not None:
@@ -3487,15 +3491,14 @@ def play() -> None:
         except Exception:
             pass
 
-    # Save last server for convenience
-    try:
-        prefs = settings.get("server_prefs", {}) if settings else {}
-        if bool(prefs.get("remember_last_server", True)) and host and port:
-            state = _load_client_state(os.path.join("configs", "client_state.json"))
-            state["last_server"] = {"host": host, "port": int(port)}
-            _save_client_state(os.path.join("configs", "client_state.json"), state)
-    except Exception:
-        pass
+    code = args.code or (state.get("join_codes") or {}).get(f"{host}:{port}")
+    if code:
+        settings.setdefault("network", {})["join_code"] = code
+
+    # Remember the name, the codes and the last server
+    if bool((settings.get("server_prefs") or {}).get("remember_last_server", True)):
+        state["last_server"] = {"host": host, "port": int(port)}
+    _save_client_state(state_file, state)
 
     arena, theme = arena_from_server(host, port)
     if arena:
