@@ -1,0 +1,24 @@
+Laser Tag for Windows
+
+For Windows 10 and 11 on ordinary computers (x64), and for Windows 11 on ARM, such as Surface laptops with a
+Snapdragon chip. On ARM, Windows translates the game while it runs, as there is no ARM version of its 3D engine.
+
+Start
+1. Before you extract the zip: right-click it, choose Properties, tick Unblock, OK. Then extract it.
+2. Double-click "Play Laser Tag".
+3. If Windows asks about the network, tick PRIVATE networks and choose Allow. That lets the game find servers near you.
+4. Fill in your name, click a server, then Join. Servers on your own network appear by themselves.
+   Use Add for others, with the address you were given. Some ask for a join code.
+When a match is over the game goes on to the next arena by itself. The window closes and opens again.
+
+Keys
+Move: W A S D           Jump: Space          Fire: left mouse button
+Grenade: hold and let go of the right mouse button. The longer, the further.
+Crouch: Ctrl            Scores: Tab          Sound off and on: M          Quit: Esc
+
+If something is wrong
+- No picture, or words about OpenGL: install the free Microsoft Store app
+  "OpenCL, OpenGL, and Vulkan Compatibility Pack" and try again. This is mostly needed on ARM.
+- It is slow: open game\configs\client_settings.json with Notepad. Change "shadows" to false or make "resolution" smaller.
+  Your hat, the volume and the mouse speed are in there, too.
+- log.txt says everything that happened.

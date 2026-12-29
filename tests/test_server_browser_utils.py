@@ -108,3 +108,28 @@ def test_lan_discovery_query_handles_timeout():
         assert response == {}
 
     asyncio.run(_run())
+
+
+def test_saved_servers_are_asked_themselves(monkeypatch):
+    """Another server on the same computer may be the one that answers on the local network."""
+    import asyncio
+    from types import SimpleNamespace
+
+    import client
+
+    near = {"addr": "10.0.0.9", "tcp_port": 50007, "name": "talon", "stats": {"id": "a"}}
+    asked = {("far.example", 50001): {"type": "info", "name": "Far", "stats": {"id": "b"}}, ("talon.example", 50007): {"type": "info", "name": "talon", "stats": {"id": "a"}}}
+
+    async def broadcast(port, timeout):
+        return [near, {**near, "addr": "10.0.0.8", "name": "den", "stats": {"id": "c"}}]
+
+    monkeypatch.setattr(client, "lan_discovery_broadcast", broadcast)
+    monkeypatch.setattr(client, "ask_server", lambda host, port, timeout: asked.get((host, port), {}))
+    browser = SimpleNamespace(
+        known_servers=[{"host": "far.example", "port": 50001}, {"host": "talon.example", "port": 0, "label": "Home"}, {"host": "gone.example", "port": 9}],
+        default_port=50007, discovery_port=50000,
+    )
+    found = asyncio.run(client.ServerBrowserApp._collect_servers(browser, 0.1))
+    assert [(s["name"], s["host"], s["port"], s["online"]) for s in found] == [
+        ("Far", "far.example", 50001, True), ("Home", "talon.example", 50007, True), ("den", "10.0.0.8", 50007, True), ("gone.example", "gone.example", 9, False),
+    ]
