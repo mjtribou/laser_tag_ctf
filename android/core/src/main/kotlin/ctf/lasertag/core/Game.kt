@@ -182,6 +182,7 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
 
         val state = latest.player(pid) ?: return
         ammo = if (you == null) state.shots else max(0, you.ammo - max(0, lastShot - you.lastShot))
+        feelHits(state)
         hasGrenade = state.grenades == null || state.grenades > 0
         nextGrenadeAt = if (state.grenadeIn > 0.0) latest.time + state.grenadeIn - timeline.serverTime(0.0) else 0.0
         // By our clock, this is when the server will be done or a little later.
@@ -339,8 +340,23 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
         return eye?.let { Camera(it, yaw, pitch) }
     }
 
+    private var landed: Int? = null
+    private var health = 1
+    private var mostHealth = 1
+    /** How often you were hit without being out. */
+    var hurt = 0
+        private set
+
+    private fun feelHits(me: PlayerState) {
+        val before = landed
+        if (me.landed != null && before != null && me.landed > before) hits += me.landed - before
+        landed = me.landed
+        if (me.alive && me.health < health) hurt++
+        health = me.health; mostHealth = me.mostHealth
+    }
+
     override fun tagged(t: Tag) {
-        if (t.attacker == pid && t.victim != pid) hits++
+        if (t.attacker == pid && t.victim != pid && landed == null) hits++  // or they are counted one by one
         if (t.victim == pid) taggedBy = t.attackerName.takeIf { t.cause != "fall" }
     }
 
@@ -363,7 +379,7 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
                 arenaSeemsWrong -> "This app's copy of the arena may be out of date"
                 else -> ""
             },
-            orders = orders, alive = alive, ammo = ammo, magazine = rules.magazine,
+            orders = orders, alive = alive, health = health, mostHealth = mostHealth, ammo = ammo, magazine = rules.magazine,
             reloading = if (alive && left > 0.0) (1.0 - left / rules.reloadSeconds).coerceIn(0.0, 1.0).toFloat() else null,
             grenade = grenadeSince?.let { min(1.0, (now - it) / rules.grenadeCharge).toFloat() },
             hasGrenade = hasGrenade,

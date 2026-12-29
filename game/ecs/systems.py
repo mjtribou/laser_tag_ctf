@@ -22,6 +22,7 @@ from .components import (
     Physics,
     PlayerInfo,
     PlayerInput,
+    PlayerStats,
     Position,
     Projectile,
     QueuedShot,
@@ -37,6 +38,7 @@ class HitEvent:
     hit_point: Optional[Tuple[float, float, float]]
     shot_dir: Optional[Tuple[float, float, float]]
     cause: str = "beam"
+    out: bool = True  # or they can take more
 
 
 @dataclass
@@ -196,11 +198,17 @@ class CombatSystem(System):
                         weapon.reload_end = now_t + reload_sec
 
                     if hit_entity is not None:
+                        stats = self.world.get_component(entity, PlayerStats)
+                        if stats is not None:
+                            stats.landed += 1
                         victim_health = self.world.get_component(hit_entity, Health)
+                        out = True
                         if victim_health and victim_health.alive:
-                            victim_health.alive = False
-                            victim_health.hp = 0
-                            victim_health.respawn_at = now_t + self.respawn_seconds
+                            victim_health.hp -= 1
+                            out = victim_health.hp <= 0
+                            if out:
+                                victim_health.alive = False
+                                victim_health.respawn_at = now_t + self.respawn_seconds
                         self.hit_events.append(
                             HitEvent(
                                 attacker_entity=entity,
@@ -208,6 +216,7 @@ class CombatSystem(System):
                                 hit_point=hit_point,
                                 shot_dir=direction,
                                 cause="beam",
+                                out=out,
                             )
                         )
 
