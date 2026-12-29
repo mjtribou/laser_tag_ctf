@@ -304,7 +304,7 @@ def test_better_bots_learn_to_rush_and_take_the_flag():
     net = Net()
     optimiser = torch.optim.Adam(net.parameters(), 1e-3)
     for _ in range(12):
-        log = improve(net, optimiser, rollout.pack([trace]), Recipe(size=128, enough=1e9))
+        log = improve(net, optimiser, rollout.pack([trace]), Recipe(size=128, enough=1e9, effort=0.0))
     assert WELL_STAFFED - 0.05 < log["staffing"] < WELL_STAFFED + 0.1  # a habit, and not a rule
     now = compare(net.weights(), trace.views)
     assert now["rush"][1] > now["rush"][0] + 0.1 and now["flag"][1] > now["flag"][0] + 0.05
