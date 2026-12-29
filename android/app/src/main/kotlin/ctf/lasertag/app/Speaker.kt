@@ -189,7 +189,7 @@ class Speaker private constructor(private val context: Context, private val note
                         if (pieces > 512) waiting = track.setBufferSizeInFrames(waiting + burst)
                     }
                     lookWhere(track)
-                    if (pieces == 512) note("Sound: $rate Hz, $burst frames at a time, $waiting waiting, ${if (track.performanceMode == AudioTrack.PERFORMANCE_MODE_LOW_LATENCY) "quick" else "slow"}, ${if (onHead) "headphones" else "speakers"}")
+                    if (pieces == 512) note("Sound: $rate Hz, $burst frames at a time, $waiting waiting, ${if (track.performanceMode == AudioTrack.PERFORMANCE_MODE_LOW_LATENCY) "quick" else "slow"}, ${if (mixer.ears.headphones) "headphones" else "speakers"}")
                 }
                 if (stutters > 0) note("The sound stuttered $stutters times, $waiting frames waiting")
             } finally {
