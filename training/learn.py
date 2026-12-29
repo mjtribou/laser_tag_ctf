@@ -79,7 +79,7 @@ def improve(net: Net, optimiser: torch.optim.Optimizer, data: Dict[str, np.ndarr
     gain = data["gain"]
     # What new orders cost is known when they are given. Taken from the reward it would be the
     # same on average, but next to the luck of winning and losing it takes too long to notice.
-    price = recipe.effort / (float(gain.std()) + 1e-6)
+    price = recipe.effort / max(0.1, float(gain.std()))  # as gains are counted below; usually they differ by about 0.5
     data = {**data, "gain": (gain - gain.mean()) / (gain.std() + 1e-6)}
     log: Dict[str, list] = {k: [] for k in ("policy", "value_miss", "openness", "change", "clipped", "taste", "staffing")}
     done, device = 0, next(net.parameters()).device
