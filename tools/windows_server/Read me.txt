@@ -1,0 +1,22 @@
+Laser Tag Server for Windows
+
+Start
+1. Before you extract the zip: right-click it, choose Properties, tick Unblock, OK. Then extract it.
+2. Double-click "Start Server".
+3. The first time, Windows asks about the network. Tick PRIVATE networks and choose Allow.
+4. The window shows the address to fill in on the phones.
+
+If phones cannot connect
+- They have to be on the same Wi-Fi. A guest network usually does not let devices see each other.
+- Windows treats new Wi-Fi networks as public. Settings > Network & internet > Wi-Fi > (your network) properties:
+  choose Private network.
+- If you did not choose Allow: Settings > Privacy & security > Windows Security > Firewall & network protection >
+  Allow an app through firewall. Tick Python (or python.exe) and Private.
+- A VPN can keep the phones away from this computer. Turn it off, or try without it.
+
+Good to know
+- Leave the computer plugged in and its lid open. It does not fall asleep while the server runs.
+- The window says so if the computer is too slow for the game.
+- Up to 10 people can play and 10 can watch. Robots fill the empty places.
+- To play other arenas, open "Start Server.bat" with Notepad and change the names after --map.
+- server-log.txt says everything that happened, in case something goes wrong.
