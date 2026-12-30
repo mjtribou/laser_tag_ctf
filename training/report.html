@@ -148,7 +148,7 @@ function draw() {
     heat(latest, arenas, (a, b) => { const s = D.arenas[a]?.[b]; return s && {text:Math.round(100 * s[0]), value:s[0], tip:`${pct(s[0])}\n${a} on ${b}\n${s[1]} matches`}; }, split));
   part('How everyone plays', 'In %, over the same matches. Darker is more.', heat(shown, Object.keys(ABOUT).filter(h => shown.some(n => D.habits[n]?.[h])), (a, h) => { const v = D.habits[a]?.[h]; return v != null && {text:Math.round(100 * v), value:v, tip:`${pct(v)}\n${a}: ${ABOUT[h]}`}; }, v => `color-mix(in srgb, rgb(var(--high)) ${Math.round(v * 60)}%, var(--card))`));
   const kinds = Object.keys(D.duels ?? {});
-  if (kinds.length) part('Blasters', 'Which ones robots begin a round with, and how fights between two of them end. All in %.', small(
+  if (kinds.length) card('Blasters', 'Which ones robots begin a round with, and how fights between two of them end. All in %.', ...(D.reach?.pairs ? reach(D.reach) : []), small(
     ['Who picks what', 'Of the robots of each commander.', heat(shown.filter(n => D.arms[n]), kinds, (a, b) => { const v = D.arms[a]?.[b]; return v != null && {text:Math.round(100 * v), value:v, tip:`${pct(v)}\n${a}: ${b}`}; }, v => `color-mix(in srgb, rgb(var(--high)) ${Math.round(v * 60)}%, var(--card))`)],
     ['What beats what', 'How often each row puts out each column rather than the other way round.', heat(kinds, kinds, (a, b) => { const s = D.duels[a]?.[b]; return s && {text:Math.round(100 * s[0]), value:s[0], tip:`${pct(s[0])}\n${a} against ${b}\n${s[1].toLocaleString()} fights`}; }, split)]));
   before(D.agents?.duel, 'fights'); before(D.agents?.fighter, 'where to look');
@@ -162,6 +162,16 @@ function draw() {
     ['Matches a minute', 'How fast the computers play.', chart([['All', D.speed]], {format:whole, low:0})]));
   scrollTo(0, at);
 }
+// ---------- Blasters by distance ----------
+function reach({ends, pairs}) {
+  const bands = [`under ${ends[0]} m`, ...ends.slice(1).map((e, i) => `${ends[i]}–${e} m`), `${ends.at(-1)} m or more`], name = b => b[0].toUpperCase() + b.slice(1);
+  const table = rows => heat(Object.keys(rows), bands, (r, b) => { const [one, other] = rows[r], s = pairs[one][other][bands.indexOf(b)];
+    return s && s[1] >= 30 && {text:Math.round(100 * s[0]), value:s[0], tip:`${pct(s[0])}\n${r}, ${b}\n${s[1].toLocaleString()} fights`}; }, split);
+  return [heading('Who wins from how far'), el('p', {textContent:'How far apart the two robots were when one put the other out, and how often it was the first one named that was left. Blue is winning, red is losing. Empty below 30 fights.'}),
+    table({'Scatter against Pulse':['scatter', 'pulse'], 'Scatter against Longshot':['scatter', 'longshot'], 'Longshot against Pulse':['longshot', 'pulse']}),
+    heading('Each blaster against the other two'), el('p', {textContent:'Both others count the same, however often they meet.'}), table(Object.fromEntries(Object.keys(pairs).map(b => [name(b), [b, 'all']])))];
+}
+
 // ---------- The agent that robots share ----------
 const FIGHT = {usual:['As usual', 'What the plain rules say'], stop:['Stop', 'Stand still to shoot'], side:['Sidestep', 'To the left or right of the enemy'], push:['Push', 'Towards the enemy'], back:['Back off', 'Away from the enemy'],
   hide:['Hide', 'Go somewhere close by where nobody would see it'], others:['Other target', 'Shoot at someone else than the nearest'], held:['Hold fire', 'Have someone in view and not shoot']};

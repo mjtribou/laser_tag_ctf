@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import math
 import random
 import sys
 import time
@@ -59,6 +60,7 @@ class Result:
     events: List[Tuple[float, str, int]] = field(default_factory=list)  # when, what, and which team did it
     arms: Tuple[Counter, Counter] = field(default_factory=lambda: (Counter(), Counter()))  # how many robots of each team began a round with each blaster
     duels: Counter = field(default_factory=Counter)  # who put whom out by shooting, by blaster: "scatter>pulse"
+    ranges: Dict[str, List[int]] = field(default_factory=dict)  # and from how far each time, in whole metres
 
     @property
     def winner(self) -> Optional[int]:
@@ -115,7 +117,10 @@ class Match:
 
         def out(victim: int, attacker: Optional[int] = None, *rest: Any, **more: Any) -> None:
             if more.get("cause") == "beam" and attacker in players and victim in players:
-                self.result.duels[f"{players[attacker].blaster}>{players[victim].blaster}"] += 1
+                one, other = players[attacker], players[victim]
+                who = f"{one.blaster}>{other.blaster}"
+                self.result.duels[who] += 1
+                self.result.ranges.setdefault(who, []).append(int(math.dist((one.x, one.y, one.z), (other.x, other.y, other.z))))
             as_usual(victim, attacker, *rest, **more)
 
         self.server._handle_player_death = out

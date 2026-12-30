@@ -12,6 +12,7 @@ import argparse
 import json
 import subprocess
 import time
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
@@ -87,6 +88,33 @@ def _speed(matches: List[Dict[str, Any]], hours: Dict[int, float]) -> List[List[
     for e in matches:
         count[e["round"]] += 1
     return [[hours[r], round(count[r] / (60.0 * (hours[r + 1] - hours[r])), 1)] for r in sorted(hours) if hours.get(r + 1, 0.0) > hours[r]]
+
+
+# ---------- Blasters ----------
+REACHES = (4, 8, 12, 18, 26)  # metres between two robots, where one band ends and the next begins
+
+
+def _by_reach(matches: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """Return how often each blaster puts out each other one rather than the other way round, by how far apart they were.
+
+    "all" is against both others, which count the same however often they meet.
+    """
+    count: Dict[str, Counter] = defaultdict(Counter)
+    for e in matches:
+        for who, metres in e.get("ranges", {}).items():
+            count[who].update(bisect_right(REACHES, m) for m in metres)
+    if not count:
+        return {}
+    pairs: Dict[str, Dict[str, List[Optional[List[float]]]]] = {}
+    for a in BLASTERS:
+        pairs[a] = {}
+        for b in BLASTERS:
+            if a != b:
+                met = [(count[f"{a}>{b}"][i], count[f"{b}>{a}"][i]) for i in range(len(REACHES) + 1)]
+                pairs[a][b] = [[round(won / (won + lost), 3), won + lost] if won + lost else None for won, lost in met]
+        both = list(zip(*pairs[a].values()))
+        pairs[a]["all"] = [[round(float(np.mean([s[0] for s in two])), 3), sum(s[1] for s in two)] if all(two) else None for two in both]
+    return {"ends": REACHES, "pairs": pairs}
 
 
 # ---------- The agent that robots share ----------
@@ -211,6 +239,7 @@ def collect(folder: Path, recent: int = RECENT) -> Dict[str, Any]:
         "habits": {n: {h: round(float(np.mean([x.get(h, 0.0) for x in rows])), 3) for h in HABITS} for n, rows in habits.items()},
         "arms": {n: {b: round(has[b] / sum(has.values()), 3) for b in BLASTERS} for n, has in arms.items() if has},
         "duels": {a: {b: [round(duels[f"{a}>{b}"] / n, 3), n] for b in BLASTERS if a != b and (n := duels[f"{a}>{b}"] + duels[f"{b}>{a}"])} for a in BLASTERS} if duels else {},
+        "reach": _by_reach(late),
         "arenas": {n: {a: [round(float(np.mean(v)), 3), len(v)] for a, v in row.items()} for n, row in arenas.items()},
         "agents": {name: agent for name in AGENTS if (agent := _agent(folder, name, matches, hours))},
         "lines": lines, "styles": {s.name: s.about for s in likes.values()},
