@@ -109,9 +109,9 @@ class Lessons:
 
     round: int
     traces: Dict[str, list]
-    fights: List[Dict[str, np.ndarray]]
     entries: List[Dict[str, Any]]
     indulge: Dict[str, float]  # as things were at the end of it
+    fights: List[Dict[str, np.ndarray]] = field(default_factory=list)  # what robots chose to look at
 
 
 class Teacher:
@@ -427,7 +427,7 @@ class League:
                     if me.name != you.name and not played.game.setup.drill:
                         self._note(me.name, you.name, played.result.score(team))
         teacher.finish()
-        self.lessons = Lessons(state.round, traces, fights, entries, {x.name: self.indulge(x) for x in state.learners})
+        self.lessons = Lessons(state.round, traces, entries, {x.name: self.indulge(x) for x in state.learners}, fights)
         waited = time.time() - began
         state.seconds += waited
         self.save()
