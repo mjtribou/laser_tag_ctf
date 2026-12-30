@@ -111,8 +111,9 @@ def test_moments_are_from_shortly_before_the_first_robot_goes_out(moments):
         assert json.loads(json.dumps(m)) == m
     # Noting them down does not change the match.
     setup = Setup("wormhole", "Convoy", "Comet", seed=8, seconds=30.0, per_team=5, to_win=9, pauses=False)
-    plain, watched = Match(setup), Match(setup)
-    assert plain.run().events == watched.run(drills.Watcher(watched).look).events
+    plain = Match(setup).run().events
+    watched = Match(setup)  # only now, as what teams know of enemies is cleared for a new match
+    assert plain == watched.run(drills.Watcher(watched).look).events
 
 
 def test_a_round_goes_on_from_a_moment(moments):

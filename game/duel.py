@@ -197,7 +197,7 @@ class Duel:
             fight, options, foes = self.see(brain, me, gs, usual, now)
             move, whom, self._trigger = self.team.choose(me.pid, fight)
             self.move, self._way, self._spot = options[move]
-            self._whom = foes[whom] if whom >= 0 else None
+            self._whom = foes[whom] if whom >= 0 and fight.foes[whom, WHOM] < 0.5 else None  # or whomever the rules say, who may change
         if usual is not None:
             whom = next((e for e in seen if e.pid == self._whom), None)
             usual = whom if whom is not None else usual

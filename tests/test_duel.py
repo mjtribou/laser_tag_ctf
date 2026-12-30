@@ -142,7 +142,8 @@ def test_robots_find_a_place_to_hide():
     assert found > 20 and wrong < 0.1 * found
 
 
-def test_it_has_only_so_long_to_itself():
+def test_it_has_only_so_long_to_itself(monkeypatch):
+    monkeypatch.setattr(D, "PATIENCE", 0.3)  # fights are short
     longest, since = 0.0, {}
 
     def look(match):
@@ -154,8 +155,8 @@ def test_it_has_only_so_long_to_itself():
                 since.pop(pid, None)
 
     w = _weights(Move.STOP)
-    _play({"red": w, "blue": w, "warmth": 0.0}, 30.0, look)
-    assert 1.0 < longest < D.PATIENCE + 0.5
+    _play({"red": w, "blue": w, "warmth": 0.0}, 40.0, look)
+    assert 0.2 < longest < 0.3 + D.HOLD + 0.1
 
 
 def test_robots_hold_fire_when_it_says():
@@ -208,3 +209,43 @@ def test_it_learns_what_pays():
         log = improve_fighter(net, optimiser, duel_arrays([(*r, g, g) for r, g in zip(rows, good)]), FighterRecipe(size=128, enough=1.0))
     torch.set_num_threads(threads)
     assert log["moves"]["hide"] > 0.2 and log["others"] > 0.2 and log["choices"] == 400
+
+
+def test_robots_that_are_out_see_nobody_and_choose_nothing():
+    chosen, saw, since = [], [], {}
+
+    def look(match):
+        players = match.server.gs.players
+        for team in match.server.duellists.values():
+            team.note = lambda pid, *rest: chosen.append(players[pid].alive)
+        for pid, brain in match.server.bot_brains.items():
+            if players[pid].alive:
+                since.pop(pid, None)
+            elif match.elapsed - since.setdefault(pid, match.elapsed) > 0.2:
+                saw.append(bool(brain.last_visible))
+
+    w = _weights()
+    match, result = _play({"red": w, "blue": w}, 40.0, look)
+    assert sum(result.tags) > 0 and len(saw) > 20 and not any(saw)
+    assert len(chosen) > 50 and all(chosen)
+
+
+def test_the_page_shows_what_an_agent_is_worth(tmp_path):
+    from training import report, situations
+    from training.fights import DUEL_SIZES
+
+    fights = [_fight(i) for i in range(30)]
+    np.savez(tmp_path / situations.FILE, me=np.stack([f.me for f in fights]),
+             **{name: np.stack([np.pad(getattr(f, name), ((0, most - len(getattr(f, name))), (0, 0))) for f in fights]) for name, most in DUEL_SIZES.items()})
+    D.save(tmp_path / "weights" / "duel-0003.npz", _weights(Move.HIDE), {})
+    (tmp_path / "duel.jsonl").write_text('{"round":1,"hours":0.1,"update":3,"choices":9,"moves":{"hide":0.2},"others":0.1,"held":0.0}\n')
+    match = {"round": 1, "arena": "bearpit", "red": {"name": "Comet"}, "blue": {"name": "Viper", "file": "v"}, "tags": [6, 2]}
+    has, nobody = ["a", "a"], {}
+    matches = [{**match, "duels": ["a", ""], "captures": [3, 1]}, {**match, "duels": ["", "a"], "captures": [1, 3], "tags": [2, 6]},
+               {**match, "duels": has, "captures": [4, 1]}, {**match, **nobody, "captures": [1, 3]}]
+    got = report._agent(tmp_path, "duel", matches, {1: 0.1})
+    assert got["now"]["won"] == [0.75, 0.0, 2] and got["now"]["out"][0] == 0.75 and got["active"]
+    assert got["rush"]["with"][0] == 0.8 and got["rush"]["without"][0] == 0.25
+    now, first, n = got["situations"]["Any fight"]["hide"]
+    assert now > 0.99 > 0.5 > first and n == 30
+    assert report._agent(tmp_path, "fighter", matches, {1: 0.1}) is None
