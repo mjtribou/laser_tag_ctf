@@ -64,5 +64,5 @@ def test_any_match_can_be_watched_again():
     from tools.bot_replay import record
 
     replay, result = record(setup=QUICK), play(QUICK)
-    tags = [round(t / replay["fps"], 1) for t, kind, who, _ in replay["events"] if kind == "tag" and who]
+    tags = [round(t / replay["fps"], 1) for t, kind, who, *_ in replay["events"] if kind == "tag" and who]
     assert len(tags) == sum(result.tags)
