@@ -1,4 +1,4 @@
-"""Keeps a record of what fighters chose to look at in a match, and what came of it.
+"""Keeps a record of what robots chose to look at in a match, or to do in a fight, and what came of it.
 
 What counts is winning the round, as for commanders. A little is for a robot's
 own doing, which it notices sooner: hits given and taken, and who sees whom
@@ -9,13 +9,11 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Tuple
 
 import numpy as np
 
-from game.fighter import Scene
-
-from .fighter_net import SIZES
+from . import duel_net, fighter_net
 from .rewards import standing, won
 
 HIT = 0.05  # when winning a round is worth 1
@@ -23,6 +21,7 @@ FIRST = 0.03  # for having an enemy in view who has not noticed
 AFRESH = 3.0  # seconds without seeing someone before it counts again
 FADES = 25.0  # seconds; what comes later is hardly put down to a choice
 SMOOTH = 0.95
+SOON = 4.0  # seconds; in a fight, what comes of a choice mostly does so within this
 KEEP = 220  # choices to send home from a team's match: there are far more than it takes
 
 
@@ -31,13 +30,30 @@ class _Life:
     """One robot in one round."""
 
     team: int
-    rows: List[Tuple[Any, ...]] = field(default_factory=list)  # scene, look, pace, moving, likely, value
+    rows: List[Tuple[Any, ...]] = field(default_factory=list)  # what there was to go by, what was chosen, how likely that was, and the value
     times: List[float] = field(default_factory=list)
     stood: List[float] = field(default_factory=list)
     ended: float = 0.0
 
 
 class Record:
+    """What robots chose to look at."""
+
+    first = FIRST
+
+    @staticmethod
+    def _agents(server: Any) -> Mapping[int, Any]:
+        return server.fighters
+
+    @staticmethod
+    def smooth(passed: float) -> float:
+        """Return how much of what came after the next choice is put down to this one."""
+        return SMOOTH
+
+    @staticmethod
+    def arrays(rows: List[Tuple[Any, ...]]) -> Dict[str, np.ndarray]:
+        return arrays(rows)
+
     def __init__(self, match: Any, teams: Iterable[int]) -> None:
         self._match, self._server = match, match.server
         self._lives: Dict[Tuple[int, int], _Life] = {}
@@ -46,7 +62,7 @@ class Record:
         self._next = 0.0
         self._round, self._before = self._server.game_mode.round, {t: won(match, t) for t in (0, 1)}
         for team in teams:
-            self._server.fighters[team].note = self._chosen
+            self._agents(self._server)[team].note = self._chosen
         server, feel, death = self._server, self._server._feel_hit, self._server._handle_player_death
 
         def feel_hit(victim: int, attacker: Any) -> None:
@@ -83,7 +99,7 @@ class Record:
         now, mode = self._match.elapsed, self._server.game_mode
         if mode.round != self._round or mode.phase in ("over", "complete"):
             self._end_round()
-        if now < self._next:
+        if now < self._next or not self.first:
             return
         self._next = now + 0.1
         brains = self._server.bot_brains
@@ -91,7 +107,7 @@ class Record:
             for enemy in brain.last_visible:
                 if now - self._saw.get((pid, enemy.pid), -99.0) > AFRESH and enemy.pid in brains and now - self._saw.get((enemy.pid, pid), -99.0) > AFRESH \
                         and not any(p.pid == pid for p in brains[enemy.pid].last_visible):
-                    self._give(pid, enemy.pid, FIRST)
+                    self._give(pid, enemy.pid, self.first)
                 self._saw[pid, enemy.pid] = now
 
     def _end_round(self) -> None:
@@ -109,28 +125,49 @@ class Record:
         for life in self._lives.values():
             if life.team != team:
                 continue
-            values, running = [row[5] for row in life.rows], 0.0
+            values, running = [row[-1] for row in life.rows], 0.0
             for i in reversed(range(len(life.rows))):
                 last = i + 1 == len(life.rows)
-                fade = 0.0 if last else math.exp((life.times[i] - life.times[i + 1]) / FADES)
-                running = life.stood[i + 1] - life.stood[i] + (0.0 if last else fade * values[i + 1]) - values[i] + fade * SMOOTH * running
+                passed = 0.0 if last else life.times[i + 1] - life.times[i]
+                fade = 0.0 if last else math.exp(-passed / FADES)
+                running = life.stood[i + 1] - life.stood[i] + (0.0 if last else fade * values[i + 1]) - values[i] + fade * self.smooth(passed) * running
                 found.append((*life.rows[i], running, running + values[i]))
         pick = dice.permutation(len(found))[:KEEP]
-        return arrays([found[i] for i in pick])
+        return self.arrays([found[i] for i in pick])
+
+
+class DuelRecord(Record):
+    """What robots did in fights. Who sees whom first was settled before."""
+
+    first = 0.0
+
+    @staticmethod
+    def _agents(server: Any) -> Mapping[int, Any]:
+        return server.duellists
+
+    @staticmethod
+    def smooth(passed: float) -> float:
+        return math.exp(-passed / SOON)
+
+    @staticmethod
+    def arrays(rows: List[Tuple[Any, ...]]) -> Dict[str, np.ndarray]:
+        return duel_arrays(rows)
+
+
+def _seen(rows: List[Tuple[Any, ...]], sizes: Mapping[str, int]) -> Dict[str, np.ndarray]:
+    """Return what there was to go by, with as many rows of each kind everywhere, and what came of each choice."""
+    out = {"me": np.stack([r[0].me for r in rows]).astype(np.float16)}
+    for name, most in sizes.items():
+        out[name] = np.zeros((len(rows), most, getattr(rows[0][0], name).shape[1]), np.float16)
+        for k, row in enumerate(rows):
+            some = getattr(row[0], name)[:most]
+            out[name][k, :len(some)] = some
+    return {**out, **{name: np.array([r[i] for r in rows], np.float32) for i, name in ((-4, "likely"), (-2, "gain"), (-1, "returns"))}}
 
 
 def arrays(rows: List[Tuple[Any, ...]]) -> Dict[str, np.ndarray]:
-    def padded(name: str) -> np.ndarray:
-        i = Scene._fields.index(name)
-        out = np.zeros((len(rows), SIZES[name], rows[0][0][i].shape[1]), np.float16)
-        for k, row in enumerate(rows):
-            out[k, :len(row[0][i])] = row[0][i][:SIZES[name]]
-        return out
+    return {**_seen(rows, fighter_net.SIZES), **{name: np.array([r[i] for r in rows], np.int8) for i, name in ((1, "look"), (2, "pace"), (3, "moving"))}} if rows else {}
 
-    if not rows:
-        return {}
-    return {
-        "me": np.stack([r[0].me for r in rows]).astype(np.float16), **{name: padded(name) for name in SIZES},
-        "look": np.array([r[1] for r in rows], np.int8), "pace": np.array([r[2] for r in rows], np.int8), "moving": np.array([r[3] for r in rows], np.int8),
-        **{name: np.array([r[i] for r in rows], np.float32) for i, name in ((4, "likely"), (6, "gain"), (7, "returns"))},
-    }
+
+def duel_arrays(rows: List[Tuple[Any, ...]]) -> Dict[str, np.ndarray]:
+    return {**_seen(rows, duel_net.SIZES), **{name: np.array([r[1][i] for r in rows], np.int8) for i, name in enumerate(("move", "whom", "trigger"))}} if rows else {}

@@ -215,6 +215,7 @@ class GameMode:
 
         from game.bot_ai import AStarBotBrain
         from game.bot_skill import roll
+        from game.duel import Duel
         from game.fighter import Judgement
 
         team = player.team
@@ -247,6 +248,8 @@ class GameMode:
         )
         fighter = self.server.fighters[team]
         brain.judgement = Judgement(fighter) if fighter is not None else None
+        duellists = self.server.duellists[team]
+        brain.duel = Duel(duellists) if duellists is not None else None
         return brain
 
     @staticmethod
@@ -299,6 +302,8 @@ class GameMode:
             mover.new_life()
             if self.server.bot_brains[pid].judgement is not None:
                 self.server.bot_brains[pid].judgement.forget()
+            if self.server.bot_brains[pid].duel is not None:
+                self.server.bot_brains[pid].duel.forget()
             if self.server.bot_brains[pid].hands is not None:
                 self.server.bot_brains[pid].hands.drop_it()
 

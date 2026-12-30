@@ -13,6 +13,7 @@ from .bot_coordination import SquadRole
 from .bot_grenades import SAME_TIME, STANDING, WARM, Hands, forget_grenades
 from .bot_movement import RouteFollower
 from .bot_skill import PERFECT, BotSkill
+from .duel import Duel
 from .fighter import Judgement, Look
 from .hearing import Rumour
 from .commander.orders import Fire, Ground, Job, Order, Stance
@@ -551,6 +552,7 @@ class AStarBotBrain:
         self._ground: Optional[Ground] = None
         self.hands = Hands(skill, gameplay) if gameplay is not None else None  # for grenades, if it may use them
         self.judgement: Optional[Judgement] = None  # to choose where to look, if it has learned to
+        self.duel: Optional[Duel] = None  # and what to do in a fight
         self._waited = (None, 0.0)  # for which goal, and how long, for others to catch up
         self._last_wait = 0.0
 
@@ -1416,6 +1418,9 @@ class AStarBotBrain:
                 candidates=carriers or ctx.visible_enemies,
                 prechecked_line=True,
             )
+        holds = False
+        if self.duel is not None:
+            enemy, holds = self.duel(self, me, gs, enemy, now)
         self._aim_point = None
         self._aim_rate = self._turn_rate_idle
         self._may_fire = False
@@ -1431,6 +1436,7 @@ class AStarBotBrain:
             if self._may_fire and self._holds_fire(me, enemy, away, now):
                 self._may_fire = False
                 inputs["crouch"] = decision.crouch
+            self._may_fire = self._may_fire and not holds
         elif self._micro_state == "peek" and self._micro_target:
             inputs["crouch"] = False
             self._aim_point = (self._micro_target[0], self._micro_target[1], eye_of(me)[2])
@@ -1456,6 +1462,8 @@ class AStarBotBrain:
         if self._micro_state == "retreat" and self._micro_retreat_vec is not None:
             inputs["crouch"] = True
             self._may_fire = False
+        if self.duel is not None and self.duel.move:
+            inputs["crouch"] = inputs["walk"] = False
 
         self._last_inputs = inputs
         return self.steer(me)
@@ -1601,6 +1609,10 @@ class AStarBotBrain:
                 dx, dy = self._micro_retreat_vec
                 if not self.mover.floor_ahead(me, dx, dy):
                     dx = dy = 0.0  # do not back off a ledge
+            way = self.duel.way(me, self.mover) if self.duel is not None and not self.mover.busy(me) else None
+            if way is not None:
+                (dx, dy), inputs["jump"] = way, False
+                self.mover.rest(now)
         yaw = me.yaw_rad
         sin_yaw, cos_yaw = math.sin(yaw), math.cos(yaw)
         inputs["mx"] = cos_yaw * dx + sin_yaw * dy

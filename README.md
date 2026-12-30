@@ -144,6 +144,8 @@ Bots hear, too (`game/hearing.py`, by the same rules as the sounds that players 
 
 Where a robot looks while it has nobody in view, and whether it walks, can be learned as well (`game/fighter.py`). One agent for all of them picks from a short list a few times a second: what the plain rules say, the way ahead, where enemies were seen or heard, corners that someone may come round, and so on. It learns in the same matches as the commanders, with `--fighters 0.5` for `training.league` in half of them, and `fighter.jsonl` in the folder of the run says how teams that have it do against teams that do not. `"fighters": {"red": "learned", "blue": "learned"}` under `bot` in the settings puts one from `configs/fighters` to use.
 
+What a robot does in a fight can be learned in the same way (`game/duel.py`). Five times a second, while it has an enemy in view and a moment longer, the agent picks a move (as usual, stop, to either side, at the enemy, away, or to a place close by where nobody would see it), whom to shoot at, and whether to hold fire. It does not make robots notice, turn or aim any better, and after four seconds of its own moves a robot goes on with its orders. `--duels 0.5` and `duel.jsonl` do for it what `--fighters` and `fighter.jsonl` do for the other one, and the setting is `"duels"`.
+
 ### Training commanders
 Commanders can also be learned. Training needs PyTorch; the game itself does not. Everything goes to `training/runs/`.
 

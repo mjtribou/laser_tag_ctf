@@ -33,16 +33,15 @@ from game.commander.orders import Fire, Job
 from game.commander.policy import load, save
 from game.commander.spot_features import HEADS
 from game.constants import TEAM_BLUE, TEAM_RED
-from game.fighter import load as load_fighter, save as save_fighter
 
 from . import journal
 from .drills import DRILLS, Collection
-from .fighter_net import FighterNet, FighterRecipe, chosen, improve_fighter, together
 from .learn import Pupil, Recipe, improve_all
 from .net import all_parameters, network, share, shared
 from .plan import KINDS, Kind, setup
 from .ratings import print_ratings, rate
 from .rewards import Style, styles
+from .apprentice import SCHOOLS, Apprentice
 from .crew import Crew
 from .upgrade import upgrade
 from .rollout import Game, Player, pack
@@ -72,6 +71,8 @@ class State:
     shared: bool = False  # whether their networks have the same weights, and learn from everyone's matches
     fighter: str = ""  # the latest network for looking around, see game.fighter
     fighter_updates: int = 0
+    duel: str = ""  # and the one for fights, see game.duel
+    duel_updates: int = 0
     past: List[Dict[str, str]] = field(default_factory=list)  # frozen copies: name, file and of whom
     # Recent score of each learner against each opponent, and how many matches it is based on
     scores: Dict[str, Dict[str, List[float]]] = field(default_factory=dict)
@@ -101,6 +102,7 @@ class Plan:
     drills: float = 0.0  # share of matches that are drills, see training.drills
     drill: str = "real"  # which
     fighters: float = 0.0  # share of matches in which robots choose where to look; in half of those only one team, to see what it is worth
+    duels: float = 0.0  # the same for what to do in a fight
     sure: bool = False  # those robots try nothing out: they choose what they think best, and do not learn
 
 
@@ -112,7 +114,7 @@ class Lessons:
     traces: Dict[str, list]
     entries: List[Dict[str, Any]]
     indulge: Dict[str, float]  # as things were at the end of it
-    fights: List[Dict[str, np.ndarray]] = field(default_factory=list)  # what robots chose to look at
+    fights: Dict[str, List[Dict[str, np.ndarray]]] = field(default_factory=dict)  # what robots chose, for each agent in training.apprentice
     sure: bool = False  # and whether without trying anything out
 
 
@@ -137,7 +139,8 @@ class Teacher:
                 self._done.update({x.name: x for x in some})
                 if self._crew:
                     self._crew.look_again()
-            self._league._teach_fighter(self._lessons)
+            for name, apprentice in self._league.apprentices.items():
+                apprentice.learn(self._lessons.round, self._lessons.fights.get(name, []), self._lessons.entries, self._lessons.sure)
         except BaseException as error:
             self._error = error
             if self._crew:
@@ -154,8 +157,10 @@ class Teacher:
                 if player.name not in self._done:
                     return None
                 who[side] = replace(player, file=self._done[player.name].file)
-        latest = self._league.state.fighter  # matches do not wait for this one: it learns from what its last few versions did just as well
-        return replace(game, **who, fighters=tuple(f and latest for f in game.fighters))
+        for apprentice in self._league.apprentices.values():  # matches do not wait for these: they learn from what their last few versions did just as well
+            side = apprentice.school.side
+            who[side] = tuple(f and apprentice.file for f in getattr(game, side))
+        return replace(game, **who)
 
     def finish(self) -> None:
         if self._lessons:
@@ -167,7 +172,6 @@ class Teacher:
 class League:
     def __init__(self, folder: Path, plan: Plan, recipe: Recipe, seed: int = 1, kind: str = "classic", device: str = "cpu") -> None:
         self.device = device  # to learn on
-        self.fighter_recipe = FighterRecipe()
         self.folder, self.plan, self.recipe = Path(folder), plan, recipe
         self.weights = self.folder / "weights"
         self.weights.mkdir(parents=True, exist_ok=True)
@@ -187,9 +191,7 @@ class League:
             if self.state.shared:
                 self._join(memory[TOGETHER])
             self.dice.seed(f"{seed}/{self.state.round}")
-        self.fighter: Optional[FighterNet] = None
-        if plan.fighters:
-            self._seat_fighter()
+        self.apprentices = {name: Apprentice(name, self.folder, self.state, device) for name, school in SCHOOLS.items() if getattr(plan, school.side)}
 
     @property
     def kind(self) -> Kind:
@@ -222,44 +224,6 @@ class League:
         self.optimisers = {TOGETHER: torch.optim.Adam(all_parameters(nets), self.recipe.rate, eps=1e-5)}
         if memory:
             self._recall(self.optimisers[TOGETHER], memory)
-
-    def _seat_fighter(self) -> None:
-        self.fighter = FighterNet()
-        if self.state.fighter:
-            self.fighter.set_weights(load_fighter(self.state.fighter))
-        self.fighter.to(self.device)
-        self.fighter_optimiser = torch.optim.Adam(self.fighter.parameters(), self.fighter_recipe.rate, eps=1e-5)
-        if self.state.fighter:
-            self._recall(self.fighter_optimiser, torch.load(self.folder / "fighter.pt", weights_only=True))
-            for group in self.fighter_optimiser.param_groups:
-                group["lr"] = self.fighter_recipe.rate
-        else:
-            self._write_fighter()
-
-    def _write_fighter(self) -> None:
-        file = self.weights / f"fighter-{self.state.fighter_updates:04d}.npz"
-        save_fighter(file, self.fighter.weights(), {"updates": self.state.fighter_updates})
-        torch.save(self.fighter_optimiser.state_dict(), self.folder / "fighter.pt")
-        self.state.fighter = str(file)
-
-    def _teach_fighter(self, lessons: "Lessons") -> None:
-        """Have the robots learn where to look, and write down how those that do so fared against those that do not."""
-        found = [f for f in lessons.fights if f]
-        if self.fighter is None or not found:
-            return
-        if lessons.sure:
-            log = {"sure": True, **chosen(together(found))}
-        else:
-            log = improve_fighter(self.fighter, self.fighter_optimiser, together(found), self.fighter_recipe)
-            self.state.fighter_updates += 1
-            self._write_fighter()
-        for_it, against = 0, 0
-        alone = [e for e in lessons.entries if "fighters" in e and not all(e["fighters"]) and not e.get("drill")]
-        for e in alone:
-            ours, theirs = e["captures"] if e["fighters"][0] else e["captures"][::-1]
-            for_it, against = for_it + ours, against + theirs
-        journal.add(self.folder / "fighter.jsonl", {"round": lessons.round, "hours": round(self.state.seconds / 3600, 3), "update": self.state.fighter_updates,
-                                                    "alone": len(alone), "won": [for_it, against], **log})
 
     def _enter(self, name: str, style: str, weights: Dict[str, np.ndarray]) -> None:
         learner = Learner(name, style)
@@ -391,11 +355,12 @@ class League:
             me, (you, live) = self._latest(learner), self.opponent(learner)
             home = self.dice.random() < 0.5
             keep = (TEAM_RED, TEAM_BLUE) if live else (TEAM_RED if home else TEAM_BLUE,)
-            roll = self.dice.random() / self.plan.fighters if self.plan.fighters else 1.0
-            latest = self.state.fighter
-            fighters = ("", "") if roll >= 1.0 else (latest, latest) if roll >= 0.5 else (latest, "") if roll >= 0.25 else ("", latest)
+            agents = {}
+            for apprentice in self.apprentices.values():
+                roll, latest = self.dice.random() / getattr(self.plan, apprentice.school.side), apprentice.file
+                agents[apprentice.school.side] = ("", "") if roll >= 1.0 else (latest, latest) if roll >= 0.5 else (latest, "") if roll >= 0.25 else ("", latest)
             games.append(Game(setup(self.dice, kind=self.state.kind, arenas=self.plan.arenas, drills=self.plan.drills,
-                                    moments=self.moments if self.plan.drill == "real" else None), *((me, you) if home else (you, me)), keep=keep, fighters=fighters, sure=self.plan.sure and any(fighters)))
+                                    moments=self.moments if self.plan.drill == "real" else None), *((me, you) if home else (you, me)), keep=keep, **agents, sure=self.plan.sure and any(map(any, agents.values()))))
         # The longest first, so that nobody waits for them: they take longer with more robots
         return sorted(games, key=lambda g: (g.setup.arena not in self.kind.lengthy, -g.setup.per_team))
 
@@ -416,7 +381,7 @@ class League:
         teacher = Teacher(self, crew)
         state.round += 1
         traces: Dict[str, list] = {x.name: [] for x in state.learners}
-        entries, fights = [], []
+        entries, fights = [], {}
         for played in crew.play(games, ready=teacher.ready):
             entry = journal.match_entry(played, round=state.round, stage=state.stage)
             if played.game.setup.seed % 30:  # what drills began from takes a lot of room, so keep it for a few to watch
@@ -424,7 +389,8 @@ class League:
             journal.add(self.folder / "matches.jsonl", entry)
             entries.append(entry)
             self.moments.add(played.moments)
-            fights += played.fights
+            for name, some in played.fights.items():
+                fights.setdefault(name, []).extend(some)
             players = (played.game.red, played.game.blue)
             for team, me, you in ((TEAM_RED, *players), (TEAM_BLUE, *players[::-1])):
                 if team in played.traces:
@@ -543,6 +509,7 @@ def main() -> None:
     parser.add_argument("--drills", type=float, default=Plan.drills, help="share of matches that are short drills, for rounds only")
     parser.add_argument("--drill", choices=DRILLS, default=Plan.drill, help="which: from moments of its own matches, or around a point")
     parser.add_argument("--fighters", type=float, default=Plan.fighters, help="share of matches in which robots learn where to look, for rounds only")
+    parser.add_argument("--duels", type=float, default=Plan.duels, help="share of matches in which robots learn what to do in a fight, for rounds only")
     parser.add_argument("--sure", action="store_true", help="have those robots do what they think best instead of trying things out; they do not learn meanwhile")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--kind", choices=KINDS, default="classic", help="of game, for a new run")
@@ -552,13 +519,13 @@ def main() -> None:
     arenas = tuple(a for a in args.arenas.split(",") if a)
     if unknown := set(arenas) - set(KINDS[args.kind].arenas):
         parser.error(f"--arenas: nobody plays {args.kind} on {', '.join(sorted(unknown))}")
-    if args.fighters and args.kind == "classic":
-        parser.error("--fighters are for rounds")
+    if (args.fighters or args.duels) and args.kind == "classic":
+        parser.error("--fighters and --duels are for rounds")
     if args.drills and args.kind == "classic":
         parser.error("--drills are for rounds")
     torch.set_num_threads(args.threads)
     torch.manual_seed(args.seed)
-    league = League(journal.RUNS / args.run, Plan(matches=args.matches, live=args.live, past=args.past, arenas=arenas, drills=args.drills, drill=args.drill, fighters=args.fighters, sure=args.sure), Recipe(rate=args.rate, taste=args.taste, effort=args.effort), args.seed, args.kind, args.device)
+    league = League(journal.RUNS / args.run, Plan(matches=args.matches, live=args.live, past=args.past, arenas=arenas, drills=args.drills, drill=args.drill, fighters=args.fighters, duels=args.duels, sure=args.sure), Recipe(rate=args.rate, taste=args.taste, effort=args.effort), args.seed, args.kind, args.device)
     with Crew(args.workers, kind=league.state.kind, door=league.folder / "helpers.sock" if args.helpers else None) as crew:
         if not league.state.learners:
             league.take_over(args.upgrade, steady=args.steady, together=args.shared) if args.upgrade else league.begin(args.start)

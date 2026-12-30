@@ -46,6 +46,26 @@ class FighterNet(nn.Module):
         scores, paces, values = ((a + b) / 2 for a, b in zip(self._once(scene, real), self._once(other, real)))
         return scores.masked_fill(~real.options, -1e9), paces, values
 
+    def judged(self, b: Mapping[str, torch.Tensor]) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Return how likely each choice was, how open it was, and the value."""
+        scene = Scene(*(b[name].float() for name in Scene._fields))
+        real = Scene(None, scene.mates[..., -1] > 0.5, scene.foes[..., -1] > 0.5, scene.options[..., :len(Look)].sum(-1) > 0.5)
+        scores, paces, values = self(scene, real)
+        look, pace, moving = scores.log_softmax(-1), paces.log_softmax(-1), b["moving"].float()
+        likely = look.gather(-1, b["look"].long()[:, None])[:, 0] + moving * pace.gather(-1, b["pace"].long()[:, None])[:, 0]
+        open_ = -(look.exp() * look.clamp(min=-50)).sum(-1) - moving * (pace.exp() * pace).sum(-1)
+        return likely, open_, values
+
+    @staticmethod
+    def chosen(data: Mapping[str, np.ndarray]) -> Dict[str, Any]:
+        """Return how many choices there are, and the share of each kind."""
+        n = len(data["look"])
+        kinds = data["options"][np.arange(n), data["look"], :len(Look)].argmax(-1)
+        moving = data["moving"] > 0
+        return {"choices": n,
+                "looks": {k.name.lower(): round(float((kinds == k).mean()), 3) for k in Look},
+                "paces": {k.name.lower(): round(float((data["pace"][moving] == k).sum() / max(1, moving.sum())), 3) for k in Pace}}
+
     def weights(self) -> Dict[str, np.ndarray]:
         return {k: v.detach().cpu().numpy().copy() for k, v in self.state_dict().items()}
 
@@ -68,19 +88,8 @@ def together(parts: Sequence[Mapping[str, np.ndarray]]) -> Dict[str, np.ndarray]
     return {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
 
 
-def judged(net: FighterNet, b: Mapping[str, torch.Tensor]) -> Tuple[torch.Tensor, ...]:
-    """Return how likely each choice was, how open it was, the value, and the shares of each option and pace."""
-    scene = Scene(*(b[name].float() for name in Scene._fields))
-    real = Scene(None, scene.mates[..., -1] > 0.5, scene.foes[..., -1] > 0.5, scene.options[..., :len(Look)].sum(-1) > 0.5)
-    scores, paces, values = net(scene, real)
-    look, pace, moving = scores.log_softmax(-1), paces.log_softmax(-1), b["moving"].float()
-    likely = look.gather(-1, b["look"].long()[:, None])[:, 0] + moving * pace.gather(-1, b["pace"].long()[:, None])[:, 0]
-    open_ = -(look.exp() * look.clamp(min=-50)).sum(-1) - moving * (pace.exp() * pace).sum(-1)
-    return likely, open_, values, look.exp(), pace.exp()
-
-
-def improve_fighter(net: FighterNet, optimiser: torch.optim.Optimizer, data: Mapping[str, np.ndarray], recipe: FighterRecipe) -> Dict[str, Any]:
-    """Do more of what went better than expected (PPO)."""
+def improve_fighter(net: Any, optimiser: torch.optim.Optimizer, data: Mapping[str, np.ndarray], recipe: FighterRecipe) -> Dict[str, Any]:
+    """Do more of what went better than expected (PPO). For a FighterNet or a DuelNet."""
     device = next(net.parameters()).device
     gain = data["gain"]
     tensors = {k: torch.from_numpy(v).to(device) for k, v in {**data, "gain": (gain - gain.mean()) / (gain.std() + 1e-6)}.items()}
@@ -90,7 +99,7 @@ def improve_fighter(net: FighterNet, optimiser: torch.optim.Optimizer, data: Map
             if 4 * len(pick) < min(recipe.size, n):
                 continue
             b = {k: v[pick] for k, v in tensors.items()}
-            likely, open_, values, _, _ = judged(net, b)
+            likely, open_, values = net.judged(b)
             shift = likely - b["likely"]
             ratio, gains = shift.exp(), b["gain"]
             policy = -torch.min(ratio * gains, ratio.clamp(1 - recipe.clip, 1 + recipe.clip) * gains).mean()
@@ -105,14 +114,4 @@ def improve_fighter(net: FighterNet, optimiser: torch.optim.Optimizer, data: Map
         if np.mean(log["change"][-8:]) > recipe.enough:
             break
     out = {k: round(float(np.mean(v)), 5) for k, v in log.items()}
-    return {**out, "rounds": done, "explained": round(1 - out["value_miss"] / max(1e-6, float(data["returns"].var())), 3), **chosen(data)}
-
-
-def chosen(data: Mapping[str, np.ndarray]) -> Dict[str, Any]:
-    """Return how many choices there are, and the share of each kind."""
-    n = len(data["look"])
-    kinds = data["options"][np.arange(n), data["look"], :len(Look)].argmax(-1)
-    moving = data["moving"] > 0
-    return {"choices": n,
-            "looks": {k.name.lower(): round(float((kinds == k).mean()), 3) for k in Look},
-            "paces": {k.name.lower(): round(float((data["pace"][moving] == k).sum() / max(1, moving.sum())), 3) for k in Pace}}
+    return {**out, "rounds": done, "explained": round(1 - out["value_miss"] / max(1e-6, float(data["returns"].var())), 3), **net.chosen(data)}
