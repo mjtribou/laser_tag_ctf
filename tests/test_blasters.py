@@ -1,6 +1,7 @@
 """The three blasters: what they do, who gets which, and how robots use them."""
 import json
 import math
+from bisect import bisect_right
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +16,7 @@ from game.map_gen import load_from_file
 from game.surface_nav import ANY, OPEN, TIGHT, SurfaceNav
 from game.bot_vision import open_between
 from training.match import Match, Setup
+from training.report import REACHES, _by_reach
 
 ROOT = Path(__file__).resolve().parents[1]
 GAMEPLAY = json.loads((ROOT / "configs" / "defaults.json").read_text())["gameplay"]
@@ -237,3 +239,16 @@ def test_matches_count_who_had_what_and_which_blaster_won():
     begun = [sum(has.values()) for has in result.arms]
     assert begun[0] == begun[1] >= 5 and begun[0] % 5 == 0
     assert 0 < sum(result.duels.values()) <= sum(result.tags) and all(set(d.split(">")) <= set(BLASTERS) for d in result.duels)
+    assert {who: len(metres) for who, metres in result.ranges.items()} == result.duels
+    assert all(0 <= m < 150 for metres in result.ranges.values() for m in metres)
+
+
+def test_who_wins_from_how_far():
+    matches = [{"ranges": {"scatter>pulse": [2, 3, 3, 20], "pulse>scatter": [1, 20, 20, 20], "scatter>scatter": [5]}}, {"ranges": {"longshot>scatter": [3], "scatter>longshot": [2]}}, {}]
+    pairs = _by_reach(matches)["pairs"]
+    near, far = bisect_right(REACHES, 2), bisect_right(REACHES, 20)
+    assert pairs["scatter"]["pulse"][near] == [0.75, 4] and pairs["pulse"]["scatter"][near] == [0.25, 4]
+    assert pairs["scatter"]["pulse"][far] == [0.25, 4]
+    assert pairs["scatter"]["all"][near] == [0.625, 6]
+    assert pairs["scatter"]["all"][far] is None  # it met no longshot there
+    assert _by_reach([{"duels": {"scatter>pulse": 3}}]) == {}  # from before distances were kept
