@@ -193,7 +193,13 @@ class League:
         self.nets[learner.name] = net
         self.optimisers[learner.name] = torch.optim.Adam(net.parameters(), self.recipe.rate, eps=1e-5)
         if memory:
-            self.optimisers[learner.name].load_state_dict(memory)
+            self._recall(self.optimisers[learner.name], memory)
+
+    def _recall(self, optimiser: torch.optim.Optimizer, memory: Dict[str, Any]) -> None:
+        """Go on where an optimiser was, but as fast as asked for now: it also remembers how fast it was."""
+        optimiser.load_state_dict(memory)
+        for group in optimiser.param_groups:
+            group["lr"] = self.recipe.rate
 
     def _join(self, memory: Optional[Dict[str, Any]] = None) -> None:
         """Have everyone share weights from now on, and learn as one."""
@@ -201,7 +207,7 @@ class League:
         share(nets)
         self.optimisers = {TOGETHER: torch.optim.Adam(all_parameters(nets), self.recipe.rate, eps=1e-5)}
         if memory:
-            self.optimisers[TOGETHER].load_state_dict(memory)
+            self._recall(self.optimisers[TOGETHER], memory)
 
     def _enter(self, name: str, style: str, weights: Dict[str, np.ndarray]) -> None:
         learner = Learner(name, style)
