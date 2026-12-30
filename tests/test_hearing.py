@@ -69,6 +69,21 @@ def test_walking_is_next_to_silent_in_the_real_rules(make_server, run_ticks, pla
 def test_robots_know_what_their_own_team_sounds_like():
     assert _heard(_robot(1, 0.0, team=TEAM_RED), _robot(2, 8.0, team=TEAM_RED, vy=7.0)) == set()
 
+    def after(owner, *effects, beam=None):
+        mate, enemy = _robot(2, 8.0, team=TEAM_RED), _robot(3, 9.0)
+        hall = Hall(_robot(1, 0.0, team=TEAM_RED), mate, *([enemy] if owner != 2 else []))
+        hall.go(0.3)
+        for kind, x in effects:
+            hall.hearing.effect({"kind": kind, "x": x, "y": 0.0, "z": FLOOR})
+        if beam is not None:
+            hall.hearing.shots([{"t": hall.now + 0.05, "sx": beam, "sy": 0.0, "sz": 1.4, "ex": beam, "ey": 30.0, "ez": 1.4, "owner": owner, "hit": False}])
+        return {r.kind for r in hall.go(0.1).rumours(1)}
+
+    assert after(2, beam=8.0) == set() and after(3, beam=9.0) == {"shot"}
+    assert after(2, ("portal", 8.0), ("launch", 8.0)) == set()
+    assert after(3, ("portal", 8.6)) == set()  # it may as well have been the teammate next to it
+    assert after(3, ("portal", 11.0)) == {"portal"}
+
 
 def test_walls_muffle_and_so_does_a_robots_own_motor():
     wall = [(6, y, z) for y in range(-30, 40) for z in range(-1, 8)]

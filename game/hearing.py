@@ -85,7 +85,7 @@ class Hearing:
             own = heard("motor", 0.0, 0.0, self._finder.motors.get(me.pid, (ear, 0.0))[1]).strength * DROWNS
             best: Dict[int, Tuple[float, float, Noise]] = {}
             for whose, noise in made:
-                if whose.team != me.team:
+                if whose.team != me.team and not (noise.pid is None and self._beside(noise, players, me.team)):
                     strength, wall = self._reaches(noise, ear, own)
                     if strength > best.get(whose.pid, (0.0,))[0]:
                         best[whose.pid] = strength, wall, noise
@@ -94,6 +94,11 @@ class Hearing:
                 spot, radius = self._guess(me.pid, pid, ear, noise.at, strength, wall, now)
                 since = before.since if before is not None and now - before.at < 1.0 else now
                 mine[pid] = Rumour(spot, radius, noise.kind, now, since, strength)
+
+    @staticmethod
+    def _beside(noise: Noise, players: Iterable[Any], team: int) -> bool:
+        """Return whether anyone of a team is so near a noise that the team would put it down to them."""
+        return any(p.team == team and math.dist((p.x, p.y, p.z), noise.at) < BESIDE for p in players)
 
     def _whose(self, noise: Noise, players: Iterable[Any]) -> Optional[Any]:
         near = (p for p in players if (p.pid == noise.pid if noise.pid is not None else math.dist((p.x, p.y, p.z), noise.at) < BESIDE))
