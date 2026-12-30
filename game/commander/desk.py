@@ -15,6 +15,7 @@ from .point_scripted import POINT_PERSONALITIES, PointCommander
 from .policy import command, learned, load
 from .scripted import PERSONALITIES, ScriptedCommander
 from .situation import Commander, Situation, look, main_flag
+from .spot_policy import SpotCommander
 
 DECIDE_SECONDS = 2.0  # each commander decides once in every stretch of this length, at a moment that nobody can predict
 LOST = 5.0  # seconds without a sighting, after which seeing that enemy again is news
@@ -79,6 +80,11 @@ class CommanderDesk:
             if commander is not None:
                 commander.reset()
                 print(f"[commander] {SIDES[team]}: {commander.name}")
+
+    def prepare(self) -> None:
+        """Survey the arena now, if anyone here will ask for it. It takes a second, which players would notice."""
+        if any(isinstance(c, SpotCommander) for c in self.commanders.values()):
+            self.ground.spots
 
     def new_round(self) -> None:
         """Start with fresh orders, as soon as anyone looks."""

@@ -130,3 +130,17 @@ def test_some_defenders_look_where_the_flag_comes_from(ground):
     for team, sign in ((TEAM_RED, 1), (TEAM_BLUE, -1)):
         theirs, ours = (ground.watch(team, place, turn, (sign * x, 30.0, 0.0)) for x in (33.0, -33.0))
         assert sign * (theirs[0] - ours[0]) > 5.0
+
+
+def test_the_arena_is_surveyed_before_anyone_plays(make_server, monkeypatch):
+    from game.commander import spots
+
+    surveys, survey = [], spots.SpotMap._sight
+    monkeypatch.setattr(spots.SpotMap, "_sight", lambda self, heights: surveys.append(1) or survey(self, heights))
+    server = make_server(bots=2, map_file="configs/maps/crossroads.json", server={"bot": {"fill": True, "per_team_target": 2, "commanders": {"red": "Viper", "blue": "Comet"}}})
+    server.commander_desk.prepare()
+    done = len(surveys)
+    assert done
+    server.commander_desk.prepare()
+    server.commander_desk.ground.spots
+    assert len(surveys) == done
