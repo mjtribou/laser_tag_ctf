@@ -320,10 +320,10 @@ def test_robots_learn_where_to_look_alongside(tmp_path):
     entry = next(e for e in journal.read(league.folder / "matches.jsonl") if "fighters" in e)
     assert journal.game_of(entry).fighters == tuple(entry["fighters"])
 
-    before, league.lessons = league.fighter.weights(), None
+    before, league.lessons = league.apprentices["fighter"].net.weights(), None
     league.save()
     again = League(league.folder, league.plan, league.recipe, seed=1)
-    assert all((again.fighter.weights()[k] == v).all() for k, v in before.items()) and set(load(again.state.fighter)) == set(before)
+    assert all((again.apprentices["fighter"].net.weights()[k] == v).all() for k, v in before.items()) and set(load(again.state.fighter)) == set(before)
     assert League(league.folder, Plan(matches=6), league.recipe, seed=1).draw()[0].fighters == ("", "")
 
 
@@ -332,12 +332,12 @@ def test_robots_that_are_sure_of_themselves_do_not_learn(tmp_path):
 
     league = League(tmp_path / "run", Plan(matches=6, fighters=1.0, sure=True), Recipe(rounds=1, size=64), seed=1, kind="rounds")
     league.begin(None)
-    before = league.fighter.weights()
+    before = league.apprentices["fighter"].net.weights()
     crew = HereAndNow(8.0, "crossroads")
     league.round(crew)
     league.round(crew)
     assert all(g.sure and as_setup(g).fighters["warmth"] == 0.0 for g in crew.games)
-    assert league.state.fighter_updates == 0 and all((league.fighter.weights()[k] == v).all() for k, v in before.items())
+    assert league.state.fighter_updates == 0 and all((league.apprentices["fighter"].net.weights()[k] == v).all() for k, v in before.items())
     log = [json.loads(line) for line in (league.folder / "fighter.jsonl").read_text().splitlines()]
     assert len(log) == 1 and log[0]["sure"] and log[0]["choices"] > 100 and len(log[0]["won"]) == 2
     entry = next(e for e in journal.read(league.folder / "matches.jsonl") if "fighters" in e)

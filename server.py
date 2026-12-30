@@ -28,6 +28,7 @@ from game.bot_coordination import SquadCoordinator
 from game.bot_grenades import Grenade
 from game.bot_vision import lookout_spots, open_between
 from game.commander.desk import CommanderDesk
+from game.duel import make_duellists
 from game.fighter import make_fighters
 from game.hearing import Hearing
 from game.ecs import (
@@ -244,6 +245,7 @@ class LaserTagServer:
         self._post_physics_systems = [sys for sys in systems.post_physics if sys is not None]
 
         self.fighters = make_fighters(server_cfg.get("bot", {}).get("fighters"), self.nav, random)
+        self.duellists = make_duellists(server_cfg.get("bot", {}).get("duels"), self.nav, random)
         self._init_flag_entities()
         self.commander_desk: Optional[CommanderDesk] = None  # the mode is first
         self.game_mode.setup()

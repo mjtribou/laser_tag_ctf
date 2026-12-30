@@ -163,21 +163,23 @@ def run(w: Weights, scene: Scene) -> Tuple[np.ndarray, np.ndarray, float]:
     return scores.mean(0), _layer(w, "pace", trunk).mean(0), float(value.mean())
 
 
-def save(path: Path, weights: Mapping[str, np.ndarray], about: Mapping[str, Any]) -> None:
+def save(path: Path, weights: Mapping[str, np.ndarray], about: Mapping[str, Any], version: int = VERSION) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     partial = path.with_suffix(".partial.npz")
-    np.savez_compressed(partial, about=np.array(json.dumps({**about, "version": VERSION})), **{k: np.asarray(v, np.float32) for k, v in weights.items()})
+    np.savez_compressed(partial, about=np.array(json.dumps({**about, "version": version})), **{k: np.asarray(v, np.float32) for k, v in weights.items()})
     partial.replace(path)
 
 
-def load(path: Path) -> Weights:
+def load(path: Path, layers: Mapping[str, Tuple[int, int]] = LAYERS, version: int = VERSION, kind: str = "looks") -> Weights:
     with np.load(path, allow_pickle=False) as data:
         about = json.loads(str(data["about"]))
         weights = {k: data[k] for k in data.files if k != "about"}
-    if about.get("version") != VERSION:
-        raise ValueError(f"{path} was trained for version {about.get('version')} of the fighters, and this game knows {VERSION}")
-    for name, (into, out) in LAYERS.items():
+    if about.get("kind", "looks") != kind:
+        raise ValueError(f"{path} is for {about.get('kind', 'looks')}, not {kind}")
+    if about.get("version") != version:
+        raise ValueError(f"{path} was trained for version {about.get('version')} of the fighters, and this game knows {version}")
+    for name, (into, out) in layers.items():
         if weights[f"{name}.weight"].shape != (out, into) or weights[f"{name}.bias"].shape != (out,):
             raise ValueError(f"{path}: {name} has the wrong shape")
     return weights
