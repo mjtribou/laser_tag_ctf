@@ -31,11 +31,11 @@ The menu lists the servers on your local network by themselves, with the arena a
 | Jump | Arrows up | A |
 | Walk, which is nearly silent | Walk, once to walk and again to run | B |
 | Grenade | Hold to throw further | Left trigger or L1 |
-| Choose a blaster | The cards between rounds, or the button above Fire | X, for the next one |
+| Choose a blaster | The cards between rounds, or the button above Fire while you are out | X, for the next one |
 | Scoreboard | Top right | Y or Select |
 | Menu | Top left, or go back | Start |
 
-Before every round you choose a blaster: Pulse, Scatter for close up, or Longshot for far away. What you choose during a round you get in the next one, and the app remembers it. The marks of the crosshair move apart as far as your shots may stray, which is more the faster you go.
+Before every round you choose a blaster: Pulse, Scatter for close up, or Longshot for far away. What you choose while you are out you get in the next round, and the app remembers it. The marks of the crosshair move apart as far as your shots may stray, which is more the faster you go.
 
 A tap fires one shot at what was in the crosshair when your finger came down, also while other fingers move and aim. It has to be shorter than 0.2 seconds and hardly move, or it is a slide. **Tap to fire** and **Show fire buttons** in the settings turn either way of firing off, though the buttons stay if you turn tapping off. While you are out of a round, a tap goes on to the next teammate.
 
@@ -53,11 +53,14 @@ You hear where things happen, and headphones make that a lot clearer: with them 
 **Effects** and **Music** have their own volumes, and **Sound** turns everything off. There is no music while there is something to listen for, and none at all if you were already playing your own.
 
 ## Watch
+While you are out of a round you watch your teammates, from behind or through their own eyes: the **View** button at the bottom changes that.
+
 **Watch** in the menu shows a match without taking a place in it. The **View** button changes how you look at it:
 
 | View | Touch | Gamepad |
 |---|---|---|
 | Follow a robot | Arrows for the previous and next one, drag to look around it | L1 and R1, right stick |
+| First person: what a robot sees | Arrows for the previous and next one | L1 and R1 |
 | From above | Pinch to zoom, drag to move | |
 | Fly, through walls too | As when playing, with arrows for up and down | Sticks, A and B |
 

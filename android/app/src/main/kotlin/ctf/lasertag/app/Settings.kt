@@ -63,6 +63,9 @@ class Settings(context: Context) {
         set(v) { field = v; kept.edit().putBoolean("show_fire", v).apply() }
     @Volatile var leftFire = kept.getBoolean("left_fire", true)
         set(v) { field = v; kept.edit().putBoolean("left_fire", v).apply() }
+    /** Whether you watch teammates through their eyes while you are out. */
+    @Volatile var eyes = kept.getBoolean("eyes", false)
+        set(v) { field = v; kept.edit().putBoolean("eyes", v).apply() }
     /** The blaster you chose last. */
     @Volatile var blaster = Blaster.of(kept.getString("blaster", null))
         set(v) { field = v; kept.edit().putString("blaster", v.key).apply() }

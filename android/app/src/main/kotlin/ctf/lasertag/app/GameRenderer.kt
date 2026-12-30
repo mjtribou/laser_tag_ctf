@@ -125,6 +125,7 @@ class GameRenderer(
     private class Bearing(var heading: Double, var seen: Double)
     private val bearings = HashMap<Int, Bearing>()  // which way each robot's wheels point
     private var robots = HashMap<Int, List<FloatArray>>()
+    private var armOf: Int? = null
     private var hits = 0
     private var hitAt = -1.0
     private var hurt = 0
@@ -225,8 +226,15 @@ class GameRenderer(
         val up = Vec(right.y * ahead.z, -right.x * ahead.z, right.x * ahead.y - right.y * ahead.x)
 
         poseRobots(g, now, dt)
-        if (g is Game) arm.ahead = muzzles.getValue(g.blaster)
-        if (g is Game && g.alive) arm.update(dt, eye, g.yaw, g.pitch, g.predictor.velocity()) else arm.hide()
+        val other = g.players.firstOrNull { it.state.pid == g.inside && it.state.pid != g.pid }
+        if (g.inside != armOf) { armOf = g.inside; arm.hide() }
+        if (g is Game && g.alive) {
+            arm.ahead = muzzles.getValue(g.blaster)
+            arm.update(dt, eye, g.yaw, g.pitch, g.predictor.velocity())
+        } else if (other != null) {
+            arm.ahead = muzzles.getValue(other.state.blaster)
+            arm.update(dt, eye, from.yaw, from.pitch, g.speedOf(other))
+        } else arm.hide()
         startEffects(g, now, eye)
         tracers.update(dt, eye, right, up)
         grenades.update(now, dt, g.view!!, g.arena.blocks, g.rules.get("grenade_fuse", 3.0))
@@ -245,7 +253,11 @@ class GameRenderer(
         drawLights(scene, g, camera, eye, right, up, now)
         if (above != null) drawMarks(g, camera, above, right, up, now) else drawSigns(scene, g, camera, eye, right, up)
         if (above == null && g.guide.marked) drawHint(g.guide, camera, from, now, dt, aspect)
-        if (g is Game) drawCrosshair(g, now, aspect, fov)
+        if (g is Game && g.alive) drawCrosshair(g.climb, g.spread, now, aspect, fov)
+        else if (other != null) {
+            val speed = g.speedOf(other)
+            drawCrosshair(0.0, Shooting.spreadDegrees(g.rules.of(other.state.blaster), kotlin.math.hypot(speed.x, speed.y), abs(speed.z) < 1.0, 0.0), now, aspect, fov)
+        }
     }
 
     // ---------- Working out where things are ----------
@@ -254,7 +266,7 @@ class GameRenderer(
         val base = model.find("Base"); val head = model.find("Head"); val shoulder = model.find("Shoulder.R")
         val posed = HashMap<Int, List<FloatArray>>()
         for (p in g.players) {
-            if (p.state.pid == g.pid) continue
+            if (p.state.pid == g.pid || p.state.pid == g.inside) continue
             val b = bearings.getOrPut(p.state.pid) { Bearing(p.yaw, now) }
             b.seen = now
             if (p.going.x * p.going.x + p.going.y * p.going.y > 1e-6) {
@@ -273,11 +285,11 @@ class GameRenderer(
         val blaster = robot.model.find("Blaster")
         for (s in g.shots) {
             val color = color(s.team)
-            if (s.owner == g.pid) {
-                tracers.fire(arm.muzzle, s.to, s.hit, color, 0.0, s.blaster)
+            if (s.owner == g.pid || s.owner == g.inside && s.owner != null) {
+                tracers.fire(arm.muzzle, s.to, s.hit, color, s.age, s.blaster)
                 if (s.pellet > 0) continue
                 arm.fire()
-                tracers.flash(color, 0.13) { if (g.alive) arm.muzzle else null }
+                tracers.flash(color, 0.13) { if (g.inside == s.owner) arm.muzzle else null }
                 continue
             }
             val owner = s.owner
@@ -401,13 +413,15 @@ class GameRenderer(
             grenade.draw(modelProgram, grenade.model.pose(Mat4.times(Mat4.move(one.at), one.turn)))
         }
         modelProgram.set("uShine", 1f)
-        if (g.alive) {
-            wear(robotSkin, color((g as Game).team))
+        val inside = g.players.firstOrNull { it.state.pid == g.inside }?.state
+        val holder = if (g is Game && g.alive) g.team to g.blaster else inside?.let { it.team to it.blaster }
+        if (holder != null) {
+            wear(robotSkin, color(holder.first))
             modelProgram.set("uFlash", 1.5f * arm.glare)
             glDepthRangef(0f, 0.05f)  // so that walls never cut into it
             for (n in arm.nodes) robot.draw(modelProgram, n, arm.places[n])
-            wear(blasterSkin, color(g.team))
-            hold(g.blaster, arm.tip)
+            wear(blasterSkin, color(holder.first))
+            hold(holder.second, arm.tip)
             glDepthRangef(0f, 1f)
             modelProgram.set("uFlash", 0f)
         }
@@ -445,7 +459,7 @@ class GameRenderer(
         glEnable(GL_BLEND)
         glDepthMask(false)
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
-        for (p in g.players) if (p.state.alive && p.state.pid != g.pid) drawSpot(g, camera, p.at)
+        for (p in g.players) if (p.state.alive && p.state.pid != g.pid && p.state.pid != g.inside) drawSpot(g, camera, p.at)
         glow(camera)
         scene.beacons.draw()
 
@@ -684,14 +698,13 @@ class GameRenderer(
     private val crosshair = GlowMesh()
     private var shownGap = 0.012
 
-    private fun drawCrosshair(g: Game, now: Double, aspect: Double, fov: Double) {
-        if (!g.alive) return
-        val y = tan(Math.toRadians(g.climb)) / tan(Math.toRadians(fov / 2))
+    private fun drawCrosshair(climb: Double, spread: Double, now: Double, aspect: Double, fov: Double) {
+        val y = tan(Math.toRadians(climb)) / tan(Math.toRadians(fov / 2))
         crosshair.clear()
         fun bar(x0: Double, y0: Double, x1: Double, y1: Double, color: FloatArray) =
             crosshair.quad(listOf(Vec(x0 / aspect, y0 + y, 0.0), Vec(x1 / aspect, y0 + y, 0.0), Vec(x1 / aspect, y1 + y, 0.0), Vec(x0 / aspect, y1 + y, 0.0)), color)
         // The marks are as far apart as a shot may stray.
-        val gap = max(0.012, tan(Math.toRadians(g.spread)) / tan(Math.toRadians(fov / 2)))
+        val gap = max(0.012, tan(Math.toRadians(spread)) / tan(Math.toRadians(fov / 2)))
         shownGap += (gap - shownGap) * 0.3
         for ((grow, color) in listOf(0.0025 to DARK, 0.0 to WHITE)) {
             val w = 0.0025 + grow; val a = shownGap - grow; val b = shownGap + 0.024 + grow

@@ -22,6 +22,8 @@ class Controls {
     @Volatile var walk = false
     @Volatile var fire = false
     @Volatile var grenade = false
+    /** Whether to watch teammates through their own eyes, rather than from behind them. */
+    @Volatile var eyes = false
     /** What you would like to have. The server hands it out before the next round. */
     @Volatile var blaster = Blaster.PULSE
 
@@ -134,7 +136,7 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
         private set
 
     private val ownNoises = OwnNoises(rules.runSpeed, rules.jumpSpeed)
-    override val ownMotor get() = ownNoises.motor
+    override val ownMotor get() = if (alive) ownNoises.motor else super.ownMotor
 
     override fun update(now: Double, dt: Double) {
         shots.clear(); explosions.clear(); effects.clear(); noises.clear()
@@ -369,9 +371,11 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
 
     // ---------- What to show ----------
     override val followed get() = watching.pid
+    override val inside get() = if (alive) pid else watching.pid.takeIf { controls.eyes }
 
     override val camera: Camera? get() {
         val watched = players.firstOrNull { it.state.pid == watching.pid }
+        if (watched != null && inside == watched.state.pid) return eyesOf(watched)
         val eye = if (watched != null) Watching.cameraBehind(watched.at, yaw, pitch, arena.blocks) else eye()
         return eye?.let { Camera(it, yaw, pitch) }
     }
@@ -418,6 +422,8 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
             orders = orders, alive = alive, health = health, mostHealth = mostHealth, ammo = ammo, magazine = mine.magazine,
             blaster = blaster.takeIf { rules.severalBlasters }, wanted = controls.blaster.takeIf { rules.severalBlasters },
             choosing = rules.severalBlasters && s.rounds != null && s.rounds.phase != "live",
+            throughEyes = if (watched != null) controls.eyes else null,
+            mayChoose = rules.severalBlasters && (!alive || s.rounds != null && s.rounds.phase != "live"),
             reloading = if (alive && left > 0.0) (1.0 - left / mine.reloadSeconds).coerceIn(0.0, 1.0).toFloat() else null,
             grenade = grenadeSince?.let { min(1.0, (now - it) / rules.grenadeCharge).toFloat() },
             hasGrenade = hasGrenade,

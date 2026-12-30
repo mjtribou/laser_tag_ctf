@@ -44,7 +44,7 @@ import kotlin.math.min
  */
 @SuppressLint("ViewConstructor")
 class TouchScreen(context: Context, private val settings: Settings, private val controls: Controls, private val watch: WatchControls?, private val hintEdge: (DoubleArray) -> Unit, private val openMenu: () -> Unit) : View(context) {
-    private enum class Job { FREE, FIRE, FIRE_LEFT, JUMP, WALK, GRENADE, BLASTER, PULSE, SCATTER, LONGSHOT, SCORES, MENU, WAY, AUTO, PREVIOUS, NEXT, UP, DOWN, MAP }
+    private enum class Job { FREE, FIRE, FIRE_LEFT, JUMP, WALK, GRENADE, EYES, BLASTER, PULSE, SCATTER, LONGSHOT, SCORES, MENU, WAY, AUTO, PREVIOUS, NEXT, UP, DOWN, MAP }
     private class Finger(val job: Job, var x: Float, var y: Float)
     /** A round button, or a long one if it goes on for [w] to both sides. */
     private class Spot(val job: Job, val x: Float, val y: Float, val r: Float, val w: Float = 0f) {
@@ -62,8 +62,9 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
     private val fingers = HashMap<Int, Finger>()
     private var spots = emptyList<Spot>()
     private var cards = emptyList<Spot>()  // to choose a blaster from
-    private var picking = false  // outside of the time when everyone does
-    private val choice get() = hud?.takeIf { it.watching == null && it.blaster != null }
+    @Volatile private var picking = false  // outside of the time when everyone does
+    @Volatile private var choiceSince = 0.0  // when the cards or the button for them appeared
+    private val choice get() = hud?.takeIf { it.watching == null && it.blaster != null && it.mayChoose }
     private val choosing get() = choice?.let { it.choosing || picking } ?: false
     private var restX = 0f
     private var restY = 0f
@@ -79,6 +80,8 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
 
     /** Takes what to write. Called from the graphics thread, every frame. */
     fun show(state: HudState, everyone: List<PlayerState>, framesPerSecond: Int) {
+        if (!state.mayChoose) picking = false
+        if (state.mayChoose && hud?.mayChoose != true || state.choosing && hud?.choosing != true) choiceSince = seconds()
         val changed = state != hud || (scores && everyone !== players) || (settings.showRate && framesPerSecond != rate)
         hud = state
         players = everyone
@@ -120,6 +123,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
             Spot(Job.WALK, right - dp(202f), bottom - dp(42f), dp(27f)),
             Spot(Job.GRENADE, right - dp(38f), bottom - dp(146f), dp(28f)),
             Spot(Job.BLASTER, right - dp(118f), bottom - dp(170f), dp(18f), dp(26f)),
+            Spot(Job.EYES, width / 2f, bottom - dp(20f), dp(19f), dp(43f)),
             Spot(Job.FIRE_LEFT, left + dp(40f), top + dp(116f), dp(30f)).takeIf { settings.fireButtons && settings.leftFire },
             Spot(Job.MENU, left + dp(20f), top + dp(20f), dp(18f)),
             Spot(Job.SCORES, right - dp(20f), top + dp(20f), dp(18f)),
@@ -148,7 +152,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
             Spot(Job.WAY, right - dp(146f), bottom - dp(20f), dp(19f), dp(43f)),
         )
         spots = always + when (watch.way) {
-            Way.FOLLOW -> listOf(
+            Way.FOLLOW, Way.EYES -> listOf(
                 Spot(Job.PREVIOUS, left + dp(38f), bottom - dp(38f), dp(30f)), Spot(Job.NEXT, right - dp(38f), bottom - dp(38f), dp(30f)),
                 Spot(Job.AUTO, left + dp(146f), bottom - dp(20f), dp(19f), dp(43f)),
             )
@@ -175,19 +179,21 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
     }
 
     private fun down(id: Int, x: Float, y: Float, time: Double) {
-        val spot = (if (choosing) cards else emptyList()).firstOrNull { it.distance(x, y) <= it.r } ?: spots.filter { it.job != Job.BLASTER || choice != null }.filter { it.distance(x, y) <= it.r + dp(9f) }.minByOrNull { it.distance(x, y) / it.r }
+        val sure = seconds() - choiceSince > 0.6  // whoever was still firing did not mean to choose
+        val spot = (if (choosing && sure) cards else emptyList()).firstOrNull { it.distance(x, y) <= it.r } ?: spots.filter { (it.job != Job.BLASTER || choice != null && sure) && (it.job != Job.EYES || hud?.throughEyes != null) }.filter { it.distance(x, y) <= it.r + dp(9f) }.minByOrNull { it.distance(x, y) / it.r }
         val job = spot?.job ?: if (watch?.way == Way.ABOVE) Job.MAP else Job.FREE
         fingers[id] = Finger(job, x, y)
         when (job) {
             Job.FREE -> {
                 useSettings()
-                loose.down(id, x.toDouble() / density, y.toDouble() / density, time, left = watch?.way != Way.FOLLOW && x < width * 0.42f)
+                loose.down(id, x.toDouble() / density, y.toDouble() / density, time, left = watch?.way?.ofRobot != true && x < width * 0.42f)
             }
             Job.FIRE, Job.FIRE_LEFT -> controls.pressFire()
             Job.JUMP -> controls.pressJump()
             Job.WALK -> controls.walk = !controls.walk
             Job.GRENADE -> controls.grenade = true
             Job.BLASTER -> picking = !picking
+            Job.EYES -> { controls.eyes = !controls.eyes; settings.eyes = controls.eyes }
             Job.PULSE, Job.SCATTER, Job.LONGSHOT -> { choose(CARDS.getValue(job)); picking = false }
             Job.SCORES -> scores = !scores
             Job.MENU -> openMenu()
@@ -203,7 +209,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
     private fun choose(blaster: Blaster) { controls.blaster = blaster; settings.blaster = blaster }
 
     /** For a gamepad. */
-    fun nextBlaster() { choose(Blaster.entries[(controls.blaster.ordinal + 1) % Blaster.entries.size]); invalidate() }
+    fun nextBlaster() { if (choice != null) choose(Blaster.entries[(controls.blaster.ordinal + 1) % Blaster.entries.size]); invalidate() }
 
     /** Goes on to the next way to watch. */
     fun changeWay() {
@@ -241,7 +247,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         f.x = x; f.y = y
         when (f.job) {
             Job.FREE -> loose.move(id, x.toDouble() / density, y.toDouble() / density, time)
-            Job.MENU, Job.SCORES, Job.BLASTER, Job.PULSE, Job.SCATTER, Job.LONGSHOT, Job.FIRE_LEFT, Job.WAY, Job.AUTO, Job.MAP -> {}
+            Job.MENU, Job.SCORES, Job.EYES, Job.BLASTER, Job.PULSE, Job.SCATTER, Job.LONGSHOT, Job.FIRE_LEFT, Job.WAY, Job.AUTO, Job.MAP -> {}
             else -> controls.turn(-dx * settings.turning, -dy * settings.turning * (if (settings.invertPitch) -1 else 1))
         }
     }
@@ -518,7 +524,8 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
                     val left = hud.grenadeIn
                     if (left != null) write(c, "$left", s.x, s.y + dp(7f), 20f, Color.LTGRAY) else drawIcon(c, s, alpha)
                 }
-                Job.BLASTER -> hud.blaster?.let { drawLong(c, s, it.label, if (hud.wanted == it) "Blaster" else "Next: ${hud.wanted?.label}", picking) }
+                Job.BLASTER -> choice?.blaster?.let { drawLong(c, s, it.label, if (hud.wanted == it) "Blaster" else "Next: ${hud.wanted?.label}", picking) }
+                Job.EYES -> hud.throughEyes?.let { drawLong(c, s, if (it) "First person" else "Behind", "View", false) }
                 Job.WALK -> { drawButton(c, s, controls.walk); write(c, "Walk", s.x, s.y + dp(4.5f), 13f, Color.WHITE) }
                 Job.SCORES -> { drawButton(c, s, scores); drawIcon(c, s) }
                 else -> { drawButton(c, s, s.job in held); drawIcon(c, s) }
@@ -564,15 +571,16 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
     private fun drawWatching(c: Canvas, hud: WatchHud) {
         val held = fingers.values.map { it.job }.toSet()
         for (s in spots) when (s.job) {
-            Job.WAY -> drawLong(c, s, when (hud.way) { Way.FOLLOW -> "Follow"; Way.ABOVE -> "From above"; Way.FREE -> "Fly" }, "View", false)
+            Job.WAY -> drawLong(c, s, when (hud.way) { Way.FOLLOW -> "Follow"; Way.EYES -> "First person"; Way.ABOVE -> "From above"; Way.FREE -> "Fly" }, "View", false)
             Job.AUTO -> drawLong(c, s, if (hud.auto) "On" else "Off", "Find the action", hud.auto)
             Job.SCORES -> { drawButton(c, s, scores); drawIcon(c, s) }
             else -> { drawButton(c, s, s.job in held); drawIcon(c, s) }
         }
         if (hud.way == Way.FREE) drawStick(c)
-        if (hud.way == Way.FOLLOW && hud.name.isNotEmpty()) drawPlate(c, hud)
+        if (hud.way.ofRobot && hud.name.isNotEmpty()) drawPlate(c, hud)
         val hint = when (hud.way) {
             Way.FOLLOW -> "Drag to look around"
+            Way.EYES -> "What this robot sees"
             Way.ABOVE -> "Pinch to zoom, drag to move"
             Way.FREE -> "Move on the left, look on the right"
         }

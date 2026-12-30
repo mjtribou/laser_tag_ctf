@@ -31,6 +31,10 @@ data class HudState(
     val blaster: Blaster? = null,
     val wanted: Blaster? = null,
     val choosing: Boolean = false,
+    /** False while you are playing, when a button for it would only be in the way. */
+    val mayChoose: Boolean = false,
+    /** While you watch a teammate: whether you do so through their eyes. */
+    val throughEyes: Boolean? = null,
     /** How much of a reload is done, from 0 to 1. */
     val reloading: Float? = null,
     /** How far a grenade will go, from 0 to 1. */

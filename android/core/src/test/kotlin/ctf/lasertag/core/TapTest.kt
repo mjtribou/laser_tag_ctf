@@ -213,6 +213,39 @@ class TapTest {
         assertEquals(listOf(Blaster.SCATTER, Blaster.SCATTER, 4, false), listOf(hud.blaster, hud.wanted, hud.magazine, hud.choosing))
     }
 
+    @Test fun seesThroughTheEyesOfATeammateWhenOut() {
+        more = """, "rounds": {"enabled": true, "round": 1, "phase": "live", "seconds": 9, "alive": {"0": 2, "1": 1}, "to_win": 5, "wins": {"0": 0, "1": 0}, "result": null}"""
+        hands.eyes = true
+        join()
+        assertEquals("your own", 1, game.inside)
+        assertNull(game.hud(seconds()).throughEyes)
+        alive = false
+        run(1.8)
+        assertEquals(2, game.inside)
+        assertEquals(Camera(Vec(-5.0, 0.0, 0.9 + 0.3 * 1.8), 0.0, 0.0), game.camera)
+        assertEquals(true, game.hud(seconds()).throughEyes)
+        hands.eyes = false
+        run(0.1)
+        assertNull(game.inside)
+        assertTrue("from behind", (game.camera!!.eye - Vec(-5.0, 0.0, 0.9)).length() > 1.5)
+        assertEquals(false, game.hud(seconds()).throughEyes)
+    }
+
+    @Test fun nothingToChooseWhileYouPlay() {
+        blasters = """, "blasters": {"pulse": {}, "scatter": {}}"""
+        fun phase(name: String, up: Boolean): List<Boolean> {
+            more = """, "rounds": {"enabled": true, "round": 1, "phase": "$name", "seconds": 9, "alive": {"0": 2, "1": 1}, "to_win": 5, "wins": {"0": 0, "1": 0}, "result": null}"""
+            alive = up
+            run(0.5)
+            return game.hud(seconds()).let { listOf(it.choosing, it.mayChoose) }
+        }
+        join()
+        assertEquals(listOf(true, true), phase("ready", true))
+        assertEquals("playing", listOf(false, false), phase("live", true))
+        assertEquals("out", listOf(false, true), phase("live", false))
+        assertEquals(listOf(true, true), phase("over", false))
+    }
+
     @Test fun nothingComesLaterOfATapWithoutAmmunition() {
         join()
         ammo = 0; run(0.3)

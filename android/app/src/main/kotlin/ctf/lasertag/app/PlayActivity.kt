@@ -53,6 +53,7 @@ class PlayActivity : Activity() {
         super.onCreate(state)
         settings = Settings(this)
         controls.blaster = settings.blaster
+        controls.eyes = settings.eyes
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         volumeControlStream = AudioManager.STREAM_MUSIC
 

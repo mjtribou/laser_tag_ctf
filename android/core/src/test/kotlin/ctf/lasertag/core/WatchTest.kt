@@ -215,6 +215,14 @@ class WatchTest {
             assertFalse(watch.auto)
             val again = play { it !== first && it.view != null && hellos.size == 2 }
             assertEquals("p13", again.hud(seconds()).watching!!.name)
+            assertNull(again.inside)
+            watch.nextWay()
+            val seeing = play { it.hud(seconds()).watching!!.way == Way.EYES && it.inside != null }
+            val eyes = seeing.players.first { it.state.pid == seeing.inside }
+            assertEquals("p13", eyes.state.name)
+            assertEquals(Camera(eyes.at + Vec(0.0, 0.0, 0.3 * 1.7), eyes.yaw, eyes.pitch), seeing.camera)
+            controls.turn(40.0, 10.0)
+            play { it.inside != null && it.camera!!.yaw == eyes.yaw }  // turning does not turn their head
             for (way in listOf(Way.ABOVE, Way.FREE, Way.FOLLOW)) { watch.nextWay(); play { it.hud(seconds()).watching!!.way == way && it.camera != null } }
             client.leave()
         }

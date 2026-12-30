@@ -35,7 +35,7 @@ abstract class Match(protected val session: Session, val timeline: Timeline = Ti
     val noises = ArrayList<Noise>()
     /** The robots' motors, and how loud your own is. */
     val motors get() = finder.motors
-    open val ownMotor get() = 0.0
+    open val ownMotor get() = motors[inside]?.much ?: 0.0
     protected val finder by lazy { NoiseFinder(arena.blocks, arena.capturePoints, rules.runSpeed, pid.takeIf { it != NOBODY }, session.team.takeIf { pid != NOBODY }) }
     private val newExplosions = NewExplosions()
     private var newestBeam = 0.0
@@ -49,6 +49,17 @@ abstract class Match(protected val session: Session, val timeline: Timeline = Ti
     open val listener: Camera? get() = camera
     /** Whom the camera follows, if anyone. */
     abstract val followed: Int?
+    /** Through whose eyes you look, if anyone's: your own, or those of a robot you watch. */
+    abstract val inside: Int?
+
+    /** Where someone's eyes are, and which way they look. */
+    protected fun eyesOf(p: ShownPlayer) = Camera(p.at + Vec(0.0, 0.0, Shooting.EYE_HEIGHT * rules.height), p.yaw, p.pitch)
+
+    /** How fast someone else moves now, in metres a second. */
+    fun speedOf(p: ShownPlayer): Vec {
+        val gap = view?.let { it.after.time - it.before.time } ?: 0.0
+        return if (gap > 1e-3) p.going * (1.0 / gap) else Vec.ZERO
+    }
 
     abstract fun update(now: Double, dt: Double)
     abstract fun hud(now: Double): HudState
