@@ -114,7 +114,7 @@ const ABOUT = {rush:'orders to keep moving', ambush:'orders to lie in wait', tog
 // ---------- The page ----------
 const state = el('span', {className:'state'}), more = el('nav');
 function draw() {
-  SLOT = {}; Object.keys(D.styles).forEach((n, i) => SLOT[n] = `var(--s${i + 1})`); for (const n of ['with it', 'walked', ...Object.values(CHOICES).map(c => c[0].toLowerCase())]) SLOT[n] = 'var(--s1)'; ROUNDS = D.kind === 'rounds';
+  SLOT = {}; Object.keys(D.styles).forEach((n, i) => SLOT[n] = `var(--s${i + 1})`); for (const n of ['with it', ...[FIGHT, QUIET].flatMap(Object.values).map(c => c[0].toLowerCase())]) SLOT[n] = 'var(--s1)'; ROUNDS = D.kind === 'rounds';
   const point = ROUNDS ? 'rounds' : 'captures', scripted = Object.keys(D.scripted).filter(n => learners().some(l => D.won[l]?.[n]));
   const at = scrollY; drawn = D.matches; main.replaceChildren(); hush();
   main.append(el('header', {}, el('div', {className:'head'}, el('h1', {textContent:'Commander training'}), state, more),
@@ -128,7 +128,7 @@ function draw() {
   const W = Math.max(330, main.clientWidth - (innerWidth > 600 ? 64 : 44));
   card('Matches won against the scripted commanders', 'Averaged over all of them. 50% is even. Tap a name to show or hide it everywhere.', legend(),
     el('div', {className:'plot'}, chart(learners().map(n => [n, smooth(of(n, 'scripted'))]), {W, H:W > 600 ? 320 : 260, mark:.5, ends:true})));
-  duels(D.agents?.duel);
+  reflexes(D.agents?.reflex);
   const plain = scripted.includes('Comet') ? 'Comet only rushes and shoots: above 50% means that tactics pay. ' : '';
   card(`Share of ${point} won, by opponent`, `${plain}Each point counts at least the last ten rounds of training, so small wiggles are luck.`, small(...scripted.map(o =>
     [o, D.scripted[o], chart(learners().map(n => [n, D.won[n]?.[o] || []]), {mark:.5, low:.2, high:1, unit:point})])));
@@ -147,7 +147,7 @@ function draw() {
   if (latest.length) card('Arena by arena', 'Matches won against the scripted commanders, in %.',
     heat(latest, arenas, (a, b) => { const s = D.arenas[a]?.[b]; return s && {text:Math.round(100 * s[0]), value:s[0], tip:`${pct(s[0])}\n${a} on ${b}\n${s[1]} matches`}; }, split));
   part('How everyone plays', 'In %, over the same matches. Darker is more.', heat(shown, Object.keys(ABOUT).filter(h => shown.some(n => D.habits[n]?.[h])), (a, h) => { const v = D.habits[a]?.[h]; return v != null && {text:Math.round(100 * v), value:v, tip:`${pct(v)}\n${a}: ${ABOUT[h]}`}; }, v => `color-mix(in srgb, rgb(var(--high)) ${Math.round(v * 60)}%, var(--card))`));
-  looks(D.agents?.fighter);
+  before(D.agents?.duel, 'fights'); before(D.agents?.fighter, 'where to look');
   const line = key => learners().map(n => [n, smooth(of(n, key))]);
   part('Under the hood', 'For whoever looks after the training.', small(
     ['Score against their own last copy', 'Above 50% means still getting better.', chart(line('last_copy'), {mark:.5})],
@@ -158,32 +158,38 @@ function draw() {
     ['Matches a minute', 'How fast the computers play.', chart([['All', D.speed]], {format:whole, low:0})]));
   scrollTo(0, at);
 }
-// ---------- The agents that robots share ----------
-const CHOICES = {usual:['As usual', 'What the plain rules say'], stop:['Stop', 'Stand still to shoot'], side:['Sidestep', 'To the left or right of the enemy'], push:['Push', 'Towards the enemy'], back:['Back off', 'Away from the enemy'],
+// ---------- The agent that robots share ----------
+const FIGHT = {usual:['As usual', 'What the plain rules say'], stop:['Stop', 'Stand still to shoot'], side:['Sidestep', 'To the left or right of the enemy'], push:['Push', 'Towards the enemy'], back:['Back off', 'Away from the enemy'],
   hide:['Hide', 'Go somewhere close by where nobody would see it'], others:['Other target', 'Shoot at someone else than the nearest'], held:['Hold fire', 'Have someone in view and not shoot']};
-const share1 = v => `${(100 * v).toFixed(1)}%`, give = s => s ? `${share1(s[0])} ± ${(100 * s[1]).toFixed(1)}` : '–';
+const QUIET = {'as usual':['As usual', 'What the plain rules say'], ahead:['Ahead', 'The way it is going'], seen:['Where seen', 'Where an enemy was seen'], heard:['Where heard', 'Where an enemy was heard'], watch:['As told', 'What its commander wants it to watch'],
+  shot:['Shot from', 'Where a shot came from'], corner:['Corner', 'One that someone may come round'], behind:['Behind', 'Over its shoulder'], walk:['Walk', 'Move slowly, to be silent']};
+const share1 = v => `${(100 * v).toFixed(1)}%`, give = s => s ? `${share1(s[0])} ± ${(100 * s[1]).toFixed(1)}` : '–', times = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
 const verdict = s => !s ? 'nothing yet' : s[0] - s[1] > .5 ? 'better with it' : s[0] + s[1] < .5 ? 'worse with it' : 'no clear difference';
 const lead = (points, from) => chart([['with it', points]], {format:share1, mark:.5, from, W:innerWidth > 700 ? 480 : 340, low:Math.min(.45, ...points.map(p => p[1] - .005)), high:Math.max(.55, ...points.map(p => p[1] + .005)), unit:'matches'});
-function duels(a) {
+const worth = (a, from) => [['Rounds won', 'By teams with it against teams without it. Each point is ten rounds of training.', lead(a.won, from)], ['Eliminations', 'In the same matches. There are more of them, so luck matters less. It is not trained for these.', lead(a.out, from)]];
+const heading = text => el('h3', {textContent:text, style:'font-size:14px;margin:16px 0 0'});
+function habit(rows, choices, usual) {  // what it would do by situation, against what it would have done at first
+  const key = c => Object.keys(choices).find(k => choices[k][0] === c), cell = (r, c) => rows[r][key(c) === usual ? 'usual' : key(c)];
+  return heat(Object.keys(rows).filter(r => Object.values(rows[r]).some(s => s[2] >= 20)), Object.values(choices).map(c => c[0]), (r, c) => { const s = cell(r, c);
+    return s && s[2] >= 20 && {text:(100 * s[0]).toFixed(s[0] < .095 ? 1 : 0), value:Math.max(0, Math.min(1, .5 + 4 * (s[0] - s[1]))), tip:`${share1(s[0])}, and ${share1(s[1])} at first\n${r}: ${c.toLowerCase()}\n${s[2]} moments`}; }, split);
+}
+function reflexes(a) {
   if (!a) return;
-  const tile = (v, what) => el('div', {className:'tile'}, el('b', {textContent:v}), el('span', {textContent:what})), from = a.began >= D.hours - .05 ? 0 : a.began, late = `last ${a.lately} rounds of training`;
-  const kinds = Object.keys(CHOICES).filter(k => a.picks[k]?.length);
-  const box = card('Learning to fight', `One agent that all robots share. Five times a second in a fight, it picks how to move, whom to shoot at and whether to hold fire. It ${a.active ? 'is learning now' : 'is not learning at the moment'}. In a quarter of the matches only one team has it, which shows what it is worth.`,
+  const tile = (v, what) => el('div', {className:'tile'}, el('b', {textContent:v}), el('span', {textContent:what})), from = a.began >= D.hours - .05 ? 0 : a.began, late = a.lately === 1 ? 'last round of training' : `last ${a.lately} rounds of training`;
+  const box = card('What robots learn to do by themselves', `One agent that all robots share picks where to look and whether to walk, and in a fight how to move, whom to shoot at and whether to hold fire. It ${a.active ? 'is learning now' : 'is not learning at the moment'}. In a quarter of the matches only one team has it, which shows what it is worth.`,
     el('div', {className:'tiles', style:'margin-top:12px'}, tile(give(a.now.won), `rounds won with it, against teams without it: ${verdict(a.now.won)} (${late})`), tile(give(a.now.out), `of eliminations, in the same matches: ${verdict(a.now.out)}`), tile(whole(a.updates), `times it has learned, from ${(a.choices / 1e6).toFixed(1)} million choices`)),
-    small(['Rounds won', 'By teams with it against teams without it. Each point is ten rounds of training.', lead(a.won, from)], ['Eliminations', 'In the same matches. There are more of them, so luck matters less. It is not trained for these.', lead(a.out, from)]));
-  box.append(el('h3', {textContent:'Does it make rushing pay?', style:'font-size:14px;margin:16px 0 0'}), el('p', {textContent:`Rounds that Comet, who only rushes, wins against the learned commanders. It should never be more than half. With everyone using the agent: ${give(a.rush.with)}. With nobody using it: ${give(a.rush.without)}.`}));
-  if (Object.keys(a.arenas).length) box.append(el('h3', {textContent:'Arena by arena', style:'font-size:14px;margin:16px 0 0'}), el('p', {textContent:`Rounds won with it, in %, over the ${late}.`}),
+    small(...worth(a, from)));
+  box.append(heading('Does it make rushing pay?'), el('p', {textContent:`Rounds that Comet, who only rushes, wins against the learned commanders. It should never be more than half. With everyone using the agent: ${give(a.rush.with)}. With nobody using it: ${give(a.rush.without)}.`}));
+  if (Object.keys(a.arenas).length) box.append(heading('Arena by arena'), el('p', {textContent:`Rounds won with it, in %, over the ${late}.`}),
     heat(['With it'], Object.keys(a.arenas), (r, c) => { const s = a.arenas[c]; return s && {text:(100 * s[0]).toFixed(0), value:.5 + 3 * (s[0] - .5), tip:`${give(s)}\n${c}\n${s[2]} matches`}; }, split));
-  if (a.situations) box.append(el('h3', {textContent:'What it would do, by situation', style:'font-size:14px;margin:16px 0 0'}), el('p', {textContent:'In %, each time in the same moments from real matches, and only where there is that choice. Blue is more than before it learned anything, red is less.'}),
-    heat(Object.keys(a.situations).filter(r => Object.values(a.situations[r]).some(s => s[2] >= 20)), Object.keys(CHOICES).map(k => CHOICES[k][0]), (r, c) => { const s = a.situations[r][Object.keys(CHOICES).find(k => CHOICES[k][0] === c)]; return s && s[2] >= 20 && {text:(100 * s[0]).toFixed(s[0] < .095 ? 1 : 0), value:Math.max(0, Math.min(1, .5 + 4 * (s[0] - s[1]))), tip:`${share1(s[0])}, and ${share1(s[1])} at first\n${r}: ${c.toLowerCase()}\n${s[2]} moments`}; }, split));
-  const more = el('details', {open:openParts.has('picks')}, el('summary', {textContent:'What it picked in matches, through time', style:'cursor:pointer;margin-top:16px;font-size:14px;font-weight:600'}),
-    small(...kinds.map(k => [CHOICES[k][0], CHOICES[k][1], chart([[CHOICES[k][0].toLowerCase(), smooth(a.picks[k])]], {format:share1, from})])));
+  if (a.situations) box.append(heading('What it would do in a fight'), el('p', {textContent:'In %, each time in the same moments from real matches, and only where there is that choice. Blue is more than before it learned anything, red is less.'}), habit(a.situations.fights, FIGHT, 'usual'),
+    heading('What it would look at with nobody in view'), habit(a.situations.quiet, QUIET, 'as usual'));
+  const more = el('details', {open:openParts.has('picks')}, el('summary', {textContent:'What it picked in matches, through time', style:'cursor:pointer;margin-top:16px;font-size:14px;font-weight:600'}));
+  for (const [title, choices] of [['In a fight', FIGHT], ['With nobody in view', QUIET]]) more.append(heading(title), small(...Object.keys(choices).filter(k => a.picks[k]?.length).map(k => [choices[k][0], choices[k][1], chart([[choices[k][0].toLowerCase(), smooth(a.picks[k])]], {format:share1, from})])));
   more.addEventListener('toggle', () => more.open ? openParts.add('picks') : openParts.delete('picks')); box.append(more);
 }
-function looks(a) {
-  if (!a) return;
-  part(`Learning where to look${a.active ? '' : ' (paused)'}`, `Another agent, for robots with nobody in view: where to look, and whether to walk. It learned ${a.updates} times. In its last ${a.lately} rounds of training, teams with it won ${give(a.now.won)} of the rounds against teams without it: ${verdict(a.now.won)}.`,
-    small(['Rounds won', 'By teams with it against teams without it.', lead(a.won, a.began)], ['As usual', 'How often it did what the plain rules say.', chart([['as usual', smooth(a.picks.usual || [])]], {format:share1, from:a.began})], ['Walked', 'How often it had a robot walk, to be silent.', chart([['walked', smooth(a.picks.walk || [])]], {format:share1, from:a.began})]));
+function before(a, what) {  // agents from before there was one for everything
+  if (a) part(`Earlier: an agent only for ${what}`, `It learned ${times(a.updates, 'time')}. In its last ${times(a.lately, 'round')} of training, teams with it won ${give(a.now.won)} of the rounds against teams without it: ${verdict(a.now.won)}.`, small(...worth(a, a.began)));
 }
 function ratings() {
   const rows = D.ratings.filter(r => r.kind !== 'past').concat(D.ratings.filter(r => r.kind === 'past').slice(0, 4)).sort((a, b) => b.rating - a.rating);

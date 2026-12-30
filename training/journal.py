@@ -51,7 +51,7 @@ def match_entry(played: Played, **more: Any) -> Dict[str, Any]:
     s, r = played.game.setup, played.result
     return {
         **more, "arena": s.arena, "seed": s.seed, "seconds": s.seconds, "per_team": s.per_team, "to_win": s.to_win, "skill": s.skill, **({} if s.pauses else {"pauses": False}), **({"drill": s.drill} if s.drill else {}), **({"moments": s.moments} if s.moments else {}),
-        **({"fighters": list(played.game.fighters)} if any(played.game.fighters) else {}), **({"duels": list(played.game.duels)} if any(played.game.duels) else {}), **({"sure": True} if played.game.sure else {}),
+        **({"reflexes": list(played.game.reflexes)} if any(played.game.reflexes) else {}), **({"sure": True} if played.game.sure else {}),
         "red": _player(played.game.red), "blue": _player(played.game.blue), "lasted": r.seconds, "captures": r.captures,
         "tags": r.tags, "pickups": r.pickups, "falls": r.falls,
         "habits": [played.habits[TEAM_RED], played.habits[TEAM_BLUE]], "decisions": [played.decisions[TEAM_RED], played.decisions[TEAM_BLUE]],
@@ -62,7 +62,7 @@ def game_of(entry: Dict[str, Any]) -> Game:
     """Return the game that a line of matches.jsonl is about, to play it again."""
     setup = Setup(entry["arena"], seed=entry["seed"], seconds=entry["seconds"], per_team=entry["per_team"], to_win=entry["to_win"], skill=entry["skill"],
                   pauses=entry.get("pauses", True), drill=entry.get("drill", ""), moments=tuple(entry.get("moments", ())))
-    return Game(setup, Player(**entry["red"]), Player(**entry["blue"]), fighters=tuple(entry.get("fighters", ("", ""))), duels=tuple(entry.get("duels", ("", ""))), sure=entry.get("sure", False))
+    return Game(setup, Player(**entry["red"]), Player(**entry["blue"]), reflexes=tuple(entry.get("reflexes", ("", ""))), sure=entry.get("sure", False))
 
 
 def score_of(entry: Dict[str, Any]) -> float:

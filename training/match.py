@@ -44,8 +44,7 @@ class Setup:
     hz: int = 60
     pauses: bool = True  # before and after a round, as in the real game; without them more fits in
     drill: str = ""  # what rounds start with, one of training.drills, instead of everyone at their base
-    fighters: Optional[Mapping[str, Any]] = None  # as "fighters" under "bot" in the settings, see game.fighter
-    duels: Optional[Mapping[str, Any]] = None  # and as "duels", see game.duel
+    reflexes: Optional[Mapping[str, Any]] = None  # as "reflexes" under "bot" in the settings, see game.reflexes
     moments: Tuple[Mapping[str, Any], ...] = ()  # for the drill "real", see training.drills
 
 
@@ -75,8 +74,7 @@ def config(setup: Setup) -> Dict[str, Any]:
     cfg["server"]["bot"].update(fill=True, per_team_target=setup.per_team, commanders={"red": setup.red, "blue": setup.blue})
     if not setup.pauses:
         cfg["server"]["rounds"].update(ready_seconds=1.0, after_seconds=0.5)
-    cfg["server"]["bot"]["fighters"] = dict(setup.fighters) if setup.fighters else None
-    cfg["server"]["bot"]["duels"] = dict(setup.duels) if setup.duels else None
+    cfg["server"]["bot"]["reflexes"] = dict(setup.reflexes) if setup.reflexes else None
     if setup.skill is not None:
         cfg["server"]["bot"]["skill"] = dict(setup.skill)
     return cfg

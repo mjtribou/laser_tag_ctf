@@ -215,8 +215,7 @@ class GameMode:
 
         from game.bot_ai import AStarBotBrain
         from game.bot_skill import roll
-        from game.duel import Duel
-        from game.fighter import Judgement
+        from game.reflexes import Reflex
 
         team = player.team
         base_pos = self.server.mapdata.red_base if team == TEAM_RED else self.server.mapdata.blue_base
@@ -246,10 +245,8 @@ class GameMode:
             skill=roll(self._skill_settings(bot_cfg, team)),
             gameplay=self.server.cfg.get("gameplay", {}) if bot_cfg.get("grenades", True) else None,
         )
-        fighter = self.server.fighters[team]
-        brain.judgement = Judgement(fighter) if fighter is not None else None
-        duellists = self.server.duellists[team]
-        brain.duel = Duel(duellists) if duellists is not None else None
+        reflexes = self.server.reflexes[team]
+        brain.reflex = Reflex(reflexes) if reflexes is not None else None
         return brain
 
     @staticmethod
@@ -300,10 +297,8 @@ class GameMode:
         mover = getattr(self.server.bot_brains.get(pid), "mover", None)
         if mover is not None:
             mover.new_life()
-            if self.server.bot_brains[pid].judgement is not None:
-                self.server.bot_brains[pid].judgement.forget()
-            if self.server.bot_brains[pid].duel is not None:
-                self.server.bot_brains[pid].duel.forget()
+            if self.server.bot_brains[pid].reflex is not None:
+                self.server.bot_brains[pid].reflex.forget()
             if self.server.bot_brains[pid].hands is not None:
                 self.server.bot_brains[pid].hands.drop_it()
 

@@ -1,4 +1,4 @@
-"""Keeps a record of what robots chose to look at in a match, or to do in a fight, and what came of it.
+"""Keeps a record of what robots chose to do by themselves in a match, and what came of it.
 
 What counts is winning the round, as for commanders. A little is for a robot's
 own doing, which it notices sooner: hits given and taken, and who sees whom
@@ -9,11 +9,11 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Mapping, Tuple
+from typing import Any, Dict, Iterable, List, Tuple
 
 import numpy as np
 
-from game import duel, fighter
+from game.reflexes import FOES, WIDTH, Scene
 
 from .rewards import standing, won
 
@@ -21,14 +21,14 @@ HIT = 0.05  # when winning a round is worth 1
 FIRST = 0.03  # for having an enemy in view who has not noticed
 AFRESH = 3.0  # seconds without seeing someone before it counts again
 FADES = 25.0  # seconds; what comes later is hardly put down to a choice
-SMOOTH = 0.95
-SOON = 4.0  # seconds; in a fight, what comes of a choice mostly does so within this
-KEEP = 220  # choices to send home from a team's match: there are far more than it takes
+SOON = {True: 4.0, False: 8.0}  # seconds; most of what comes of a choice does so within this, in a fight or not
+KEEP = {True: 120, False: 90}  # choices to send home from a team's match, in fights and not: there are more than it takes
+SIZES = {"mates": 7, "foes": FOES, "looks": 16, "moves": 8, "throws": 0}  # room for
 
 
-MATES = 7  # room for
-LOOK_SIZES = {"mates": MATES, "foes": fighter.FOES, "options": fighter.MOST}
-DUEL_SIZES = {"mates": MATES, "foes": duel.FOES, "moves": duel.MOST}
+def busy(scene: Scene) -> bool:
+    """Return whether a choice was made in a fight."""
+    return len(scene.moves) > 0
 
 
 @dataclass
@@ -43,22 +43,7 @@ class _Life:
 
 
 class Record:
-    """What robots chose to look at."""
-
-    first = FIRST
-
-    @staticmethod
-    def _agents(server: Any) -> Mapping[int, Any]:
-        return server.fighters
-
-    @staticmethod
-    def smooth(passed: float) -> float:
-        """Return how much of what came after the next choice is put down to this one."""
-        return SMOOTH
-
-    @staticmethod
-    def arrays(rows: List[Tuple[Any, ...]]) -> Dict[str, np.ndarray]:
-        return arrays(rows)
+    """What robots chose, in a match."""
 
     def __init__(self, match: Any, teams: Iterable[int]) -> None:
         self._match, self._server = match, match.server
@@ -68,7 +53,7 @@ class Record:
         self._next = 0.0
         self._round, self._before = self._server.game_mode.round, {t: won(match, t) for t in (0, 1)}
         for team in teams:
-            self._agents(self._server)[team].note = self._chosen
+            self._server.reflexes[team].note = self._chosen
         server, feel, death = self._server, self._server._feel_hit, self._server._handle_player_death
 
         def feel_hit(victim: int, attacker: Any) -> None:
@@ -105,7 +90,7 @@ class Record:
         now, mode = self._match.elapsed, self._server.game_mode
         if mode.round != self._round or mode.phase in ("over", "complete"):
             self._end_round()
-        if now < self._next or not self.first:
+        if now < self._next:
             return
         self._next = now + 0.1
         brains = self._server.bot_brains
@@ -113,7 +98,7 @@ class Record:
             for enemy in brain.last_visible:
                 if now - self._saw.get((pid, enemy.pid), -99.0) > AFRESH and enemy.pid in brains and now - self._saw.get((enemy.pid, pid), -99.0) > AFRESH \
                         and not any(p.pid == pid for p in brains[enemy.pid].last_visible):
-                    self._give(pid, enemy.pid, self.first)
+                    self._give(pid, enemy.pid, FIRST)
                 self._saw[pid, enemy.pid] = now
 
     def _end_round(self) -> None:
@@ -131,49 +116,29 @@ class Record:
         for life in self._lives.values():
             if life.team != team:
                 continue
-            values, running = [row[-1] for row in life.rows], 0.0
+            values, running = [row[3] for row in life.rows], 0.0
             for i in reversed(range(len(life.rows))):
                 last = i + 1 == len(life.rows)
                 passed = 0.0 if last else life.times[i + 1] - life.times[i]
                 fade = 0.0 if last else math.exp(-passed / FADES)
-                running = life.stood[i + 1] - life.stood[i] + (0.0 if last else fade * values[i + 1]) - values[i] + fade * self.smooth(passed) * running
+                running = life.stood[i + 1] - life.stood[i] + (0.0 if last else fade * values[i + 1]) - values[i] + fade * math.exp(-passed / SOON[busy(life.rows[i][0])]) * running
                 found.append((*life.rows[i], running, running + values[i]))
-        pick = dice.permutation(len(found))[:KEEP]
-        return self.arrays([found[i] for i in pick])
-
-
-class DuelRecord(Record):
-    """What robots did in fights. Who sees whom first was settled before."""
-
-    first = 0.0
-
-    @staticmethod
-    def _agents(server: Any) -> Mapping[int, Any]:
-        return server.duellists
-
-    @staticmethod
-    def smooth(passed: float) -> float:
-        return math.exp(-passed / SOON)
-
-    @staticmethod
-    def arrays(rows: List[Tuple[Any, ...]]) -> Dict[str, np.ndarray]:
-        return duel_arrays(rows)
-
-
-def _seen(rows: List[Tuple[Any, ...]], sizes: Mapping[str, int]) -> Dict[str, np.ndarray]:
-    """Return what there was to go by, with as many rows of each kind everywhere, and what came of each choice."""
-    out = {"me": np.stack([r[0].me for r in rows]).astype(np.float16)}
-    for name, most in sizes.items():
-        out[name] = np.zeros((len(rows), most, getattr(rows[0][0], name).shape[1]), np.float16)
-        for k, row in enumerate(rows):
-            some = getattr(row[0], name)[:most]
-            out[name][k, :len(some)] = some
-    return {**out, **{name: np.array([r[i] for r in rows], np.float32) for i, name in ((-4, "likely"), (-2, "gain"), (-1, "returns"))}}
+        kept = []
+        for kind, most in KEEP.items():
+            some = [row for row in found if busy(row[0]) is kind]
+            kept += [some[i] for i in dice.permutation(len(some))[:most]]
+        return arrays(kept)
 
 
 def arrays(rows: List[Tuple[Any, ...]]) -> Dict[str, np.ndarray]:
-    return {**_seen(rows, LOOK_SIZES), **{name: np.array([r[i] for r in rows], np.int8) for i, name in ((1, "look"), (2, "pace"), (3, "moving"))}} if rows else {}
-
-
-def duel_arrays(rows: List[Tuple[Any, ...]]) -> Dict[str, np.ndarray]:
-    return {**_seen(rows, DUEL_SIZES), **{name: np.array([r[1][i] for r in rows], np.int8) for i, name in enumerate(("move", "whom", "trigger"))}} if rows else {}
+    """Return choices as tables, with as many rows of each kind everywhere."""
+    if not rows:
+        return {}
+    out = {"me": np.stack([r[0].me for r in rows]).astype(np.float16)}
+    for name, most in SIZES.items():
+        out[name] = np.zeros((len(rows), most, WIDTH[name]), np.float16)
+        for k, row in enumerate(rows):
+            some = getattr(row[0], name)[:most]
+            out[name][k, :len(some)] = some
+    return {**out, "picks": np.array([r[1] for r in rows], np.int8), "busy": np.array([busy(r[0]) for r in rows], np.int8),
+            **{name: np.array([r[i] for r in rows], np.float32) for i, name in ((2, "likely"), (4, "gain"), (5, "returns"))}}

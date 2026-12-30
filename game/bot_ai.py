@@ -13,9 +13,8 @@ from .bot_coordination import SquadRole
 from .bot_grenades import SAME_TIME, STANDING, WARM, Hands, forget_grenades
 from .bot_movement import RouteFollower
 from .bot_skill import PERFECT, BotSkill
-from .duel import Duel
-from .fighter import Judgement, Look
 from .hearing import Rumour
+from .reflexes import Look, Reflex
 from .commander.orders import Fire, Ground, Job, Order, Stance
 from .bot_vision import Clear, best_outlook, eye_of, open_between, visible_part
 from .surface_nav import RUN_SPEED, SurfaceNav
@@ -551,8 +550,7 @@ class AStarBotBrain:
         self._order_turn = 0  # among bots with the same order
         self._ground: Optional[Ground] = None
         self.hands = Hands(skill, gameplay) if gameplay is not None else None  # for grenades, if it may use them
-        self.judgement: Optional[Judgement] = None  # to choose where to look, if it has learned to
-        self.duel: Optional[Duel] = None  # and what to do in a fight
+        self.reflex: Optional[Reflex] = None  # to choose where to look and what to do in a fight, if it has learned to
         self._waited = (None, 0.0)  # for which goal, and how long, for others to catch up
         self._last_wait = 0.0
 
@@ -1421,8 +1419,8 @@ class AStarBotBrain:
                 prechecked_line=True,
             )
         holds = False
-        if self.duel is not None:
-            enemy, holds = self.duel(self, me, gs, enemy, now)
+        if self.reflex is not None and enemy is not None:
+            enemy, holds = self.reflex.fight(self, me, gs, enemy, now)
         self._aim_point = None
         self._aim_rate = self._turn_rate_idle
         self._may_fire = False
@@ -1451,11 +1449,13 @@ class AStarBotBrain:
             self._aim_point = tuple(decision.focus)
             self._may_fire = self._covers(me, decision)
         self._on_guard = enemy is None and not self._may_fire and lead is None
-        if self.judgement is not None:
-            self.judgement.look_round(me, self._fov[0], now, enemy is not None)
-            if enemy is None and self._micro_state == "" and decision.name != "dodge" and (self.hands is None or self.hands.throw is None):
-                look, spot, inputs["walk"] = self.judgement(self, me, gs, self._aim_point, bool(inputs["walk"] or inputs["crouch"]), now)
-                inputs["crouch"] = False
+        if self.reflex is not None:
+            self.reflex.look_round(me, self._fov[0], now)
+            if enemy is None:
+                may_look = self._micro_state == "" and decision.name != "dodge" and (self.hands is None or self.hands.throw is None)
+                look, spot, walks = self.reflex.calm(self, me, gs, self._aim_point, bool(inputs["walk"] or inputs["crouch"]), may_look, now)
+                if may_look:
+                    inputs["walk"], inputs["crouch"] = walks, False
                 if look is not Look.USUAL:
                     self._aim_point, self._may_fire, self._on_guard = spot, False, False
                     self._aim_rate = self._turn_rate_engaged if look is Look.SHOT else self._turn_rate_idle
@@ -1464,7 +1464,7 @@ class AStarBotBrain:
         if self._micro_state == "retreat" and self._micro_retreat_vec is not None:
             inputs["crouch"] = True
             self._may_fire = False
-        if self.duel is not None and self.duel.move:
+        if self.reflex is not None and self.reflex.move:
             inputs["crouch"] = inputs["walk"] = False
 
         self._last_inputs = inputs
@@ -1476,8 +1476,8 @@ class AStarBotBrain:
         self._aim_point, self._may_fire = None, False
         if self.hands is not None:
             self.hands.drop_it()
-        if self.duel is not None:
-            self.duel.forget()
+        if self.reflex is not None:
+            self.reflex.forget()
         self._last_inputs = {"mx": 0.0, "mz": 0.0, "jump": False, "crouch": False, "walk": False, "fire": False, "interact": False}
         return {**self._last_inputs, "grenade": 0.0, "yaw": math.degrees(me.yaw_rad), "pitch": math.degrees(me.pitch_rad)}
 
@@ -1622,7 +1622,7 @@ class AStarBotBrain:
                 dx, dy = self._micro_retreat_vec
                 if not self.mover.floor_ahead(me, dx, dy):
                     dx = dy = 0.0  # do not back off a ledge
-            way = self.duel.way(me, self.mover) if self.duel is not None and not self.mover.busy(me) else None
+            way = self.reflex.way(me) if self.reflex is not None and not self.mover.busy(me) else None
             if way is not None:
                 (dx, dy), inputs["jump"] = way, False
                 self.mover.rest(now)
