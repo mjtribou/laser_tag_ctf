@@ -993,7 +993,7 @@ class PlayerRole(ClientRole):
         if "d" in app.keys:
             mx += 1
         crouch = bool(getattr(app, "_crouch_toggle_state", False)) if app._toggle_crouch else "control" in app.keys
-        return mx, mz, "space" in app.keys, crouch, "shift" in app.keys
+        return mx, mz, "space" in app.keys, False, crouch or "shift" in app.keys  # crouching is walking for now
 
     def update_post_render(self, dt: float, latest_snapshot: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         app = self.app

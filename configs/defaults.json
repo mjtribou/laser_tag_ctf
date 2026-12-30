@@ -39,6 +39,9 @@
   },
   "gameplay": {
     "run_speed": 7.0,
+    "walk_speed": 4.5,
+    "crouch_speed": 4.5,
+    "spread_crouch_bonus": 0.0,
     "acceleration_mps2": 60.0,
     "decel_release_mps2": 45.0,
     "decel_counter_mps2": 60.0,

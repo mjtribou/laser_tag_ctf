@@ -181,7 +181,7 @@ class GameRenderer(
             show(g.hud(now), g.timeline.latest?.players ?: emptyList(), rate)
             if (g is Game && g.hits > hits) { hits = g.hits; hitAt = now; felt(Feel.TAGGED_SOMEONE) }
             if (g is Game && g.hurt > hurt) { hurt = g.hurt; felt(Feel.HURT) }
-            if (wasAlive && !g.alive) { controls.crouch = false; felt(Feel.OUT) }
+            if (wasAlive && !g.alive) { controls.walk = false; felt(Feel.OUT) }
             wasAlive = g.alive
         }
     }

@@ -43,7 +43,7 @@ import kotlin.math.min
  */
 @SuppressLint("ViewConstructor")
 class TouchScreen(context: Context, private val settings: Settings, private val controls: Controls, private val watch: WatchControls?, private val hintEdge: (DoubleArray) -> Unit, private val openMenu: () -> Unit) : View(context) {
-    private enum class Job { FREE, FIRE, FIRE_LEFT, JUMP, CROUCH, GRENADE, SCORES, MENU, WAY, AUTO, PREVIOUS, NEXT, UP, DOWN, MAP }
+    private enum class Job { FREE, FIRE, FIRE_LEFT, JUMP, WALK, GRENADE, SCORES, MENU, WAY, AUTO, PREVIOUS, NEXT, UP, DOWN, MAP }
     private class Finger(val job: Job, var x: Float, var y: Float)
     /** A round button, or a long one if it goes on for [w] to both sides. */
     private class Spot(val job: Job, val x: Float, val y: Float, val r: Float, val w: Float = 0f) {
@@ -112,7 +112,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         spots = listOfNotNull(
             Spot(Job.FIRE, right - dp(118f), bottom - dp(104f), dp(42f)).takeIf { settings.fireButtons },
             Spot(Job.JUMP, right - dp(38f), bottom - dp(60f), dp(31f)),
-            Spot(Job.CROUCH, right - dp(202f), bottom - dp(42f), dp(27f)),
+            Spot(Job.WALK, right - dp(202f), bottom - dp(42f), dp(27f)),
             Spot(Job.GRENADE, right - dp(38f), bottom - dp(146f), dp(28f)),
             Spot(Job.FIRE_LEFT, left + dp(40f), top + dp(116f), dp(30f)).takeIf { settings.fireButtons && settings.leftFire },
             Spot(Job.MENU, left + dp(20f), top + dp(20f), dp(18f)),
@@ -178,7 +178,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
             }
             Job.FIRE, Job.FIRE_LEFT -> controls.pressFire()
             Job.JUMP -> controls.pressJump()
-            Job.CROUCH -> controls.crouch = !controls.crouch
+            Job.WALK -> controls.walk = !controls.walk
             Job.GRENADE -> controls.grenade = true
             Job.SCORES -> scores = !scores
             Job.MENU -> openMenu()
@@ -499,7 +499,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
                     val left = hud.grenadeIn
                     if (left != null) write(c, "$left", s.x, s.y + dp(7f), 20f, Color.LTGRAY) else drawIcon(c, s, alpha)
                 }
-                Job.CROUCH -> { drawButton(c, s, controls.crouch); drawIcon(c, s) }
+                Job.WALK -> { drawButton(c, s, controls.walk); write(c, "Walk", s.x, s.y + dp(4.5f), 13f, Color.WHITE) }
                 Job.SCORES -> { drawButton(c, s, scores); drawIcon(c, s) }
                 else -> { drawButton(c, s, s.job in held); drawIcon(c, s) }
             }
@@ -592,7 +592,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
                 path.moveTo(s.x - way * u * 0.4f, s.y - u); path.lineTo(s.x + way * u * 0.6f, s.y); path.lineTo(s.x - way * u * 0.4f, s.y + u)
                 c.drawPath(path, paint)
             }
-            Job.JUMP, Job.CROUCH, Job.UP, Job.DOWN -> {
+            Job.JUMP, Job.UP, Job.DOWN -> {
                 val way = if (s.job == Job.JUMP || s.job == Job.UP) -1 else 1
                 for (n in 0..1) {
                     path.reset()

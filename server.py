@@ -844,8 +844,8 @@ class LaserTagServer:
             comp.pitch = float(data.get("pitch", comp.pitch))
             comp.fire = bool(data.get("fire", False))
             comp.jump = bool(data.get("jump", False))
-            comp.crouch = bool(data.get("crouch", False))
-            comp.walk = bool(data.get("walk", False))
+            # Nobody gets any lower by crouching yet, so it is walking for now.
+            comp.crouch, comp.walk = False, bool(data.get("walk", False) or data.get("crouch", False))
             comp.grenade_charge = float(data.get("grenade", 0.0))
             if comp.grenade_charge:
                 data["grenade"] = 0.0  # one throw, whether or not there is a grenade for it

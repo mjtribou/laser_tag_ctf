@@ -77,7 +77,7 @@ class HintIcons {
         c.drawLine(x, y, x, y - 0.5f * u, paint); c.drawLine(x, y, x + 0.35f * u, y + 0.15f * u, paint)
     }
 
-    /** Two arrows down, as on the button to crouch. */
+    /** Two arrows down, for staying put. */
     fun low(c: Canvas, paint: Paint, x: Float, y: Float, size: Float, color: Int) {
         val u = size / 2
         stroke(paint, 0.22f * u, color)
