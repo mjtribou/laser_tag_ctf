@@ -65,6 +65,8 @@ class CapturePointMode(GameMode):
         for pid in list(self.server.gs.players):
             self.respawn_player(pid)
         forget_all_enemies()
+        if self.server.hearing is not None:
+            self.server.hearing.forget()
         if self.server.commander_desk is not None:
             self.server.commander_desk.new_round()
 

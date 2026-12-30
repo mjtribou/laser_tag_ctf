@@ -140,6 +140,8 @@ Choose them with `server.bot.commanders` in `configs/defaults.json`: a name, `ra
 ### Bot skills
 Every bot has its own wits (how soon it reacts), aim and eyes (how wide it sees). `server.bot.skill` in `configs/defaults.json` sets the average `level` and the `spread`, from 0 to 1. Give the teams different ones with `"skill": {"red": {...}, "blue": {...}}`. Commanders know how good their own bots are, but not the enemy's.
 
+Bots hear, too (`game/hearing.py`, by the same rules as the sounds that players hear in `game/noise.py`): motors, shots, landings and so on, muffled by walls and drowned by their own motor. They only learn roughly where it came from, and turn that way if they see nobody. A running robot is heard up to 29 m away, a crouching one hardly at all. `"hearing": false` under `server.bot` makes them deaf.
+
 ### Training commanders
 Commanders can also be learned. Training needs PyTorch; the game itself does not. Everything goes to `training/runs/`.
 

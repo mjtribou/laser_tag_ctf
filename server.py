@@ -28,6 +28,7 @@ from game.bot_coordination import SquadCoordinator
 from game.bot_grenades import Grenade
 from game.bot_vision import lookout_spots, open_between
 from game.commander.desk import CommanderDesk
+from game.hearing import Hearing
 from game.ecs import (
     World as ECSWorld,
     CharacterBody,
@@ -231,6 +232,9 @@ class LaserTagServer:
         self._build_static_world()
         self.player_mover = PlayerMover(self.nav.solid, self.nav.cube, self.cfg["gameplay"])
         self.arena_features = ArenaFeatures(self.mapdata, self.player_mover.height)
+        self.hearing: Optional[Hearing] = None  # for bots
+        if server_cfg.get("bot", {}).get("hearing", True):
+            self.hearing = Hearing(self.nav, float(self.cfg["gameplay"].get("run_speed", 7.0)), self.mapdata.capture_points or ())
         systems = self.game_mode.build_systems()
         self.movement_system = systems.movement
         self.combat_system = systems.combat
@@ -595,7 +599,10 @@ class LaserTagServer:
 
     def add_effect(self, kind: str, pos: Tuple[float, float, float]) -> None:
         """Tell clients to show a launch or portal flash."""
-        self._recent_effects.append({"kind": kind, "x": pos[0], "y": pos[1], "z": pos[2]})
+        effect = {"kind": kind, "x": pos[0], "y": pos[1], "z": pos[2]}
+        self._recent_effects.append(effect)
+        if self.hearing is not None:
+            self.hearing.effect(effect)
 
     def take_effects(self) -> List[Dict[str, Any]]:
         """Return the flashes to show since this was last called."""
@@ -850,6 +857,8 @@ class LaserTagServer:
     def _process_system_events(self) -> None:
         if self.combat_system.beam_events:
             self.recent_beams.extend(self.combat_system.beam_events)
+            if self.hearing is not None:
+                self.hearing.shots(self.combat_system.beam_events)
 
         for req in self.combat_system.grenade_requests:
             owner = self.gs.players.get(req.owner_pid)
@@ -1337,6 +1346,8 @@ class LaserTagServer:
         THINK_DT = 1.0 / THINK_HZ
         tnow = now()
         self._look_for_people(tnow)
+        if self.hearing is not None and self.bot_brains:
+            self.hearing.listen(self, tnow)
         self.commander_desk.update(tnow)
 
         team_to_bots: Dict[int, List[int]] = {}
