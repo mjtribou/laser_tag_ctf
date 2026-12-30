@@ -33,6 +33,7 @@ def viper():
 
 def test_wishes_are_what_the_commander_really_does(viper):
     s, c, _ = next(d for d in viper[3:] if any(m.alive for m in d[0].bots))
+    c.decide(s)  # it keeps to one team plan from here on
     told, _ = wishes(c, s)
     assert all(w.shape == (CHOICES,) and w.sum() == pytest.approx(1.0, abs=1e-4) for w in told.values())
     counts = {pid: np.zeros(CHOICES) for pid in told}
@@ -99,7 +100,7 @@ def test_orders_in_words():
 def test_replays_tell_what_was_ordered():
     replay = bot_replay.record("crossroads", seconds=45, seed=2, red="Viper", blue="Warden")
     red, blue = replay["commanders"][0], replay["commanders"][1]
-    assert red["version"] == 2 and blue["version"] == 0 and len(red["decisions"]) > 8
+    assert red["version"] == load(learned(True)["Viper"])[1]["version"] and blue["version"] == 0 and len(red["decisions"]) > 8
     assert red["decisions"][0]["fresh"] and red["about"]
     whys = [d["why"] for told in (red, blue) for d in told["decisions"]]
     assert [] in whys and {w for why in whys for w in why} & {"out", "enemy"}
