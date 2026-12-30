@@ -81,30 +81,26 @@ def test_networks_come_back_as_they_were_saved(tmp_path):
 
 
 def _play(fighters, seconds=12.0, look=None):
+    from game.commander.desk import make_commander
     from training.match import Match, Setup
 
-    match = Match(Setup("crossroads", "Comet", "Viper", 4, seconds, 4, fighters=fighters, pauses=False))
+    match = Match(Setup("crossroads", make_commander("Comet", 1, True), make_commander("Viper", 2, True), 4, seconds, 4, fighters=fighters, pauses=False))
     result = match.run(None if look is None else lambda: look(match))
     return match, result
 
 
-def _paths(fighters):
-    spots = []
-    _play(fighters, 8.0, lambda m: spots.append([(round(p.x, 4), round(p.yaw_rad, 4)) for p in m.server.gs.players.values()]))
-    return spots
+def test_whoever_always_does_as_usual_plays_exactly_as_without_it(monkeypatch):
+    import server
 
+    monkeypatch.setattr(server, "make_fighters", lambda chosen, nav, dice: F.make_fighters(chosen, nav, random.Random(1)))  # or the match's own dice fall differently
 
-def test_whoever_always_does_as_usual_plays_as_without_it():
+    def paths(fighters):
+        spots = []
+        _play(fighters, 20.0, lambda m: spots.append([(p.x, p.y, p.yaw_rad, p.health) for p in m.server.gs.players.values()]))
+        return spots
+
     usual = _likes(Look.USUAL)
-    seen = []
-    _play({"red": usual, "blue": usual}, 6.0, lambda m: seen.append([b.last_decision.name for b in m.server.bot_brains.values() if b.last_decision]))
-    assert any(seen)
-    match, _ = _play({"red": usual, "blue": usual, "warmth": 0.0}, 1.0)
-    fighter = match.server.fighters[TEAM_RED]
-    look, spot = Look.USUAL, (1.0, 2.0, 3.0)
-    brain = next(b for b in match.server.bot_brains.values() if b.team == TEAM_RED)
-    me = next(p for p in match.server.gs.players.values() if match.server.bot_brains[p.pid] is brain)
-    assert F.Judgement(fighter)(brain, me, match.server.gs, spot, True, match.clock) == (look, spot, True)
+    assert paths({"red": usual, "blue": usual, "warmth": 0.0}) == paths(None)
 
 
 def _facing(fighters, seconds=5.0):
