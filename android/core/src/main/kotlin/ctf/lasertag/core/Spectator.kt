@@ -1,7 +1,12 @@
 package ctf.lasertag.core
 
 /** Ways to look at a match. */
-enum class Way { FOLLOW, ABOVE, FREE }
+enum class Way {
+    FOLLOW, EYES, ABOVE, FREE;
+
+    /** Whether it is about one robot, from behind it or through its eyes. */
+    val ofRobot get() = this == FOLLOW || this == EYES
+}
 
 /** What someone who watches wants to see. Set by the screen, and kept when the connection is lost. */
 class WatchControls {
@@ -59,7 +64,9 @@ class Spectator(session: Session, private val controls: Controls, private val wa
         private set
     val fromAbove get() = way == Way.ABOVE
     override val listener get() = if (fromAbove) above.listener() else camera
-    override val followed get() = director.pid.takeIf { way == Way.FOLLOW }
+    override val followed get() = director.pid.takeIf { way?.ofRobot == true }
+    // Those who are out see nothing, so then it is shown from behind until you go on to another.
+    override val inside get() = director.pid.takeIf { way == Way.EYES && players.any { p -> p.state.pid == it && p.state.alive } }
 
     override fun update(now: Double, dt: Double) {
         shots.clear(); explosions.clear(); effects.clear(); noises.clear()
@@ -97,12 +104,17 @@ class Spectator(session: Session, private val controls: Controls, private val wa
         val new = watch.way
         if (new == Way.FREE && way != Way.FREE) {
             // Start from where you were, or from the edge when that was high up in the sky.
-            free.begin(camera.takeIf { way == Way.FOLLOW })
+            free.begin(camera.takeIf { way?.ofRobot == true })
         }
         way = new
         watch.takeMoves(above.takeIf { new == Way.ABOVE })
         camera = when (new) {
-            Way.FOLLOW -> players.firstOrNull { it.state.pid == director.pid }?.let { follow.camera(now, dt, it, yaw, pitch, arena.blocks) } ?: camera ?: above.camera(aspect)
+            Way.FOLLOW, Way.EYES -> players.firstOrNull { it.state.pid == director.pid }?.let {
+                // Keep the view from behind up to date, for when this one is out.
+                val still = inside != null
+                val behind = follow.camera(now, dt, it, if (still) 0.0 else yaw, if (still) 0.0 else pitch, arena.blocks)
+                if (still) eyesOf(it) else behind
+            } ?: camera ?: above.camera(aspect)
             Way.ABOVE -> above.camera(aspect)
             Way.FREE -> free.camera(dt, controls.strafe, controls.forward, watch.lift, yaw, pitch)
         }

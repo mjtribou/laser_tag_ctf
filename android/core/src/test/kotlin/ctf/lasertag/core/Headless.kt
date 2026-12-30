@@ -160,7 +160,7 @@ private fun watch(host: String, port: Int, length: Double, recording: Recording?
         frames++
         if (v.camera == null) blind++
         val hud = v.hud(now); val plate = hud.watching!!
-        if (plate.way == Way.FOLLOW && plate.name != following) {
+        if (plate.way.ofRobot && plate.name != following) {
             println("%6.1f %s %s %s".format(now - begun, if (plate.auto) "auto" else "picked", plate.name, plate.note))
             if (following != null) { changes++; shortest = minOf(shortest, now - changedAt) }
             following = plate.name; changedAt = now

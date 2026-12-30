@@ -85,7 +85,7 @@ class Listening(private val sounds: Sounds, private val noises: Noises, private 
 
     private fun play(n: Noise, from: Camera, m: Match) {
         val clips = sounds.effects[n.kind] ?: return
-        val own = n.pid != null && n.pid == m.pid && n.kind in OWN
+        val own = n.pid != null && (n.pid == m.pid || n.pid == m.inside) && n.kind in OWN
         val at = n.at
         var wall = 0.0
         if (at == null || own) {
@@ -127,6 +127,7 @@ class Listening(private val sounds: Sounds, private val noises: Noises, private 
     // ---------- Motors ----------
     private fun roll(now: Double, from: Camera, m: Match) {
         for (p in m.players) {
+            if (p.state.pid == m.inside) continue  // below, as your own
             val motor = m.motors[p.state.pid] ?: continue
             val mine = motors.getOrPut(p.state.pid) { Motor() }
             mine.seen = now
