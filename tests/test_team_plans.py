@@ -56,9 +56,11 @@ def test_learning_and_the_game_run_the_same_network_with_plans(played):
 def test_upgrading_with_plans_changes_nothing_but_the_plans():
     old = upgrade(_plain())
     new = upgrade(old, to=LAYOUT)
-    assert np.array_equal(new["trunk1.weight"][:, :old["trunk1.weight"].shape[1]], old["trunk1.weight"])
-    assert not new["trunk1.weight"][:, old["trunk1.weight"].shape[1]:].any() and not new["plan_in.weight"].any()
-    assert all(np.array_equal(new[k], old[k]) for k in old if k != "trunk1.weight")
+    wider = [k for k in old if new[k].shape != old[k].shape]
+    assert wider == ["mate1.weight", "enemy1.weight", "trunk1.weight"] and not new["plan_in.weight"].any() and not new["arm.weight"].any()
+    for k in wider:  # what is new comes last, and says nothing yet
+        assert np.array_equal(new[k][:, :old[k].shape[1]], old[k]) and not new[k][:, old[k].shape[1]:].any()
+    assert all(np.array_equal(new[k], old[k]) for k in old if k not in wider)
     assert all(np.array_equal(a, b) for a, b in zip(upgrade(_plain(), to=LAYOUT).values(), new.values()))
 
 
@@ -73,16 +75,18 @@ def test_plans_lean_towards_what_they_are_called():
 def test_the_notebook_keeps_where_everyone_went_and_who_won():
     ground = SimpleNamespace(nearest_end=lambda x, y: End.A if y > 0 else End.B)
 
-    def moment(number, score, foes, ours, left):
+    def moment(number, score, foes, ours, left, theirs=()):
         return SimpleNamespace(round=number, score=score, time_left=left, ground=ground, known_enemies=lambda within: [SimpleNamespace(spot=(0, y, 0)) for y in foes],
-                               mates=[SimpleNamespace(alive=True, spot=(0, y, 0)) for y in ours])
+                               mates=[SimpleNamespace(alive=True, spot=(0, y, 0)) for y in ours],
+                               enemies=[SimpleNamespace(pid=i, blaster=b) for i, b in enumerate(theirs)])
 
     book = Notebook()
     assert not book.numbers(False).any()
-    book.write(moment(1, (0, 0), [5, 5, 5, -5], [-5, -5], 0.6))
+    book.write(moment(1, (0, 0), [5, 5, 5, -5], [-5, -5], 0.6, ("scatter", "scatter", "", "pulse")))
     book.write(moment(2, (0, 1), [], [5], 1.0))
     last, every = book.numbers(False)[:NOTE], book.numbers(False)[NOTE:]
     assert last == pytest.approx([0.75, 0.25, 0.0, 1.0, 0.0, 1.0, 0.4, 1.0]) and np.array_equal(last, every)
     assert book.numbers(True)[:4] == pytest.approx([0.25, 0.75, 1.0, 0.0])
+    assert book.blasters() == pytest.approx([1 / 3, 2 / 3, 0, 1 / 3, 2 / 3, 0])  # of those it saw
     book.write(moment(3, (1, 1), [], [5], 1.0))
     assert book.numbers(False)[4:6] == pytest.approx([1.0, 0.0]) and book.numbers(False)[NOTE + 4:NOTE + 6] == pytest.approx([0.5, 0.5])

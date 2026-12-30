@@ -2,6 +2,9 @@
 
     python -m training.upgrade configs/commanders/rounds/Viper.npz upgraded/Viper.npz
 
+With --plans it also gets plans, and a choice of blasters. That is what the game
+needs of its own commanders, so those from before either can be brought up to date.
+
 It plays almost as before: the new parts say nothing yet, and it mostly gives
 the orders it used to. From there it can learn what they are good for.
 """
@@ -16,7 +19,7 @@ import numpy as np
 from game.commander.features import Layout
 from game.commander.point_features import POINTS
 from game.commander.plans import LAYOUT, PLAN_LAYERS, leanings
-from game.commander.policy import layers, load, save
+from game.commander.policy import layers, read, save
 from game.commander.spot_features import SPOTS
 
 LOOK_NEARBY = (-2.0, 0.0, 1.0)  # look around close by, go anywhere, and stay with the place that was named
@@ -34,6 +37,10 @@ def usual_orders(layout: Layout = SPOTS) -> np.ndarray:
 
 def upgrade(weights: Mapping[str, np.ndarray], seed: int = 1, to: Layout = SPOTS) -> Dict[str, np.ndarray]:
     """Return the network for a layout with more to it: SPOTS for one without a map, or for either the one with plans."""
+    if "arm.weight" in weights:
+        return dict(weights)
+    if "plan.weight" in weights:
+        return _with_blasters(weights, to)
     if to is not SPOTS:
         return _with_plans(weights if "map1.weight" in weights else upgrade(weights, seed), to)
     dice, old, out = np.random.default_rng(seed), layers(POINTS), {}
@@ -51,18 +58,29 @@ def upgrade(weights: Mapping[str, np.ndarray], seed: int = 1, to: Layout = SPOTS
     return out
 
 
-def _with_plans(weights: Mapping[str, np.ndarray], layout: Layout) -> Dict[str, np.ndarray]:
+def _wider(weights: Mapping[str, np.ndarray], layout: Layout, new: Mapping[str, object]) -> Dict[str, np.ndarray]:
+    """Make room for what a layout has more: the ``new`` layers, and numbers that go into others. These come last, and count for nothing yet."""
     out = {k: np.array(v) for k, v in weights.items()}
     for name, (into, to) in layers(layout).items():
         w = np.zeros((to, into), np.float32)
-        if name in PLAN_LAYERS:
+        if name in new:
             out[f"{name}.weight"], out[f"{name}.bias"] = w, np.zeros(to, np.float32)
-        elif w.shape != out[f"{name}.weight"].shape:  # new numbers come last, and count for nothing yet
+        elif w.shape != out[f"{name}.weight"].shape:
             before = out[f"{name}.weight"]
             w[:before.shape[0], :before.shape[1]] = before
             out[f"{name}.weight"] = w
+    return out
+
+
+def _with_plans(weights: Mapping[str, np.ndarray], layout: Layout) -> Dict[str, np.ndarray]:
+    out = _wider(weights, layout, PLAN_LAYERS)
     out["plan.bias"][0], out["plan_says.weight"] = PLAN_NOTHING, leanings()
     return out
+
+
+def _with_blasters(weights: Mapping[str, np.ndarray], layout: Layout) -> Dict[str, np.ndarray]:
+    """For commanders from before there were several blasters. They pick them at random until they have learned more."""
+    return _wider(weights, layout, {"arm": None})
 
 
 def main() -> None:
@@ -71,7 +89,7 @@ def main() -> None:
     parser.add_argument("out", type=Path)
     parser.add_argument("--plans", action="store_true", help="and let it make plans")
     args = parser.parse_args()
-    weights, about = load(args.network)
+    weights, about = read(args.network)
     to = LAYOUT if args.plans else SPOTS
     if not POINTS.version <= about["version"] < to.version:
         raise SystemExit("This commander cannot be upgraded to that")

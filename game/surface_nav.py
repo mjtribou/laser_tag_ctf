@@ -12,6 +12,8 @@ import math
 from collections import OrderedDict
 from typing import Any, Callable, Dict, Generator, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
 
+import numpy as np
+
 from game.arena_path import ArenaPath
 
 Cell = Tuple[int, int, int]  # x, y, and the height of the floor stood on
@@ -27,6 +29,11 @@ AIR_ACCELERATION = 12.0
 LANE_CENTRE = 0.65
 LANE_HALF_WIDTH = 0.3
 LANE_PULL = 4.0
+# What a robot likes, besides getting there soon: ways with walls close by, or ones with a view.
+TIGHT, ANY, OPEN = -1, 0, 1
+VIEW = 40.0  # metres; seeing further than that makes no difference
+CLOSED_IN, WIDE_OPEN = 7.0, 15.0  # metres that one sees, as in SurfaceNav._views
+DETOUR = {TIGHT: 0.8, OPEN: 0.6}  # how much further it goes for that, at most, as a share of the way
 # Above 1, searches head for the goal more directly, for a slightly longer route.
 EAGERNESS = 1.3
 SEARCH_GAP = 0.012  # seconds between turns at searching, so that no tick has to do two
@@ -75,10 +82,10 @@ class SurfaceNav:
         self._searched_at = -math.inf
         self._walks: Dict[Tuple[Cell, Cell], bool] = {}
         self._links: List[List[Tuple[int, float, str]]] = []  # filled in by _prepare
-        self._routes: "OrderedDict[Tuple[Cell, Cell, int], List[Step]]" = OrderedDict()
-        # For each base and lane, the best next move from everywhere.
-        self._ways_home: Dict[Tuple[Cell, int], List[Optional[Tuple[int, str]]]] = {}
-        self._made: Optional[Tuple[Any, List[Tuple[Tuple[Cell, Cell, int], List[Step]]]]] = None  # by make_once
+        self._routes: "OrderedDict[Tuple[Cell, Cell, int, int], List[Step]]" = OrderedDict()
+        # For each base, lane and liking, the best next move from everywhere.
+        self._ways_home: Dict[Tuple[Cell, int, int], List[Optional[Tuple[int, str]]]] = {}
+        self._made: Optional[Tuple[Any, List[Tuple[Tuple[Cell, Cell, int, int], List[Step]]]]] = None  # by make_once
 
     def start_afresh(self) -> None:
         """Forget the routes found so far, so that a new match does not depend on the last one."""
@@ -294,31 +301,32 @@ class SurfaceNav:
         return out
 
     # ---------- Routes ----------
-    def route(self, start: Sequence[float], goal: Sequence[float], lane: int = 0) -> List[Step]:
+    def route(self, start: Sequence[float], goal: Sequence[float], lane: int = 0, likes: int = ANY) -> List[Step]:
         """Return the steps from one position to another; empty if there is no way.
 
         Positions are at floor height. ``lane`` is -1 or 1 to prefer going round
         by the low-y or high-y side of the arena, or 0 for the quickest way.
+        ``likes`` is TIGHT or OPEN to prefer such ways.
         """
-        search = self.search(start, goal, lane)
+        search = self.search(start, goal, lane, likes)
         while True:
             try:
                 next(search)
             except StopIteration as found:
                 return found.value
 
-    def search(self, start: Sequence[float], goal: Sequence[float], lane: int = 0) -> Generator[None, None, List[Step]]:
+    def search(self, start: Sequence[float], goal: Sequence[float], lane: int = 0, likes: int = ANY) -> Generator[None, None, List[Step]]:
         """Like ``route``, but pauses after every turn's worth of work."""
         a, b = self.nearest(start), self.nearest(goal)
         if a is None or b is None:
             return []
-        key = (a, b, lane)
+        key = (a, b, lane, likes)
         steps = self._routes.get(key)
         if steps is None:
-            if (b, lane) in self._ways_home:
-                steps = self._smooth(a, self._way_home(a, b, lane))
+            if (b, lane, likes) in self._ways_home:
+                steps = self._smooth(a, self._way_home(a, b, lane, likes))
             else:
-                steps = yield from self._search(a, b, lane)
+                steps = yield from self._search(a, b, lane, likes)
             self._routes[key] = steps
             if len(self._routes) > 512:
                 self._routes.popitem(last=False)
@@ -332,7 +340,7 @@ class SurfaceNav:
             for after, cost, kind in links:
                 into[after].append((here, cost, kind))
         for home in homes:
-            for lane, dearer in self._lane_costs.items():
+            for wishes, dearer in self._costs.items():
                 best = [math.inf] * len(into)
                 onward: List[Optional[Tuple[int, str]]] = [None] * len(into)
                 last = self._index[home]
@@ -348,10 +356,10 @@ class SurfaceNav:
                             best[before] = total
                             onward[before] = (here, kind)
                             heapq.heappush(queue, (total, before))
-                self._ways_home[home, lane] = onward
+                self._ways_home[(home, *wishes)] = onward
 
-    def _way_home(self, start: Cell, home: Cell, lane: int) -> List[Tuple[Cell, str]]:
-        onward = self._ways_home[home, lane]
+    def _way_home(self, start: Cell, home: Cell, lane: int, likes: int) -> List[Tuple[Cell, str]]:
+        onward = self._ways_home[home, lane, likes]
         legs, here, last = [], self._index[start], self._index[home]
         while here != last:
             move = onward[here]
@@ -382,6 +390,24 @@ class SurfaceNav:
             across = (cell[1] + 0.5) / self._half_width
         return 1.0 + LANE_PULL * max(0.0, abs(across - LANE_CENTRE * lane) - LANE_HALF_WIDTH)
 
+    def _views(self) -> np.ndarray:
+        """Return how far one sees from each place, over all directions. Long views count for more: an avenue is no place to hide."""
+        solid = np.array(list(self.solid))
+        low = solid.min(axis=0)
+        grid = np.zeros(solid.max(axis=0) - low + 2, bool)
+        grid[tuple((solid - low).T)] = True
+        cells = np.array(self._ids) - low
+        eye = np.minimum(cells[:, 2] + 1, grid.shape[2] - 1)  # the second block above the floor, where a player's eyes are
+        total, going = np.zeros(len(cells)), np.ones((32, len(cells)), bool)
+        for far in range(1, int(VIEW / self.cube) + 1):
+            for i in range(32):
+                angle = 2.0 * math.pi * i / 32
+                x, y = (np.floor(cells[:, axis] + 0.5 + far * way).astype(int) for axis, way in ((0, math.cos(angle)), (1, math.sin(angle))))
+                inside = (0 <= x) & (x < grid.shape[0]) & (0 <= y) & (y < grid.shape[1])
+                going[i] &= ~(inside & grid[np.where(inside, x, 0), np.where(inside, y, 0), eye])
+            total += (2 * far - 1) * going.sum(axis=0)  # which adds up to the square of how far it goes
+        return self.cube * np.sqrt(total / 32)
+
     def _prepare(self) -> None:
         """Work out every move once, so that searching is only looking things up."""
         self._ids = list(self.cells)
@@ -390,7 +416,10 @@ class SurfaceNav:
         ends = [self.point(cell) for cell in self._portals]
         self._spots = [self.point(cell) for cell in self._ids]
         self._to_portal = [min((math.dist(p, end) for end in ends), default=math.inf) for p in self._spots]
-        self._lane_costs = {lane: [self._lane_cost(cell, lane) for cell in self._ids] for lane in (-1, 0, 1)}
+        open_ = np.clip((self._views() - CLOSED_IN) / (WIDE_OPEN - CLOSED_IN), 0.0, 1.0)
+        dislikes = {ANY: 0.0 * open_, TIGHT: DETOUR[TIGHT] * open_, OPEN: DETOUR[OPEN] * (1.0 - open_)}
+        lanes = {lane: np.array([self._lane_cost(cell, lane) for cell in self._ids]) for lane in (-1, 0, 1)}
+        self._costs = {(lane, likes): (cost * (1.0 + more)).tolist() for lane, cost in lanes.items() for likes, more in dislikes.items()}  # how many times dearer each place is
         self._links = []
         for cell in self._ids:
             links = []
@@ -403,11 +432,11 @@ class SurfaceNav:
                     links.append((index[out], cost, "portal"))
             self._links.append(links)
 
-    def _search(self, start: Cell, goal: Cell, lane: int = 0) -> Generator[None, None, List[Step]]:
+    def _search(self, start: Cell, goal: Cell, lane: int = 0, likes: int = ANY) -> Generator[None, None, List[Step]]:
         if not self._links:
             self._prepare()
         first, last = self._index[start], self._index[goal]
-        links, spots, to_portal, lane_cost = self._links, self._spots, self._to_portal, self._lane_costs[lane]
+        links, spots, to_portal, lane_cost = self._links, self._spots, self._to_portal, self._costs[lane, likes]
         gx, gy, _ = spots[last]
         # The least it can take from any portal to the goal.
         from_portal = min((math.dist(self.point(end), spots[last]) for end in self._portals), default=math.inf)

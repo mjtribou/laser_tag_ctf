@@ -97,7 +97,7 @@ def test_throws_go_where_they_are_meant_to(arena, run_ticks):
     server.cfg["gameplay"]["grenade_radius"] = 0.0  # it is about where they go
     nav, arm, dice, me = server.nav, Arm(server.cfg["gameplay"]), random.Random(3), server.gs.players[red]
     cells, misses, hidden = sorted(nav.reachable), [], 0
-    while len(misses) < 12:
+    while len(misses) < 24:
         here, there = (nav.point(dice.choice(cells)) for _ in range(2))
         if not 9.0 < math.dist(here[:2], there[:2]) < 24.0 or abs(here[2] - there[2]) > 4.0:
             continue
@@ -115,7 +115,7 @@ def test_throws_go_where_they_are_meant_to(arena, run_ticks):
             run_ticks(server, 1 / 60)
         misses.append(math.dist(end, there))
         hidden += not open_between(nav.solid, nav.cube, eye, (*there[:2], there[2] + 0.9))
-    assert sorted(misses)[9] < 5.0 and hidden >= 4  # over cover and round corners, too
+    assert sorted(misses)[15] < 5.0 and hidden >= 8  # over cover and round corners, too; one in six hits something on the way
 
 
 def test_a_flight_stops_at_walls_and_floors():

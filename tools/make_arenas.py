@@ -615,15 +615,21 @@ def _streets(a: Arena) -> None:
 
 
 def _gate(a: Arena) -> None:
-    """Things to hide behind in front of a base, and on the ways out of the street."""
+    """Things to hide behind in front of a base, and the two ways round.
+
+    The outer one is a straight avenue with hardly any cover, where whoever sees
+    furthest wins. In the alley inside it nobody sees more than a few metres.
+    """
     a.box(-42, -41, -9, 9, 0, 4, TECH)
     for y0, y1 in ((-8, -5), (-1, 1), (5, 8)):
         a.box(-42, -41, y0, y1, 0, 3, None)
     for side in (1, -1):
         with a.drawn(side):
             a.disc(0, -FLAG_Y, 0, 2.5, 0, 1, TECH)
-            a.box(-36, -32, -17, -16, 0, 3, PANEL)  # the way round bends between these
-            a.box(-34, -30, -26, -25, 0, 3, PANEL)
+            for x, y in ((-36, -18), (-32, -25), (-35, -33)):
+                a.box(x, x + 2, y, y + 1, 0, 1, CRATE)
+            for i, y in enumerate((-13, -18, -23, -28)):
+                a.box(*((-25, -21) if i % 2 == 0 else (-22, -18)), y, y + 1, 0, 6, PANEL)
             a.box(-1, 0, -13, -5, 0, 6, TECH)  # nobody sees across the square before they get to a flag
 
 
@@ -641,8 +647,6 @@ def square_block(a: Arena) -> Iterator[None]:
             a.box(-14, -9, -11, -10, 0, 3, PANEL)
             a.box(-4, 4, -24, -23, 0, 6, PANEL)
             a.box(-7, -5, -19, -16, 0, 2, CRATE)
-            a.box(-24, -21, -18, -17, 0, 3, PANEL)
-            a.box(-22, -19, -26, -25, 0, 3, PANEL)
     a.box(-30, -29, -4, 4, 0, 4, PANEL)
     a.box(-21, -20, 1, 9, 0, 3, TECH)
     a.box(-18, -17, -9, -2, 0, 3, PANEL)
@@ -662,9 +666,7 @@ def square_drum(a: Arena) -> Iterator[None]:
         with a.drawn(side):
             a.disc(-10.5, -10.5, 0, 1.6, 0, 3, CRATE)
             a.where(lambda x, y: 6.2 <= math.hypot(x, y + FLAG_Y) < 7.3 and abs(x) < 4.6 and y < -FLAG_Y, 0, 5, PANEL)
-            a.box(-24, -21, -24, -23, 0, 3, PANEL)
             a.box(-7, -6, -19, -15, 0, 2, CRATE)
-            a.box(-22, -19, -14, -13, 0, 3, PANEL)
     a.box(-28, -27, -9, 1, 0, 3, PANEL)
     a.box(-22, -21, -1, 9, 0, 3, TECH)
     a.box(-16, -15, -6, -2, 0, 3, CRATE)
@@ -684,8 +686,6 @@ def square_terrace(a: Arena) -> Iterator[None]:
             a.box(-14, -8, -12, -11, 0, 3, PANEL)
             a.box(-4, 0, -24, -23, 0, 6, PANEL)
             a.box(-7, -5, -18, -15, 0, 2, CRATE)
-            a.box(-24, -21, -20, -19, 0, 3, PANEL)
-            a.box(-22, -19, -14, -13, 0, 3, PANEL)
     a.box(-1, 0, -5, 5, 3, 6, TECH)
     a.box(-3, -1, -2, 2, 3, 5, TECH)
     a.box(-29, -28, -5, 5, 0, 4, TECH)
@@ -707,9 +707,7 @@ def square_stacks(a: Arena) -> Iterator[None]:
         with a.drawn(side):
             a.box(-9, -6, -20, -14, 0, 3, CRATE)
             a.box(-4, 4, -25, -23, 0, 6, TECH)
-            a.box(-24, -21, -15, -13, 0, 3, TECH)
             a.box(-14, -11, -13, -11, 0, 3, PANEL)
-            a.box(-23, -20, -22, -20, 0, 3, CRATE)
 
 
 def square_gates(a: Arena) -> Iterator[None]:
@@ -726,8 +724,6 @@ def square_gates(a: Arena) -> Iterator[None]:
             a.box(-14, -13, -25, -20, 5, 6, TECH)
             a.box(-4, 4, -25, -24, 0, 6, PANEL)
             a.box(-8, -6, -13, -10, 0, 2, CRATE)
-            a.box(-24, -21, -18, -17, 0, 3, PANEL)
-            a.box(-22, -19, -25, -24, 0, 3, PANEL)
     a.box(-29, -28, -4, 4, 0, 4, PANEL)
     a.box(-21, -20, 1, 9, 0, 3, TECH)
     a.box(-18, -17, -9, -2, 0, 3, PANEL)
@@ -777,8 +773,8 @@ def rotunda(a: Arena) -> Iterator[None]:
     for turn, height in ((120, 3), (240, 3), (180, 2)):
         x, y = direction(turn)
         a.disc(7.4 * x, 7.4 * y - 48, 0, 1.3, 0, height, CRATE)
-    a.box(-36, -32, -40, -39, 0, 3, PANEL)
-    a.box(-34, -30, -51, -50, 0, 3, PANEL)
+    a.box(-36, -34, -44, -43, 0, 1, CRATE)
+    a.box(-32, -30, -53, -52, 0, 1, CRATE)
 
 
 def pit(a: Arena) -> Iterator[None]:
@@ -810,7 +806,7 @@ def pit(a: Arena) -> Iterator[None]:
     a.box(-3, 0, -43, -42, 0, 3, PANEL)
     a.box(-7, -4, -57, -56, 0, 3, PANEL)
     a.pad(-11, -38, 0, 11)  # back up
-    a.box(-36, -32, -43, -42, 0, 3, PANEL)
+    a.box(-36, -34, -43, -42, 0, 1, CRATE)
 
 
 def yard(a: Arena) -> Iterator[None]:
@@ -825,7 +821,7 @@ def yard(a: Arena) -> Iterator[None]:
     ):
         a.box(x0, x1, y0, y1, 0, 3, look)
     a.disc(0, -48, 0, 3.1, 0, 1, TECH)
-    a.box(-36, -32, -51, -50, 0, 3, PANEL)
+    a.box(-36, -34, -51, -50, 0, 1, CRATE)
 
 
 def terminal(a: Arena) -> Iterator[None]:
@@ -844,7 +840,66 @@ def terminal(a: Arena) -> Iterator[None]:
     a.box(-2, 0, -59, -57, 0, 3, TECH)
     a.box(-17, -16, -52, -46, 0, 3, PANEL)
     a.box(-13, -10, -42, -40, 0, 2, CRATE)
-    a.box(-36, -32, -40, -39, 0, 3, PANEL)
+    a.box(-36, -34, -41, -40, 0, 1, CRATE)
+
+
+def square_plaza(a: Arena) -> Iterator[None]:
+    """Wide open, with a view from one end of the arena to the other. A wall on a low stage keeps the teams from seeing each other."""
+    _streets(a)
+    yield
+    _gate(a)
+    a.box(-4, 0, -4, 4, 0, 1, TECH)
+    a.box(-1, 0, -13, -5, 0, 6, None)
+    a.box(-1, 0, 5, 13, 0, 6, None)
+    a.box(-1, 0, -5, 5, 1, 5, PANEL)
+    for side in (1, -1):
+        with a.drawn(side):
+            a.box(-3, 0, -12, -10, 0, 3, PANEL)
+            a.box(-14, -11, -21, -20, 0, 3, PANEL)
+            a.box(-10, -8, -13, -11, 0, 2, CRATE)
+            a.box(-8, -6, -22, -19, 0, 3, CRATE)
+            a.box(-28, -27, -10, -5, 0, 4, PANEL)
+            a.box(-13, -12, -9, -4, 0, 3, CRATE)
+            a.box(-3, 0, -24, -23, 0, 3, PANEL)
+    a.box(-30, -29, -4, 4, 0, 4, PANEL)
+    a.box(-20, -19, -5, 5, 0, 3, TECH)
+    a.box(-12, -10, -2, 2, 0, 2, CRATE)
+
+
+def cellar(a: Arena) -> Iterator[None]:
+    """Small rooms, with doors that never line up. The point is in the one in the middle."""
+    a.floor([(-26, 26, -67, -29), (-39, -25, -46, -40), (-39, -25, -62, -56), (-39, -29, -62, -30)])
+    yield
+    for x in (-26, -18, -9):  # walls that go north, and their doors
+        a.box(x, x + 1, -67, -34, 0, 5, PANEL)
+    for y in (-35, -43, -54, -61):  # and east
+        a.box(-26, 0, y, y + 1, 0, 5, PANEL)
+    for x, y0, y1 in ((-26, -46, -43), (-26, -60, -57), (-18, -41, -38), (-18, -52, -49), (-18, -66, -63), (-9, -38, -35), (-9, -47, -44), (-9, -59, -56)):
+        a.box(x, x + 1, y0, y1, 0, 4, None)
+    for y, x0, x1 in ((-35, -23, -20), (-35, -15, -12), (-35, -2, 0), (-43, -24, -21), (-43, -12, -9), (-43, -5, -2), (-54, -21, -18), (-54, -6, -3), (-61, -25, -22), (-61, -13, -10), (-61, -2, 0)):
+        a.box(x0, x1, y, y + 1, 0, 4, None)
+    a.disc(0, -48, 0, 3.1, 0, 1, TECH)
+    for x0, x1, y0, y1 in ((-16, -14, -50, -48), (-23, -21, -50, -48), (-14, -12, -58, -56), (-6, -4, -39, -37), (-6, -4, -65, -63)):
+        a.box(x0, x1, y0, y1, 0, 2, CRATE)
+
+
+def expanse(a: Arena) -> Iterator[None]:
+    """One great hall with nowhere to hide around the point, and a stand in each corner to watch it from."""
+    a.floor([(-39, 39, -68, -29)])
+    yield
+    a.disc(0, -48, 0, 3.6, 0, 1, TECH)
+    for turn in (112, 180, 248):  # just enough to hold it behind
+        a.disc(5.4 * math.cos(math.radians(turn)), -48 + 5.4 * math.sin(math.radians(turn)), 0, 1.3, 0, 2, CRATE)
+    a.box(-39, -33, -68, -62, 0, 3, TECH)  # a stand, and the steps up to it
+    for i in range(3):
+        a.box(-33 + i, -32 + i, -68, -65, 0, 3 - i, FLOOR)
+    a.box(-34, -33, -65, -62, 3, 4, CRATE)
+    for x0, x1, y0, y1, up, look in (
+        (-28, -23, -37, -36, 3, PANEL), (-16, -14, -41, -36, 3, PANEL), (-30, -28, -51, -45, 3, TECH), (-20, -18, -51, -46, 2, CRATE),
+        (-25, -20, -60, -59, 3, PANEL), (-13, -11, -61, -56, 3, PANEL), (-3, 0, -65, -64, 3, PANEL), (-8, -4, -36, -34, 3, CRATE), (-36, -34, -55, -54, 1, CRATE),
+        (-23, -21, -44, -42, 2, CRATE), (-12, -10, -48, -45, 2, CRATE), (-6, -3, -59, -57, 2, CRATE),
+    ):
+        a.box(x0, x1, y0, y1, 0, up, look)
 
 
 def crossroads() -> Arena:
@@ -876,9 +931,14 @@ def wormhole() -> Arena:
     return a
 
 
+def longreach() -> Arena:
+    return round_arena("Longreach", "One point is out in the open, with fifty metres to look across on every side. The other is in a cellar full of small rooms. What have you brought?",
+                       square_plaza, cellar, expanse)
+
+
 ARENAS = {f.__name__: f for f in (
     reactor, skyline, ziggurat, pinball, trench, warp_works, frontier, switchback, canyon, dockyard,
-    crossroads, carousel, bearpit, stockyard, wormhole,
+    crossroads, carousel, bearpit, stockyard, wormhole, longreach,
 )}
 
 

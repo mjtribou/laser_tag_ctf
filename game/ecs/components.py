@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
+from game.blasters import USUAL
 from game.prediction import MoveQueue
 
 
@@ -37,7 +38,7 @@ class MovementState:
 @dataclass
 class Health:
     """Simple health/life state."""
-    hp: int = 0
+    hp: float = 0  # in hits of the usual blaster; others may take half of one or two at once
     max_hp: int = 0
     alive: bool = True
     respawn_at: float = 0.0
@@ -54,6 +55,7 @@ class Weapon:
     cooldown: float = 0.0
     spread_deg: float = 0.0
     recoil_accum: float = 0.0
+    blaster: str = USUAL
     grenades: int = 1
     next_grenade_at: float = 0.0  # when the supply grows by one; 0 when it is full
 
@@ -91,6 +93,7 @@ class PlayerInfo:
     name: str
     team: int
     is_bot: bool = False
+    wants: str = USUAL  # the blaster they chose, which they get the next time that one can be changed
     hat: Optional[Dict[str, str]] = None  # the player's own choice, if they made one
 
 

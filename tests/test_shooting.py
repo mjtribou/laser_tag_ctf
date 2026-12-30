@@ -91,7 +91,8 @@ def test_a_shooter_can_work_out_its_own_shots(make_server, run_ticks, clock, pla
             return
         last = clock.t
         yaw, pitch, forward = dice.uniform(-180, 180), dice.uniform(-20, 5), dice.choice((0.0, 1.0))
-        spread = shooting.spread_degrees(rules, 0.0, forward, False, recoil)
+        me = server.gs.players[pid]
+        spread = shooting.spread_degrees(rules, math.hypot(me.vx, me.vy), me.on_ground, recoil)
         chance = shooting.shot_chance(pid, number)
         expected.append(shooting.shot_direction(math.radians(yaw), math.radians(pitch), spread, chance))
         server.apply_client_input(pid, {"yaw": yaw, "pitch": pitch, "mz": forward, "fire": True, "shot": number})

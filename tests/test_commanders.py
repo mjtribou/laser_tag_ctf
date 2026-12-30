@@ -223,8 +223,8 @@ def test_hammer_attacks_together(play, run_ticks):
     for _ in range(60):
         run_ticks(server, 0.5)
         xs = sorted(p.x for p in _team(server, TEAM_RED))
-        if xs[-1] > -25:  # the first of them is nearly at the flag
-            break
+        if xs[-1] > -25 or server.commander_desk.commanders[TEAM_RED].plan == "storm: go" and any(e.last_visible for e in server.bot_brains.values()):
+            break  # the first of them is nearly at the flag, or in a fight
     assert server.commander_desk.commanders[TEAM_RED].plan == "storm: go"
     assert xs[-1] - xs[2] < 25  # and most are close behind
 

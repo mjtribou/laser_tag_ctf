@@ -94,10 +94,14 @@ def save(path: Path, weights: Mapping[str, np.ndarray], about: Mapping[str, Any]
     partial.replace(path)
 
 
-def load(path: Path) -> Tuple[Weights, Dict[str, Any]]:
+def read(path: Path) -> Tuple[Weights, Dict[str, Any]]:
+    """Return the weights in a file, whatever version they are for. To play, use ``load``."""
     with np.load(path, allow_pickle=False) as data:
-        about = json.loads(str(data["about"]))
-        weights = {k: data[k] for k in data.files if k != "about"}
+        return {k: data[k] for k in data.files if k != "about"}, json.loads(str(data["about"]))
+
+
+def load(path: Path) -> Tuple[Weights, Dict[str, Any]]:
+    weights, about = read(path)
     layout = layout_of(about.get("version"))
     if layout is None:
         raise ValueError(f"{path} was trained for version {about.get('version')} of the commanders, and this game knows {', '.join(map(str, LAYOUTS))}")

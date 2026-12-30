@@ -4,6 +4,8 @@
     "motor":        {"loud": 0.55, "reach": 32,  "walls": 0.45},
     "landing":      {"loud": 0.65, "reach": 34,  "walls": 0.5},
     "shot":         {"loud": 0.75, "reach": 130, "walls": 0.5},
+    "shot_scatter": {"loud": 0.9,  "reach": 140, "walls": 0.55},
+    "shot_longshot": {"loud": 0.85, "reach": 170, "walls": 0.5},
     "wall_hit":     {"loud": 0.4,  "reach": 36,  "walls": 0.35},
     "robot_hit":    {"loud": 0.75, "reach": 60,  "walls": 0.45},
     "out":          {"loud": 0.9,  "reach": 95,  "walls": 0.5},

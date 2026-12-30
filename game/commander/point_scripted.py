@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import math
 import random
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Dict, List, Mapping, Optional, Sequence, Set
+
+from game.blasters import BLASTERS, LONGSHOT, PULSE, SCATTER
 
 from .orders import Job, Order, Stance
 from .point_ground import End, Place, Route, at, flag_job, go
@@ -29,6 +31,8 @@ PLANS: Dict[str, Sequence[str]] = {
     "lurk": (RUN, LURK, COVER),
     "cut off": (GUARD, RUN, COVER),  # waits by the flags first, and takes one when it is quiet
 }
+# How well each blaster suits a part, in the order of BLASTERS
+SUITS = {RUN: (2.0, 1.5, 0.3), OTHER: (2.0, 1.5, 0.3), COVER: (2.0, 1.0, 1.0), GUARD: (1.0, 1.5, 1.5), LURK: (1.0, 2.0, 0.5)}
 POSTS = ("POINT_OURS", "POINT_THEIRS", "POINT_BACK", "POINT_FRONT")
 OUTNUMBERED = 2  # how many fewer are left before chasing a flag gives way to defending
 CLOSE = 12.0  # metres from the point at which a carrier has as good as arrived
@@ -48,19 +52,20 @@ class PointPersonality:
     hedge: int = 1  # how many guard the point that the enemy does not seem to be going to
     grenades: float = 0.4  # how often a bot sends one ahead to where it is going
     unity: float = 0.3  # how often those who go to the same place wait for each other
+    arms: Mapping[str, float] = field(default_factory=dict)  # which blasters it likes more than others do, or less
 
 
 POINT_PERSONALITIES = {p.name: p for p in (
     PointPersonality("Comet", "Takes the nearest flag to the nearest point, and shoots whatever is in between.", {"fetch": 1.0},
-                     boldness=0.9, escorts=1, hunters=4, detours=0.1, cunning=0.0, hedge=0, grenades=0.0, unity=0.0),
+                     boldness=0.9, escorts=1, hunters=4, detours=0.1, cunning=0.0, hedge=0, grenades=0.0, unity=0.0, arms={PULSE: 2.0, LONGSHOT: 0.0}),
     PointPersonality("Warden", "Lets you do the work. Both points are already full of its bots.", {"trap": 0.85, "split": 0.15},
-                     boldness=0.1, escorts=2, hunters=0, detours=0.4, patience=0.55, cunning=0.3, hedge=2, grenades=0.7),
+                     boldness=0.1, escorts=2, hunters=0, detours=0.4, patience=0.55, cunning=0.3, hedge=2, grenades=0.7, arms={LONGSHOT: 1.5}),
     PointPersonality("Shade", "You counted four of them. Where is the fifth?", {"lurk": 1.0},
-                     boldness=0.5, escorts=2, hunters=2, detours=0.6, cunning=0.6),
+                     boldness=0.5, escorts=2, hunters=2, detours=0.6, cunning=0.6, arms={SCATTER: 2.0}),
     PointPersonality("Convoy", "Everyone together, one street at a time.", {"convoy": 1.0},
-                     boldness=0.3, escorts=4, hunters=3, detours=0.3, cunning=0.4, hedge=0, grenades=0.6, unity=1.0),
+                     boldness=0.3, escorts=4, hunters=3, detours=0.3, cunning=0.4, hedge=0, grenades=0.6, unity=1.0, arms={SCATTER: 1.5}),
     PointPersonality("Vulture", "Waits where your carrier has to pass, and picks up what is dropped.", {"cut off": 1.0},
-                     boldness=0.3, escorts=2, hunters=3, detours=0.7, cunning=0.4),
+                     boldness=0.3, escorts=2, hunters=3, detours=0.7, cunning=0.4, arms={LONGSHOT: 2.5}),
     PointPersonality("Gambit", "Goes for both flags at once, and decides later which one it wanted.", {"both flags": 0.8, "split": 0.2},
                      boldness=0.6, escorts=1, hunters=2, detours=0.5, cunning=0.5),
     PointPersonality("Jester", "All that noise at the near point? That was not the flag.", {"fetch": 0.5, "convoy": 0.5},
@@ -77,6 +82,7 @@ class PointCommander:
 
     def reset(self) -> None:
         self.plan = ""
+        self.arms: Dict[int, str] = {}  # the blaster for each bot
         self._round: Optional[int] = None
         self._mood = self.personality
         self._scheme = ""
@@ -93,13 +99,15 @@ class PointCommander:
         d, p = self._dice, self.personality
         self._mood = p if p.name != "Drifter" else replace(
             p, boldness=d.random(), escorts=d.randint(1, 4), hunters=d.randint(0, 4), detours=d.random(), patience=d.uniform(0.2, 0.7),
-            cunning=d.random(), hedge=d.randint(0, 2), grenades=d.random(), unity=d.random())
+            cunning=d.random(), hedge=d.randint(0, 2), grenades=d.random(), unity=d.random(), arms={b: d.random() for b in BLASTERS})
         self._scheme = d.choices(list(p.plans), list(p.plans.values()))[0]
         self._round, self._goal = s.round, None
         roles = PLANS[self._scheme]
         # Those who react and aim best get the flag and lurk. Guards can take their time.
         bots = sorted(s.bots, key=lambda m: (-(m.skill.wits + m.skill.aim), m.pid))
         self._parts = {m.pid: roles[min(i, len(roles) - 1)] for i, m in enumerate(bots)}
+        likes = [self._mood.arms.get(b, 1.0) for b in BLASTERS]
+        self.arms = {m.pid: d.choices(BLASTERS, [s * like for s, like in zip(SUITS[self._part(m)], likes)])[0] for m in bots}
         self._stances = {m.pid: Stance.RUSH if d.random() < self._mood.boldness else Stance.STEADY for m in bots}
         self._throwers = {m.pid for m in bots if d.random() < self._mood.grenades}
         self._united = d.random() < self._mood.unity

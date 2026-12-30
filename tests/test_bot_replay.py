@@ -82,7 +82,7 @@ def test_shots_falls_and_launches_are_recorded(tmp_path):
     replay = bot_replay.record("skyline", seconds=12, seed=1)
     assert replay["shots"] and all(len(shot) == 7 and shot[6] in (0, 1) for shot in replay["shots"])
     assert {kind for _, kind, *_ in replay["effects"]} <= {"launch", "portal"} and replay["effects"]
-    assert all((kind == "fall") == (who is None) for _, kind, who, _ in replay["events"] if kind in ("tag", "fall"))
+    assert all((kind == "fall") == (who is None) for _, kind, who, *_ in replay["events"] if kind in ("tag", "fall"))
 
 
 def test_same_seed_gives_the_same_match():

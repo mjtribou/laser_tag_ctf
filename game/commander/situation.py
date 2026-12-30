@@ -4,8 +4,9 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from enum import IntEnum
-from typing import Any, Dict, List, Mapping, Optional, Protocol, Tuple
+from typing import Any, Collection, Dict, List, Mapping, Optional, Protocol, Tuple
 
+from game.blasters import USUAL
 from game.bot_skill import PERFECT, BotSkill
 
 from .orders import Ground, Lane, Order
@@ -35,6 +36,7 @@ class Mate:
     skill: BotSkill = PERFECT  # for people, only a guess
     grenade: float = 1.0  # 1 if they have one to throw, or how near they are to getting the next
     health: float = 1.0  # how much more they can take, as a share
+    blaster: str = USUAL
 
 
 @dataclass(frozen=True)
@@ -47,6 +49,7 @@ class Enemy:
     seen_ago: float
     carrying: bool
     health: float = 1.0  # known, as only our own team can have hit them
+    blaster: str = ""  # known once anyone has seen them in this round
 
 
 @dataclass(frozen=True)
@@ -66,6 +69,7 @@ class Situation:
     flags: Tuple[Tuple[FlagState, Point], ...] = ()  # each of them; ``flag`` is the one carried or else one lying about
     mates: Tuple[Mate, ...] = ()
     enemies: Tuple[Enemy, ...] = ()
+    arming: bool = False  # whether robots can still get other blasters for this round
 
     @property
     def bots(self) -> Tuple[Mate, ...]:
@@ -95,7 +99,8 @@ class Commander(Protocol):
     """Whoever is in command of a team.
 
     ``decide`` may leave bots out, who then keep the order they have. ``plan``
-    is shown in replays and logs.
+    is shown in replays and logs. One that has ``arms`` says there which blaster
+    each bot is to have, which counts while ``situation.arming``.
     """
 
     name: str
@@ -117,8 +122,9 @@ def main_flag(flags: Mapping[int, Any]) -> Any:
 def look(
     server: Any, team: int, ground: Ground, now: float, orders: Mapping[int, Order],
     sightings: Mapping[int, Tuple[Point, float]], carrier_at: Point, time_left: float = 1.0,
+    met: Collection[int] = (),
 ) -> Situation:
-    """Gather what ``team`` knows. ``sightings`` are its own: pid -> (where, when)."""
+    """Gather what ``team`` knows. ``sightings`` are its own: pid -> (where, when). It has ``met`` those whom it saw in this round."""
 
     def ours(x: float, y: float, z: float) -> Point:
         return ground.seen_by(team, x, y, z)
@@ -128,18 +134,17 @@ def look(
     for pid, p in server.gs.players.items():
         if p.team == team:
             brain = server.bot_brains.get(pid)
-            size = max(1, int(server.cfg.get("gameplay", {}).get("shots_per_mag", 20)))
             mates.append(Mate(
                 pid, brain is not None, bool(p.alive), 0.0 if p.alive else max(0.0, p.respawn_at - now),
                 ours(p.x, p.y, p.z), p.carrying_flag is not None, 0 if not p.alive else len(brain.last_visible) if brain is not None else getattr(server, "people_see", {}).get(pid, 0),
-                0.0 if p.reload_end > now else min(1.0, p.shots_remaining / size), orders.get(pid),
+                0.0 if p.reload_end > now else min(1.0, p.shots_remaining / max(1, p.shots_per_mag)), orders.get(pid),
                 brain.skill if brain is not None else GUESS, 1.0 if p.grenades > 0 else max(0.0, 1.0 - (p.next_grenade_at - now) / wait),
-                p.health,
+                p.health, p.blaster,
             ))
         else:
             where, when = sightings.get(pid, (None, -math.inf))
             enemies.append(Enemy(
-                pid, bool(p.alive), ours(*where) if where is not None and p.alive else None, now - when, p.carrying_flag is not None, p.health,
+                pid, bool(p.alive), ours(*where) if where is not None and p.alive else None, now - when, p.carrying_flag is not None, p.health, p.blaster if pid in met else "",
             ))
     def state_of(f: Any) -> FlagState:
         holder = server.gs.players.get(f.carried_by) if f.carried_by is not None else None
@@ -166,5 +171,5 @@ def look(
         int(server.cfg["server"].get("captures_to_win", 3)), time_left,
         rounds.get("round", 0), capture["seconds"] if capture else None, capture["point"] if capture else None,
         tuple((state_of(f), ours(*(at if f is flag else (f.x, f.y, f.z)))) for f in server.gs.flags.values()),
-        tuple(mates), tuple(enemies),
+        tuple(mates), tuple(enemies), any(server.game_mode.may_change_blaster(m.pid) for m in mates if m.ours_to_order),
     )

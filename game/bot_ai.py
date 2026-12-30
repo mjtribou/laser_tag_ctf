@@ -13,11 +13,12 @@ from .bot_coordination import SquadRole
 from .bot_grenades import SAME_TIME, STANDING, WARM, Hands, forget_grenades
 from .bot_movement import RouteFollower
 from .bot_skill import PERFECT, BotSkill
+from .blasters import LONGSHOT, PULSE, SCATTER, USUAL
 from .hearing import Rumour
 from .reflexes import Look, Reflex
 from .commander.orders import Fire, Ground, Job, Order, Stance
 from .bot_vision import Clear, best_outlook, eye_of, open_between, visible_part
-from .surface_nav import RUN_SPEED, SurfaceNav
+from .surface_nav import ANY, OPEN, RUN_SPEED, TIGHT, SurfaceNav
 from world.map_adapter import TacticalGraph, TacticalNode, TacticalLink
 
 def _wrap_pi(a: float) -> float:
@@ -307,7 +308,6 @@ MAX_TURN_STEP = 0.1  # seconds of turning at most in one go
 LOOK_AROUND = math.radians(40.0)  # either way, while standing guard
 WATCHING = math.radians(8.0)  # the same, for a bot that knows which way to look
 TURN_TO_HIT = 1.5  # seconds after being hit, without an enemy in view, spent looking where that came from
-AMBUSH_RANGE = 14.0  # metres; how close enemies may come before an ambush opens fire
 SPOTTED = math.radians(8.0)  # an ambush is over once an enemy in sight faces it this closely
 FAR_AWAY = 60.0  # metres; it takes twice as long to notice someone there
 FORGET_SECONDS = 1.0  # out of view, before someone has to be noticed again
@@ -318,12 +318,36 @@ FRESH_NOISE = 1.5  # the same for one that was heard
 WORTH_LOOKING = 40.0  # metres; farther away than that, what is ahead matters more
 STRAY_SECONDS = 0.35  # before an unsteady aim drifts elsewhere
 KEEP_WITHIN = 5.0  # metres of way that those who go together may be ahead of the last of them
+SETTLED = 1.0  # metres a second; slower than that, it is as good as standing
 POINT_BLANK = 6.0  # metres; closer than this, holding fire is no use
-COVER_LEAVES = 8  # shots
+COVER_LEAVES = 0.4  # of a magazine
 SET_PACE = 0.85  # of running speed, that bots keep up along a way
 PATIENCE = 6.0  # seconds that they wait, for each place they go to
 ESCORT_PLACES = ((-3.0, 0.0), (5.0, 1.5), (0.0, -4.0), (0.0, 4.0))  # ahead and to the left of the carrier, on the way home
 ALARM_SECONDS = 3.0  # how long defenders react to an enemy nobody sees any more
+
+
+@dataclass(frozen=True)
+class Handling:
+    """How robots use a blaster."""
+
+    reach: float  # metres; from further away it is not worth shooting
+    ambush: float = 14.0  # how close enemies may come before an ambush opens fire
+    stands: Optional[bool] = None  # whether to stand still for it, or None for as the orders say
+    care: float = 1.0  # how far off the aim is while standing, compared with the usual blaster
+    patient: bool = False  # wait until a shot is likely to go where it should
+    likes: int = ANY  # which ways it goes by, if there is a choice
+
+
+HANDLING = {
+    PULSE: Handling(math.inf),
+    SCATTER: Handling(13.0, ambush=8.0, stands=False, likes=TIGHT),
+    LONGSHOT: Handling(math.inf, ambush=40.0, stands=True, care=0.45, patient=True, likes=OPEN),
+}
+
+
+def handling(me: Any) -> Handling:
+    return HANDLING[getattr(me, "blaster", USUAL)]
 
 
 @dataclass
@@ -1286,7 +1310,12 @@ class AStarBotBrain:
             tactic = None
             if self.last_decision and self.last_decision.metadata:
                 tactic = self.last_decision.metadata.get("tactic")
-            if tactic in {"defend", "hold", "hold_role"}:
+            stops = tactic in {"defend", "hold", "hold_role"}
+            stands = handling(ctx.me).stands
+            if stands is not None:
+                away = math.hypot(enemy.x - ctx.me.x, enemy.y - ctx.me.y)
+                stops = stands and away > POINT_BLANK and getattr(ctx.me, "carrying_flag", None) is None
+            if stops:
                 self._micro_state = "peek"
                 self._micro_target = (float(enemy.x), float(enemy.y))
             else:
@@ -1370,6 +1399,7 @@ class AStarBotBrain:
         if not me.alive:
             return self._out_of_it(me)
         self.mover.nav = getattr(mapdata, "surface_nav", None)
+        self.mover.prefer(likes=handling(me).likes if getattr(me, "carrying_flag", None) is None else ANY)
         now = time.time()
         self._forget_stale_enemies(now)
         self._rumours = gs.rumours(me.pid) if hasattr(gs, "rumours") else ()
@@ -1429,9 +1459,9 @@ class AStarBotBrain:
             self._aim_point = self._seen_parts[enemy.pid]
             self._aim_rate = self._turn_rate_engaged
             away = math.dist((enemy.x, enemy.y), (me.x, me.y))
-            self._may_fire = away <= self._engagement_range
+            self._may_fire = away <= min(self._engagement_range, handling(me).reach)
             if decision.name == "hold_place" and self.order is not None and self.order.stance is Stance.AMBUSH:
-                self._may_fire = away <= AMBUSH_RANGE or enemy.carrying_flag is not None or _faces(enemy, me)
+                self._may_fire = away <= handling(me).ambush or enemy.carrying_flag is not None or _faces(enemy, me)
                 inputs["crouch"] = not self._may_fire
             if self._may_fire and self._holds_fire(me, enemy, away, now):
                 self._may_fire = False
@@ -1560,14 +1590,14 @@ class AStarBotBrain:
         if order is None or order.fire not in (Fire.CLOSE, Fire.HOLD) or enemy.carrying_flag is not None or _faces(enemy, me):
             return False
         if order.fire is Fire.CLOSE:
-            return away > AMBUSH_RANGE
+            return away > handling(me).ambush
         return away > POINT_BLANK and not 0.0 < order.at <= now
 
     def _covers(self, me, decision: BotDecision) -> bool:
         """Return whether to shoot at a place with nobody in sight, which keeps some shots for whoever turns up."""
         order = self.order
         return (order is not None and order.fire is Fire.COVER and order.watch >= 0 and decision.name == "hold_place"
-                and me.shots_remaining > COVER_LEAVES)
+                and me.shots_remaining > COVER_LEAVES * me.shots_per_mag and math.dist(decision.focus[:2], (me.x, me.y)) <= handling(me).reach)
 
     def _be_on_time(self, ctx: BotContext, decision: BotDecision) -> BotDecision:
         """Set off late if the order says when to arrive. Waiting is safer here than there."""
@@ -1649,7 +1679,8 @@ class AStarBotBrain:
         if aim is None:
             aim = (me.x + heading[0], me.y + heading[1], level) if moving else (*self.enemy_base[:2], level)
         if now >= self._stray_until:
-            error = math.radians(self.skill.aim_error)
+            care = handling(me).care
+            error = math.radians(self.skill.aim_error) * (care if care < 1.0 and math.hypot(me.vx, me.vy) < SETTLED else 1.0)
             self._stray = (random.gauss(0.0, error), random.gauss(0.0, 0.5 * error)) if error else (0.0, 0.0)
             self._stray_until = now + STRAY_SECONDS
         yaw, pitch = self._angles_to(me, aim)
@@ -1674,6 +1705,8 @@ class AStarBotBrain:
         if yaw is not None:
             off = max(off, abs(_wrap_pi(yaw - me.yaw_rad)) * math.cos(pitch))
         away = math.dist(eye_of(me), self._aim_point)
+        if handling(me).patient:
+            return off <= math.atan2(0.5 * PLAYER_RADIUS, away) and math.radians(me.spread_deg) * away <= PLAYER_RADIUS
         return off <= max(AIM_TOLERANCE, math.atan2(PLAYER_RADIUS, away))
 
     def debug_payload(self, me, now: float) -> Dict[str, Any]:

@@ -20,7 +20,7 @@ import numpy as np
 
 from game.bot_ai import remember, sightings
 from game.constants import TEAM_BLUE, TEAM_RED
-from game.ecs import Health, Weapon
+from game.ecs import Health, PlayerInfo, Weapon
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .match import Match
@@ -51,6 +51,7 @@ def seconds(match: "Match") -> float:
 def arrange(match: "Match") -> None:
     """Put everyone in their places while a round is getting ready."""
     if match.setup.drill == "real":
+        match.server.game_mode.blasters_fixed = True
         begin(match, _moment(match))
     else:
         _around_a_point(match)
@@ -67,7 +68,7 @@ def note(match: "Match") -> Moment:
         entity = server.pid_to_entity[p.pid]
         weapon = server.ecs.get_component(entity, Weapon)
         robots.append([p.team, round(p.x, 2), round(p.y, 2), round(p.z, 2), round(p.yaw_rad, 2), server.ecs.get_component(entity, Health).hp if p.alive else 0,
-                       weapon.shots_remaining, weapon.grenades, round(max(0.0, weapon.next_grenade_at - now), 1)])
+                       weapon.shots_remaining, weapon.grenades, round(max(0.0, weapon.next_grenade_at - now), 1), weapon.blaster])
     return {
         "arena": match.setup.arena, "robots": robots, "left": round(server.game_mode.ends_at - now, 1),
         # Each flag: where it is, and who has it, or -1 for nobody and -2 if it is on its stand
@@ -110,7 +111,7 @@ def begin(match: "Match", m: Moment) -> None:
         pids += mine
     if len(pids) != len(m["robots"]):
         raise ValueError(f"This moment is for {len(m['robots'])} robots, and there are {len(pids)}")
-    for pid, (_, x, y, z, yaw, hits, shots, grenades, wait) in zip(pids, m["robots"]):
+    for pid, (_, x, y, z, yaw, hits, shots, grenades, wait, blaster) in zip(pids, m["robots"]):
         if hits <= 0:
             server.sit_out(pid)
             continue
@@ -120,6 +121,8 @@ def begin(match: "Match", m: Moment) -> None:
         entity = server.pid_to_entity[pid]
         server.ecs.get_component(entity, Health).hp = hits
         weapon = server.ecs.get_component(entity, Weapon)
+        server.ecs.get_component(entity, PlayerInfo).wants = blaster
+        server.game_mode.hand_out_blaster(pid)
         weapon.shots_remaining, weapon.grenades, weapon.next_grenade_at = max(1, shots), grenades, now + wait if wait else 0.0
     for (key, flag), (x, y, z, who) in zip(server.gs.flags.items(), m["flags"]):
         if who >= 0:

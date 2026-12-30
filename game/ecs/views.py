@@ -190,6 +190,18 @@ class PlayerView:
         self._weapon.shots_remaining = value
 
     @property
+    def blaster(self) -> str:
+        return self._weapon.blaster
+
+    @property
+    def spread_deg(self) -> float:
+        return self._weapon.spread_deg
+
+    @property
+    def last_fire_time(self) -> float:
+        return self._weapon.last_fire_time
+
+    @property
     def shots_per_mag(self) -> int:
         return self._weapon.shots_per_mag
 

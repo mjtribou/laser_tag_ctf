@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
+from game.blasters import NOISES, known
 from game.noise import QUIETEST_FALL, Cell, Noise, Point, landing, rolling
 
 GRAVITY = 9.81
@@ -103,13 +104,13 @@ class NoiseFinder:
         return False
 
     def _shots(self, update: Mapping[str, Any], out: List[Noise]) -> None:
-        new = sorted((b for b in update.get("beams", ()) if b["t"] > self._beam), key=lambda b: b["t"])
+        new = sorted((b for b in update.get("beams", ()) if b["t"] > self._beam and not b.get("pellet")), key=lambda b: b["t"])
         for beam in new:
             self._beam = beam["t"]
             start, end, owner = (beam["sx"], beam["sy"], beam["sz"]), (beam["ex"], beam["ey"], beam["ez"]), beam.get("owner")
             if owner is not None and owner == self.me:
                 continue  # heard when you fired
-            out.append(Noise("shot", start, 1.0, owner))
+            out.append(Noise(NOISES[known(beam.get("kind"))], start, 1.0, owner))
             if beam.get("hit", True):
                 out.append(self.struck(start, end, None, update.get("players", ())))
 

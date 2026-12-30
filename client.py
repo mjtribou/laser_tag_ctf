@@ -89,6 +89,7 @@ from game.player_movement import PlayerMover
 from game.prediction import CROUCH, JUMP, WALK, Move, Predictor
 from game.map_gen import load_from_file as load_map_from_file
 from game.rewind import shown_between, teleported
+from game.blasters import ABOUT, BLASTERS, USUAL, known, rules_for
 from game.shooting import (
     EYE_HEIGHT, distance_to_wall, recoil_after_shot, recoil_after_time, shot_chance, shot_direction, spread_degrees, trace,
 )
@@ -103,6 +104,8 @@ from render.blast import Blast
 from render.block_textures import load_block_textures
 from render.grenades import Grenades
 from render.hats import HatRack
+from render.blaster_model import BlasterModels
+from render.crosshair import Crosshair
 from render.robot_skin import RobotSkin
 from render.sounds import Ear, MatchSounds, SoundBoard, music_for, set_up_openal
 from render.tracers import Tracers
@@ -955,6 +958,9 @@ class NetworkClient:
             await send_json(self.writer, {"type": "bot_debug", "on": on})
 
 
+CHOOSE = {str(i): blaster for i, blaster in enumerate(BLASTERS, 1)}  # the keys for them
+
+
 class ClientRole:
     def __init__(self, app: "GameApp") -> None:
         self.app = app
@@ -1002,7 +1008,10 @@ class PlayerRole(ClientRole):
         # No shots while out, or they would be drawn but never happen.
         out = app.predictor is not None and not app.predictor.active
         fire_pressed = app.mouseWatcherNode.is_button_down(MouseButton.one()) and not out
-        self._recoil = recoil_after_time(app.client.gameplay or app.cfg["gameplay"], self._recoil, dt)
+        rules = app.blaster_rules()
+        self._recoil = recoil_after_time(rules, self._recoil, dt)
+        speed, on_ground = app.own_motion()
+        spread = spread_degrees(rules, speed, on_ground, self._recoil)
         reloading_now = app.render_time < app.reload_end
 
         actively_shooting = fire_pressed and not reloading_now and app.shots_left > 0
@@ -1023,6 +1032,7 @@ class PlayerRole(ClientRole):
             x = max(-aspect, min(aspect, x_norm * aspect))
             y = max(-1.0, min(1.0, y_norm))
             app.crosshair.setPos(x, y)
+            app.crosshair.spread(spread, float(fov[1]), dt)
         except Exception:
             app.crosshair.setPos(0.01 * app.aim_yaw_offset, 0.01 * app.aim_pitch_offset)
 
@@ -1036,11 +1046,12 @@ class PlayerRole(ClientRole):
             "interact": "e" in app.keys,
             "yaw": app.yaw,
             "pitch": app.pitch,
+            "blaster": app.wanted_blaster,
         }
         if app.predictor is not None:
             data["moves"] = app.new_moves
 
-        min_dt = 1.0 / max(1e-6, float((app.client.gameplay or {}).get("rapid_fire_rate_hz", app.rapid_fire_rate)))
+        min_dt = 1.0 / max(1e-6, float(rules.get("rapid_fire_rate_hz", 10.0)))
         if fire_pressed and app.render_time >= app.reload_end and app.shots_left > 0 and (app.render_time - app.last_local_fire) >= min_dt:
             app._apply_recoil()
             data["fire"] = True
@@ -1049,15 +1060,12 @@ class PlayerRole(ClientRole):
             data["pitch"] = app.pitch + app.aim_pitch_offset
             self.last_shot += 1
             data["shot"] = self.last_shot
-            rules = app.client.gameplay or app.cfg["gameplay"]
-            app.show_own_shot(
-                self.last_shot, data["yaw"], data["pitch"], spread_degrees(rules, mx, mz, crouch, self._recoil)
-            )
+            app.show_own_shot(self.last_shot, data["yaw"], data["pitch"], spread)
             self._recoil = recoil_after_shot(rules, self._recoil)
             app.shots_left -= 1
             app.last_local_fire = app.render_time
             if app.shots_left == 0:
-                app.reload_end = app.render_time + app.reload_seconds
+                app.reload_end = app.render_time + float(rules.get("reload_seconds", 1.5))
                 app.own_noise("reload")
         else:
             data["fire"] = False
@@ -1307,13 +1315,21 @@ class GameApp(ShowBase):
             print(f"[init] Could not load the robot model: {e}. Falling back to box.")
             self.robot_template = None
 
+        self.blaster_models: Optional[BlasterModels] = None
+        try:
+            self.blaster_models = BlasterModels(self.loader)
+            for team in (TEAM_RED, TEAM_BLUE):
+                self.blaster_models.skin.state_for(self._get_flag_color(team))
+        except Exception as e:
+            print(f"[init] Could not load the blasters: {e}. They all look the same.")
+
         # player representations
         self.player_nodes = {}  # pid -> NodePath
         self.robot_parts = {}   # pid -> dict(root, model, base, body, head, shoulder_r, blaster)
         self.blaster_view: Optional[BlasterView] = None  # your own arm, in first person
         if not self.spectator:
             try:
-                self.blaster_view = BlasterView(self.camera, self.robot_template, self.robot_skin)
+                self.blaster_view = BlasterView(self.camera, self.robot_template, self.robot_skin, self.blaster_models)
             except Exception as e:
                 print(f"[init] Could not make the first-person blaster: {e}")
         self._prev_pos = {}     # pid -> (x, y)
@@ -1360,7 +1376,7 @@ class GameApp(ShowBase):
 
         # UI text (simple crosshair)
         from direct.gui.OnscreenText import OnscreenText
-        self.crosshair = OnscreenText(text="+", pos=(0, 0), fg=(1, 1, 1, 1), scale=0.08, mayChange=True)
+        self.crosshair = Crosshair(self.aspect2d)
         # Optional debug netgraph
         self._netgraph_enabled = bool((self.settings or {}).get("debug", {}).get("netgraph", False))
         self._netgraph = None
@@ -1443,9 +1459,7 @@ class GameApp(ShowBase):
         except Exception:
             pass
         gp_cfg = self.cfg.get("gameplay", {})
-        self.shots_per_mag = int(gp_cfg.get("shots_per_mag", 20))
-        self.reload_seconds = float(gp_cfg.get("reload_seconds", 1.5))
-        self.rapid_fire_rate = float(gp_cfg.get("rapid_fire_rate_hz", 10.0))
+        self.blaster = self.wanted_blaster = known(self.settings.get("profile", {}).get("blaster"))
         # Recoil model (client-side aim offsets only)
         # Use simplified gameplay keys; ignore legacy camera_recoil block.
         self.recoil_per_shot_deg = float(gp_cfg.get("recoil_per_shot_deg", 0.1))
@@ -1457,12 +1471,14 @@ class GameApp(ShowBase):
         # Track firing/reload state to control when offsets reset
         self.prev_fire_pressed = False
         self.was_reloading = False
-        self.shots_left = self.shots_per_mag
+        self.shots_left = int(self.blaster_rules().get("shots_per_mag", 20))
         self.reload_end = 0.0
         self.last_local_fire = 0.0
         self.ammo_text = OnscreenText(text=str(self.shots_left), pos=(1.25, -0.95), fg=(1,1,1,1), align=TextNode.ARight, scale=0.07, mayChange=True)
         self.grenade_text = OnscreenText(text="", pos=(1.25, -0.86), fg=(1, 1, 1, 1), align=TextNode.ARight, scale=0.045, mayChange=True)
         self.health_text = OnscreenText(text="", pos=(1.25, -0.77), fg=(0.45, 1.0, 0.55, 1), align=TextNode.ARight, scale=0.05, mayChange=True)
+        self.blaster_text = OnscreenText(text="", pos=(1.25, -0.68), fg=(1, 1, 1, 1), align=TextNode.ARight, scale=0.05, mayChange=True)
+        self.choice_text = OnscreenText(text="", pos=(-0.62, -0.42), fg=(1, 1, 1, 1), align=TextNode.ALeft, scale=0.055, mayChange=True)
         self.hit_marker = OnscreenText(text="x", pos=(0, 0), fg=(1, 0.85, 0.3, 1), scale=0.11, mayChange=True)
         self.hit_marker.hide()
         self._landed, self._marked_at, self._was_hit_at, self._health = None, -1.0, -1.0, 0
@@ -1471,6 +1487,7 @@ class GameApp(ShowBase):
             self.crosshair.hide()
             self.ammo_text.hide()
             self.grenade_text.hide()
+            self.blaster_text.hide()
         self.scoreboard = Scoreboard(self)
         self.notice = ""  # about the connection. Set on the network's thread, and shown by update_task
         self.server_is_back = False  # after it hung up. Then this match is over, and another can begin
@@ -1504,7 +1521,7 @@ class GameApp(ShowBase):
 
         # key state
         self.keys = set()
-        for key in ["w", "a", "s", "d", "space", "control", "shift", "e", "tab", "m"]:
+        for key in ["w", "a", "s", "d", "space", "control", "shift", "e", "tab", "m", *CHOOSE]:
             self.accept(key, self.on_key, [key, True])
             self.accept(key + "-up", self.on_key, [key, False])
         self.accept("escape", sys.exit)
@@ -2360,6 +2377,8 @@ class GameApp(ShowBase):
         if key == "m" and down:
             self.sound_board.muted = not self.sound_board.muted
             self.msg_feed.add_parts([("Sound off" if self.sound_board.muted else "Sound on", None)])
+        if down and key in CHOOSE:
+            self.wanted_blaster = CHOOSE[key]
         if down:
             self.keys.add(key)
         else:
@@ -2412,19 +2431,39 @@ class GameApp(ShowBase):
 
     def _show_hits(self, me: Dict[str, Any]) -> None:
         """Show how many hits you can still take, and mark the ones you land. Older servers do not say."""
-        health, most, landed = int(me.get("hp", 1)), int(me.get("max_hp", 1)), me.get("landed")
+        health, most, landed = float(me.get("hp", 1)), int(me.get("max_hp", 1)), me.get("landed")
         if health < self._health and me.get("alive"):
             self._was_hit_at = self.render_time
         self._health = health
         hurt = self.render_time - self._was_hit_at < 0.4
-        self.health_text.setText(f"HITS LEFT {health}" if most > 1 and me.get("alive") else "")
-        self.health_text.setFg((1.0, 0.3, 0.2, 1.0) if hurt or health == 1 else (0.45, 1.0, 0.55, 1.0))
+        self.health_text.setText(f"HITS LEFT {health:g}" if most > 1 and me.get("alive") else "")
+        self.health_text.setFg((1.0, 0.3, 0.2, 1.0) if hurt or health <= 1 else (0.45, 1.0, 0.55, 1.0))
         self.health_text.setScale(0.08 if hurt else 0.05)
         if landed is not None:
             if self._landed is not None and landed > self._landed:
                 self._marked_at = self.render_time
             self._landed = landed
         self.hit_marker.show() if self.render_time - self._marked_at < 0.2 else self.hit_marker.hide()
+
+    def blaster_rules(self) -> Dict[str, Any]:
+        """Return the rules of the game for the blaster you have."""
+        return rules_for(self.client.gameplay or self.cfg["gameplay"], self.blaster)
+
+    def own_motion(self) -> Tuple[float, bool]:
+        """Return how fast you go across the floor, and whether you are on it."""
+        if self.predictor is None or not self.predictor.active:
+            return 0.0, True
+        vx, vy, _ = self.predictor.velocity()
+        return math.hypot(vx, vy), self.predictor.on_ground()
+
+    def _show_blasters(self, me: Dict[str, Any], rounds: Dict[str, Any]) -> None:
+        """Show which blaster you have, and before a round also which there are."""
+        self.blaster = known(me.get("blaster"))
+        name, later = ABOUT[self.blaster][0].upper(), ABOUT[self.wanted_blaster][0]
+        self.blaster_text.setText(name if self.wanted_blaster == self.blaster else f"{name}  (next round: {later})")
+        choosing = rounds.get("phase") == "ready" and not self.spectator
+        self.choice_text.setText("\n".join(
+            f"{'>' if b == self.wanted_blaster else ' '} {i}  {ABOUT[b][0]}: {ABOUT[b][1]}" for i, b in enumerate(BLASTERS, 1)) if choosing else "")
 
     def _update_round_hud(self, snapshot: Optional[Dict[str, Any]]) -> None:
         """Show the time left in a round and who is still in it, or how long until the flag returns."""
@@ -2576,11 +2615,12 @@ class GameApp(ShowBase):
             if beam.get("owner") == self.client.pid and self.predictor is not None:
                 continue  # already drawn, the moment it was fired
             start = (beam["sx"], beam["sy"], beam["sz"])
-            blaster = self.robot_parts.get(beam.get("owner"), {}).get("blaster")
-            if blaster is not None:
-                start = blaster.getPos(self.render)
-                self.tracers.flash(beam.get("team"), blaster)
-            self.tracers.fire(beam.get("team"), start, (beam["ex"], beam["ey"], beam["ez"]), beam.get("hit", True), age)
+            muzzle = self.robot_parts.get(beam.get("owner"), {}).get("muzzle")
+            if muzzle is not None:
+                start = muzzle.getPos(self.render)
+                if not beam.get("pellet"):
+                    self.tracers.flash(beam.get("team"), muzzle)
+            self.tracers.fire(beam.get("team"), start, (beam["ex"], beam["ey"], beam["ez"]), beam.get("hit", True), age, known(beam.get("kind")))
 
     def show_own_shot(self, number: int, yaw: float, pitch: float, spread_deg: float) -> None:
         """Draw a shot of yours at once, ending where the server will find that it does."""
@@ -2592,21 +2632,24 @@ class GameApp(ShowBase):
         height = float(gameplay["player_height"])
         x, y, z = self.predictor.position()
         eye = (x, y, z + EYE_HEIGHT * height)
-        direction = shot_direction(math.radians(yaw), math.radians(pitch), spread_deg, shot_chance(self.client.pid, number))
         s0, s1, share = self._get_interp_pair()
         before, after = ({p["pid"]: p for p in (s or {}).get("players", [])} for s in (s0, s1))
         targets = [
             (pid, place) for pid, place in shown_between(before, after, share).items()
             if pid != self.client.pid and (self.client.friendly_fire or (after.get(pid) or before[pid])["team"] != self.client.team)
         ]
-        end, victim, hit = trace(
-            self._solid_cells, self._cube, eye, direction, float(gameplay.get("laser_range_m", 80.0)),
-            targets, float(gameplay["player_radius"]), height,
-        )
-        if self.match_sounds is not None:
-            self.match_sounds.own_shot(eye, end, victim, hit)
         shown = self.blaster_view is not None and self.blaster_view.visible
-        self.tracers.fire(self.client.team, self.blaster_view.muzzle(self.render) if shown else eye, end, hit)
+        start, ends = self.blaster_view.muzzle(self.render) if shown else eye, []
+        for pellet in range(max(1, int(self.blaster_rules().get("pellets", 1)))):
+            direction = shot_direction(math.radians(yaw), math.radians(pitch), spread_deg, shot_chance(self.client.pid, number, pellet))
+            ends.append(trace(
+                self._solid_cells, self._cube, eye, direction, float(gameplay.get("laser_range_m", 80.0)),
+                targets, float(gameplay["player_radius"]), height,
+            ))
+            self.tracers.fire(self.client.team, start, ends[-1][0], ends[-1][2], blaster=self.blaster)
+        if self.match_sounds is not None:
+            end, victim, hit = next((e for e in ends if e[1] is not None), ends[0])  # one noise for all of them
+            self.match_sounds.own_shot(eye, end, victim, hit, self.blaster)
 
     def own_noise(self, kind: str) -> None:
         """Hear something you do at once."""
@@ -2969,6 +3012,7 @@ class GameApp(ShowBase):
                             "shoulder_r": _part(model, "Shoulder.R"),
                             "blaster": _part(model, "Blaster"),
                         }
+                        parts["muzzle"] = parts["blaster"]
                         self.robot_parts[pid] = parts
                     except Exception as e:
                         print(f"[players] Robot copy failed: {e}. Using box fallback.")
@@ -3002,6 +3046,10 @@ class GameApp(ShowBase):
                 self._animate_robot_parts(pid, parts, yaw, pitch, roll, p0, p1, s0, s1, a, px, py)
             else:
                 node.setHpr(yaw, pitch, roll)
+
+            has = known((p1 or p0).get("blaster"))
+            if parts and parts.get("blaster") is not None and parts.get("has", USUAL) != has and self.blaster_models is not None:
+                parts["has"], parts["muzzle"] = has, self.blaster_models.fit(parts["blaster"], has, self._get_flag_color((p1 or p0)["team"]))
 
             alive_state = bool(((p1 or p0) or {}).get("alive", True))
             if not alive_state:
@@ -3082,7 +3130,7 @@ class GameApp(ShowBase):
                 if self.blaster_view is not None:
                     if (me1 or me0).get("alive", True):
                         team = self.local_team if self.local_team is not None else self.client.team
-                        self.blaster_view.paint(self._get_flag_color(team))
+                        self.blaster_view.paint(self._get_flag_color(team), self.blaster)
                         self.blaster_view.update(
                             dt, self.yaw, self.pitch, self.predictor.velocity() if self.predictor is not None else (0.0, 0.0, 0.0)
                         )
@@ -3169,6 +3217,7 @@ class GameApp(ShowBase):
             me_latest = next((p for p in latest.get("players", [] ) if p["pid"] == my_pid), None)
             if me_latest:
                 self._show_hits(me_latest)
+                self._show_blasters(me_latest, latest.get("rounds") or {})
                 self.shots_left = int(me_latest.get("shots", self.shots_left))
                 if self._own_ammo is not None:
                     # Leave out shots the server has yet to hear about, or they could be fired twice.
@@ -3181,7 +3230,7 @@ class GameApp(ShowBase):
                 if reload_left > 0:
                     self.reload_end = self.render_time + reload_left
                 if self.render_time >= self.reload_end and self.shots_left == 0:
-                    self.shots_left = self.shots_per_mag
+                    self.shots_left = int(self.blaster_rules().get("shots_per_mag", 20))
 
         if "tab" in self.keys:
             self.scoreboard.show()

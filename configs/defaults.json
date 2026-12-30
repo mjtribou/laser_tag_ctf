@@ -41,7 +41,6 @@
     "run_speed": 7.0,
     "walk_speed": 2.5,
     "crouch_speed": 2.5,
-    "spread_crouch_bonus": 0.0,
     "acceleration_mps2": 60.0,
     "decel_release_mps2": 45.0,
     "decel_counter_mps2": 60.0,
@@ -56,8 +55,8 @@
     "rapid_fire_rate_hz": 5.0,
     "recoil_per_shot_deg": -0.2,
     "recoil_decay_hz": 7.5,
-    "base_spread_deg": 0.15,
-    "spread_move_factor": 0.7,
+    "base_spread_deg": 1.0,
+    "spread_move_factor": 2.0,
     "laser_range_m": 200.0,
     "grenade_max_charge": 1.5,
     "grenade_throw_speed": 30.0,
@@ -70,6 +69,11 @@
     "grenade_wait_seconds": 15.0,
     "shots_per_mag": 20,
     "reload_seconds": 1.5,
+    "blasters": {
+      "pulse": {},
+      "scatter": {"pellets": 8, "hit_cost": 0.5, "rapid_fire_rate_hz": 1.4, "base_spread_deg": 3.5, "spread_move_factor": 0.5, "shots_per_mag": 6, "reload_seconds": 2.0},
+      "longshot": {"hit_cost": 2, "rapid_fire_rate_hz": 1.6, "base_spread_deg": 0.03, "spread_move_factor": 6.0, "shots_per_mag": 6, "reload_seconds": 1.8}
+    },
     "character_collider": "capsule"
   },
   "map": {

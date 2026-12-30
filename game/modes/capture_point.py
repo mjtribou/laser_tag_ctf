@@ -41,6 +41,7 @@ class CapturePointMode(GameMode):
         self.holder: Optional[int] = None  # who is capturing
         self.held = 0.0  # seconds so far
         self.at: Optional[int] = None  # which capture point that is, from 0
+        self.blasters_fixed = False  # for rounds that begin in the middle of things, see training.drills
         self._playing: Set[int] = set()  # teams that had anyone when the round went live
 
     # ---------- Rounds ----------
@@ -132,6 +133,9 @@ class CapturePointMode(GameMode):
     # ---------- Players ----------
     def frozen(self) -> bool:
         return self.phase == "ready"
+
+    def may_change_blaster(self, pid: int) -> bool:
+        return self.phase == "ready" and not self.blasters_fixed
 
     def respawns_locked(self) -> bool:
         return True

@@ -7,7 +7,9 @@ from typing import Optional, Sequence, Tuple
 
 from panda3d.core import DepthOffsetAttrib, NodePath, Point3, PointLight, Vec3
 
+from game.blasters import USUAL
 from render.arena_theme import SHADOW_CAMERAS
+from render.blaster_model import BlasterModels
 from render.robot_skin import RobotSkin
 from render.tracers import make_star, vivid
 
@@ -35,7 +37,7 @@ TURN_LAG, TURN_MOST = 0.012, 3.5  # degrees behind for each degree a second, and
 
 
 class BlasterView:
-    def __init__(self, camera: NodePath, robot: NodePath, skin: RobotSkin) -> None:
+    def __init__(self, camera: NodePath, robot: NodePath, skin: RobotSkin, models: Optional[BlasterModels] = None) -> None:
         self._skin = skin
         self.root = camera.attachNewNode("view_model")
         self.root.setAttrib(DepthOffsetAttrib.make(0, 0.0, NEAREST))
@@ -46,7 +48,8 @@ class BlasterView:
         self._arm = shoulder.copyTo(self.root)
         self._arm.setMat(shoulder.getMat(robot))
         self._arm.setPos(0, 0, 0)
-        self._muzzle = self._arm.find("**/Blaster")
+        self._tip = self._muzzle = self._arm.find("**/Blaster")
+        self._models, self._blaster = models, USUAL
         self._flash: Optional[NodePath] = None
         self._light = self.root.attachNewNode(PointLight("muzzle_light"))
         self._light.node().setAttenuation(LIGHT_FALLOFF)
@@ -62,13 +65,15 @@ class BlasterView:
         self.hide()
 
     # ---------- What happens to it ----------
-    def paint(self, color: Sequence[float]) -> None:
-        """Take a team's colours."""
+    def paint(self, color: Sequence[float], blaster: str = USUAL) -> None:
+        """Take a team's colours, and show a blaster."""
         color = tuple(color)[:3]
-        if color == self._color:
+        if (color, blaster) == (self._color, self._blaster):
             return
-        self._color = color
-        self._skin.apply(self._arm, color)
+        self._color, self._blaster = color, blaster
+        self._skin.apply(self._arm, color)  # before the blaster, which has paint of its own
+        if self._models is not None:
+            self._muzzle = self._models.fit(self._tip, blaster, color)
         if self._flash is not None:
             self._flash.removeNode()
         self._flash = make_star("muzzle_flash", self.root, vivid(color))

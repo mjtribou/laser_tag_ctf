@@ -1,6 +1,7 @@
 from panda3d.core import LColor
 from direct.gui.OnscreenText import OnscreenText
 from panda3d.core import TextNode
+from game.blasters import ABOUT, known
 from game.constants import TEAM_RED, TEAM_BLUE
 
 class Scoreboard:
@@ -83,9 +84,10 @@ class Scoreboard:
             y -= line
             for p in by_team.get(team, []):
                 name_color = self.team_colors[team]
+                mine = team == self.app.local_team and rounds_state  # what the others have, you find out by looking
                 bg = (1, 1, 1, 0.2) if p.get("pid") == self.app.client.pid else (0, 0, 0, 0)
                 name_node = OnscreenText(
-                    p.get("name", "?"),
+                    p.get("name", "?") + (f"  ({ABOUT[known(p.get('blaster'))][0]})" if mine else ""),
                     pos=(base_x, y),
                     align=TextNode.ALeft,
                     fg=name_color,

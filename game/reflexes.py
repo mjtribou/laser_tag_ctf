@@ -26,6 +26,7 @@ from typing import Any, Callable, Collection, Dict, List, Mapping, NamedTuple, O
 
 import numpy as np
 
+from game.blasters import BLASTERS
 from game.bot_vision import eye_of, open_between
 from game.commander.orders import Fire, Job, Stance
 from game.constants import PLAYER_HEIGHT, TEAM_BLUE, TEAM_RED
@@ -298,6 +299,11 @@ def _wrap(a: float) -> float:
     return (a + math.pi) % (2.0 * math.pi) - math.pi
 
 
+def _blaster(who: Any) -> Tuple[float, ...]:
+    """Return which one somebody has, as numbers: all 0 if it is not known."""
+    return tuple(float(who is not None and who.blaster == b) for b in BLASTERS)
+
+
 def _fresh(age: float, seconds: float) -> float:
     return math.exp(-max(0.0, age) / seconds)
 
@@ -499,7 +505,7 @@ class Reflex:
             turn = _wrap(math.atan2(-(e.x - me.x), e.y - me.y) - me.yaw_rad)
             rows.append((*where(eye_of(e)), *turned(-math.sin(e.yaw_rad), math.cos(e.yaw_rad)), *(v / 7.0 for v in turned(e.vx, e.vy)), 1.0, float(enemy is not None and e.pid == enemy.pid),
                          math.cos(to_me - e.yaw_rad), abs(turn) / math.pi, e.health, float(e.carrying_flag is not None), min(3, after.get(e.pid, 0)) / 3.0,
-                         float(brain._seen_parts.get(e.pid) != (e.x, e.y, e.z)), 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0))
+                         float(brain._seen_parts.get(e.pid) != (e.x, e.y, e.z)), 1.0, 1.0, 0.0, 0.0, 0.0, *_blaster(e), 1.0))
             pids.append(e.pid)
             eyes.append(eye_of(e))
         known = [(now - at, Look.SEEN, spot, 0.0, 0.0, pid) for pid, (spot, at) in brain._enemy_memory_bucket().items() if pid not in pids]
@@ -507,7 +513,7 @@ class Reflex:
         known = sorted(known, key=lambda k: k[0])[:FOES - len(rows)]
         for age, kind, spot, radius, strength, pid in known:
             rows.append((*where(spot), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, gs.players[pid].health if pid in gs.players else 1.0, 0.0, min(3, after.get(pid, 0)) / 3.0 if pid >= 0 else 0.0,
-                         0.0, _fresh(age, 1.5), _fresh(age, 6.0), float(kind is Look.HEARD), min(2.0, radius / 10.0), min(1.0, strength), 0.0, 0.0, 0.0, 1.0))
+                         0.0, _fresh(age, 1.5), _fresh(age, 6.0), float(kind is Look.HEARD), min(2.0, radius / 10.0), min(1.0, strength), *_blaster(gs.players.get(pid)), 1.0))
             pids.append(pid)
             if pid >= 0 and age < LINGERS + 0.5:
                 eyes.append((spot[0], spot[1], spot[2] + eye[2] - me.z))
@@ -537,7 +543,9 @@ class Reflex:
             float(self._pace is Pace.WALK), _fresh(since, 2.0), float(brain._micro_state == "peek"), self._left / PATIENCE,
             min(1.0, (now - self._began) / 5.0) if busy else 0.0, here, _fresh(now - self._last_seen, 0.5), float(busy),
             float(getattr(me, "grenades", 0) > 0), float(getattr(me, "on_ground", True)),
+            *_blaster(me), min(2.0, me.spread_deg / 5.0),
         )
+        assert len(alone) <= ME_ALONE
         about_me = np.zeros(WIDTH["me"], np.float32)
         about_me[:len(alone)] = alone
         about_me[ME_ALONE:] = np.concatenate([far[nearest] / FAR, np.exp(-np.clip(now - self._looked[sectors], 0.0, 60.0) / 4.0)])

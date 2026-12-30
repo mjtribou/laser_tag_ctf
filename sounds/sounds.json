@@ -5,6 +5,8 @@
     "motor": 1,
     "landing": 1,
     "shot": 3,
+    "shot_scatter": 3,
+    "shot_longshot": 2,
     "wall_hit": 3,
     "robot_hit": 2,
     "out": 1,

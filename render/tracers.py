@@ -6,9 +6,11 @@ from typing import Any, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 from panda3d.core import ColorBlendAttrib, GeomVertexRewriter, LMatrix4f, NodePath, TransparencyAttrib, Vec3
 
+from game.blasters import LONGSHOT, SCATTER, USUAL
 from render.arena_theme import Mesh, make_glow
 
 BOLT_WIDTH, TRAIL_WIDTH = 0.24, 0.12  # metres either side
+WIDE = {SCATTER: 0.55, LONGSHOT: 1.7}  # how much wider the pulses of other blasters are
 SPARK_SIZE, SPARK_TIME = 0.8, 0.16
 FLASH_SIZE, FLASH_TIME = 0.42, 0.08  # on other robots; your own is in view_model.py
 FULL_SIZE = 6.0  # metres; pulses further off are drawn wider, so that they stay easy to see, and nearer ones narrower
@@ -70,6 +72,7 @@ class _Shot(NamedTuple):
     spark: Optional[NodePath]
     clock: List[float]  # seconds since it was fired
     tapers: List[float]  # how many times wider the bolt and trail are at the front than at the back
+    wide: float = 1.0  # than those of the usual blaster
 
 
 class Tracers:
@@ -96,7 +99,7 @@ class Tracers:
         self.shots: List[_Shot] = []
         self._flashes: List[Tuple[NodePath, List[float]]] = []  # each with the seconds it has left
 
-    def fire(self, team: int, start: Sequence[float], end: Sequence[float], hit: bool, age: float = 0.0) -> None:
+    def fire(self, team: int, start: Sequence[float], end: Sequence[float], hit: bool, age: float = 0.0, blaster: str = USUAL) -> None:
         """Show a shot fired ``age`` seconds ago."""
         start, end = Vec3(*start), Vec3(*end)
         along = end - start
@@ -107,7 +110,7 @@ class Tracers:
         bolt, trail, spark = self._models[team]
         shot = _Shot(
             start, along, length, hit, bolt.copyTo(self.root), trail.copyTo(self.root),
-            spark.copyTo(self.root) if hit else None, [max(age, FIRST_STEP)], [1.0, 1.0],
+            spark.copyTo(self.root) if hit else None, [max(age, FIRST_STEP)], [1.0, 1.0], WIDE.get(blaster, 1.0),
         )
         if shot.spark is not None:
             shot.spark.setPos(end - along * 0.05)  # just clear of the wall
@@ -165,14 +168,14 @@ class Tracers:
         eye = self._camera.getPos(self.root)
         bolt_tail = max(0.0, travelled - bolt)
         if head - bolt_tail > 0.01:
-            self._stretch(shot, 0, bolt_tail, head, BOLT_WIDTH, eye)
+            self._stretch(shot, 0, bolt_tail, head, BOLT_WIDTH * shot.wide, eye)
             shot.bolt.show()
         else:
             shot.bolt.hide()  # all of it has arrived
         # The line stays where it is once the pulse has landed, and fades.
         left = 1.0 - max(0.0, since_hit) / self._fade
         if left > 0.0:
-            self._stretch(shot, 1, max(0.0, head - self._trail_length), head, TRAIL_WIDTH, eye)
+            self._stretch(shot, 1, max(0.0, head - self._trail_length), head, TRAIL_WIDTH * shot.wide, eye)
             shot.trail.setColorScale(left, left, left, 1.0)
             shot.trail.show()
         else:
@@ -182,7 +185,7 @@ class Tracers:
             if left > 0.0:
                 shot.spark.show()
                 far = max(1.0, (eye - shot.spark.getPos()).length() / (2.0 * FULL_SIZE))
-                shot.spark.setScale(SPARK_SIZE * far * (0.5 + 0.5 * left))
+                shot.spark.setScale(SPARK_SIZE * shot.wide * far * (0.5 + 0.5 * left))
                 shot.spark.setColorScale(left, left, left, 1.0)
             else:
                 shot.spark.hide()
