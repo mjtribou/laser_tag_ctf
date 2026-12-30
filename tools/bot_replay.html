@@ -115,8 +115,9 @@ function script(src, failed) {
 }
 // Each file of data calls one of these. Scripts, unlike fetch, also load when the page is opened straight from disk.
 window.listReplays = list => {
-  // A page about training may be kept here as well, see training/report.py
-  if (location.protocol.startsWith('http')) fetch('training.json', {method:'HEAD'}).then(r => { if (r.ok) { const a = make('a', 'Commander training'); a.href = 'training.html'; $('list').prepend(a); } }).catch(() => {});
+  // Pages about training (see training/report.py) and with downloads may be kept here as well.
+  if (location.protocol.startsWith('http')) for (const [file, page, text] of [['training.json', 'training.html', 'Commander training'], ['downloads.html', 'downloads.html', 'Downloads']])
+    fetch(file, {method:'HEAD'}).then(r => { if (r.ok) { const a = make('a', text); a.href = page; $('list').prepend(a); } }).catch(() => {});
   // Replays from before the list have no game version. Some are of arenas that are gone.
   for (const [heading, belongs] of [['Learned commanders with team plans', e => e.code && e.kind === 'league' && e.version >= 4], ['Learned commanders with a map', e => e.code && e.kind === 'league' && e.version === 3], ['Learned commanders', e => e.code && e.kind === 'league' && e.version === 2], ['Learning league', e => e.code && e.kind === 'league' && !(e.version >= 2)], ['Matches', e => e.code && e.kind === 'match'], ['Scenarios', e => e.code && e.kind === 'scenario'], ['Older versions', e => !e.code]]) {
     const entries = list.filter(belongs); if (!entries.length) continue;
