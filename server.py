@@ -1583,6 +1583,7 @@ async def main_async(args, arena: Optional[str] = None, only: bool = True, theme
     if getattr(args, "no_discovery", False):
         cfg["server"]["lan_discovery_port"] = 0
     server = LaserTagServer(cfg)
+    server.commander_desk.prepare()
     # The arena stays in memory for good, so keep Python from pausing the game to re-check it.
     gc.collect()
     gc.freeze()
