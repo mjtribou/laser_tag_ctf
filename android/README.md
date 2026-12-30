@@ -31,7 +31,7 @@ The menu lists the servers on your local network by themselves, with the arena a
 | Jump | Arrows up | A |
 | Walk, which is nearly silent | Walk, once to walk and again to run | B |
 | Grenade | Hold to throw further | Left trigger or L1 |
-| Choose a blaster | The cards before a round, or the button above Fire | X, for the next one |
+| Choose a blaster | The cards between rounds, or the button above Fire | X, for the next one |
 | Scoreboard | Top right | Y or Select |
 | Menu | Top left, or go back | Start |
 

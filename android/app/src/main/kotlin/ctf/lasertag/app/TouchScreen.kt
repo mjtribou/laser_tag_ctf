@@ -119,7 +119,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
             Spot(Job.JUMP, right - dp(38f), bottom - dp(60f), dp(31f)),
             Spot(Job.WALK, right - dp(202f), bottom - dp(42f), dp(27f)),
             Spot(Job.GRENADE, right - dp(38f), bottom - dp(146f), dp(28f)),
-            Spot(Job.BLASTER, right - dp(118f), bottom - dp(168f), dp(14f), dp(28f)),
+            Spot(Job.BLASTER, right - dp(118f), bottom - dp(170f), dp(18f), dp(26f)),
             Spot(Job.FIRE_LEFT, left + dp(40f), top + dp(116f), dp(30f)).takeIf { settings.fireButtons && settings.leftFire },
             Spot(Job.MENU, left + dp(20f), top + dp(20f), dp(18f)),
             Spot(Job.SCORES, right - dp(20f), top + dp(20f), dp(18f)),

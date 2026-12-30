@@ -417,7 +417,7 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
             },
             orders = orders, alive = alive, health = health, mostHealth = mostHealth, ammo = ammo, magazine = mine.magazine,
             blaster = blaster.takeIf { rules.severalBlasters }, wanted = controls.blaster.takeIf { rules.severalBlasters },
-            choosing = rules.severalBlasters && s.rounds?.phase == "ready" && !s.matchOver,
+            choosing = rules.severalBlasters && s.rounds != null && s.rounds.phase != "live",
             reloading = if (alive && left > 0.0) (1.0 - left / mine.reloadSeconds).coerceIn(0.0, 1.0).toFloat() else null,
             grenade = grenadeSince?.let { min(1.0, (now - it) / rules.grenadeCharge).toFloat() },
             hasGrenade = hasGrenade,

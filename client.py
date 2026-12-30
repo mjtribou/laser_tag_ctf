@@ -2461,7 +2461,7 @@ class GameApp(ShowBase):
         self.blaster = known(me.get("blaster"))
         name, later = ABOUT[self.blaster][0].upper(), ABOUT[self.wanted_blaster][0]
         self.blaster_text.setText(name if self.wanted_blaster == self.blaster else f"{name}  (next round: {later})")
-        choosing = rounds.get("phase") == "ready" and not self.spectator
+        choosing = rounds.get("phase", "live") != "live" and not self.spectator  # also while the last round is still being shown
         self.choice_text.setText("\n".join(
             f"{'>' if b == self.wanted_blaster else ' '} {i}  {ABOUT[b][0]}: {ABOUT[b][1]}" for i, b in enumerate(BLASTERS, 1)) if choosing else "")
 
