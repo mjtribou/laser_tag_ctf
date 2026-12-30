@@ -88,8 +88,9 @@ def _speed(matches: List[Dict[str, Any]], hours: Dict[int, float]) -> List[List[
     return [[hours[r], round(count[r] / (60.0 * (hours[r + 1] - hours[r])), 1)] for r in sorted(hours) if hours.get(r + 1, 0.0) > hours[r]]
 
 
-# ---------- The agents that robots share ----------
-AGENTS = {"duel": "duels", "fighter": "fighters"}  # as in training.apprentice, and where a match says which teams had them
+# ---------- The agent that robots share ----------
+# By name, where a match says which teams had it. Before there was one for everything, there was one for fights and one for looking.
+AGENTS = {"reflex": "reflexes", "duel": "duels", "fighter": "fighters"}
 LATELY = 20  # rounds of training that count for how an agent does now
 _TENDENCIES: Dict[Any, Any] = {}  # they take a second, so only when the agent has learned something
 
@@ -103,18 +104,18 @@ def _share(pairs: Sequence[Sequence[int]]) -> Optional[List[float]]:
 
 
 def _tendencies(folder: Path, file: Path) -> Optional[Dict[str, Any]]:
-    """Return what the agent for fights would do in certain situations, now and before it learned anything."""
+    """Return what the agent would do in certain situations, now and before it learned anything."""
     moments = folder / situations.FILE
     if not moments.exists() or not file.exists():
         return None
     key = (str(file), moments.stat().st_mtime)
     if key not in _TENDENCIES:
-        from game.duel import load
+        from game.reflexes import blank, load
 
-        fights = situations.moments(moments)
-        now, first = (situations.tendencies(w, fights) for w in (load(file), situations.plain()))
+        scenes = situations.moments(moments)
+        now, first = (situations.tendencies(w, scenes) for w in (load(file), blank()))
         _TENDENCIES.clear()
-        _TENDENCIES[key] = {name: {what: [share, first[name][what][0], n] for what, (share, n) in row.items()} for name, row in now.items()}
+        _TENDENCIES[key] = {sort: {name: {what: [share, first[sort][name][what][0], n] for what, (share, n) in row.items()} for name, row in rows.items()} for sort, rows in now.items()}
     return _TENDENCIES[key]
 
 
@@ -151,7 +152,8 @@ def _agent(folder: Path, name: str, matches: List[Dict[str, Any]], hours: Dict[i
     late = [e for r in range(last - LATELY + 1, last + 1) for e in alone[r]]
     picks: Dict[str, List[List[float]]] = defaultdict(list)
     for s in steps:
-        for what, share in {**s.get("moves", {}), **s.get("looks", {}), **{k: s[k] for k in ("others", "held") if k in s}, **({"walk": s["paces"]["walk"]} if "paces" in s else {})}.items():
+        looks = {"as usual" if what == "usual" and "moves" in s else what: share for what, share in s.get("looks", {}).items()}  # moves have a usual, too
+        for what, share in {**s.get("moves", {}), **looks, **{k: s[k] for k in ("others", "held") if k in s}, **({"walk": s["paces"]["walk"]} if "paces" in s else {})}.items():
             picks[what].append([s["hours"], share])
     file = folder / "weights" / f"{name}-{steps[-1]['update']:04d}.npz"
     return {
@@ -159,7 +161,7 @@ def _agent(folder: Path, name: str, matches: List[Dict[str, Any]], hours: Dict[i
         "active": last >= max(hours, default=last) - 3, "won": line("captures"), "out": line("tags"), "lately": min(LATELY, last - first + 1),
         "now": {"won": _share(ours(late, "captures")), "out": _share(ours(late, "tags"))},
         "arenas": {a: _share(ours((e for e in late if e["arena"] == a), "captures")) for a in sorted({e["arena"] for e in late})},
-        "rush": {k: _share(v) for k, v in rush.items()}, "picks": picks, "situations": _tendencies(folder, file) if name == "duel" else None,
+        "rush": {k: _share(v) for k, v in rush.items()}, "picks": picks, "situations": _tendencies(folder, file) if name == "reflex" else None,
     }
 
 

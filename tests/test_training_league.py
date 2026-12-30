@@ -303,43 +303,53 @@ def test_a_league_for_rounds(tmp_path):
 
 
 def test_robots_learn_where_to_look_alongside(tmp_path):
-    from game.fighter import load
+    from game.reflexes import load
     from training.crew import _files
 
-    league = League(tmp_path / "run", Plan(matches=6, fighters=1.0), Recipe(rounds=1, size=64), seed=1, kind="rounds")
+    league = League(tmp_path / "run", Plan(matches=6, reflexes=1.0), Recipe(rounds=1, size=64), seed=1, kind="rounds")
     league.begin(None)
     crew = HereAndNow(8.0, "crossroads")
     league.round(crew)
     league.round(crew)  # and learn from the first
-    assert league.state.fighter_updates == 1 and league.state.fighter.endswith("fighter-0001.npz")
-    log = [json.loads(line) for line in (league.folder / "fighter.jsonl").read_text().splitlines()]
+    assert league.state.reflex_updates == 1 and league.state.reflex.endswith("reflex-0001.npz")
+    log = [json.loads(line) for line in (league.folder / "reflex.jsonl").read_text().splitlines()]
     assert len(log) == 1 and log[0]["choices"] > 100 and log[0]["looks"]["usual"] > 0.7
-    used = [g.fighters for g in crew.games]
+    used = [g.reflexes for g in crew.games]
     assert all(any(f) for f in used) and {all(f) for f in used} == {True, False}
-    assert all(set(filter(None, g.fighters)) <= set(_files(g)) for g in crew.games)  # helpers need them
-    entry = next(e for e in journal.read(league.folder / "matches.jsonl") if "fighters" in e)
-    assert journal.game_of(entry).fighters == tuple(entry["fighters"])
+    assert all(set(filter(None, g.reflexes)) <= set(_files(g)) for g in crew.games)  # helpers need them
+    entry = next(e for e in journal.read(league.folder / "matches.jsonl") if "reflexes" in e)
+    assert journal.game_of(entry).reflexes == tuple(entry["reflexes"])
 
-    before, league.lessons = league.apprentices["fighter"].net.weights(), None
+    before, league.lessons = league.apprentice.net.weights(), None
     league.save()
     again = League(league.folder, league.plan, league.recipe, seed=1)
-    assert all((again.apprentices["fighter"].net.weights()[k] == v).all() for k, v in before.items()) and set(load(again.state.fighter)) == set(before)
-    assert League(league.folder, Plan(matches=6), league.recipe, seed=1).draw()[0].fighters == ("", "")
+    assert all((again.apprentice.net.weights()[k] == v).all() for k, v in before.items()) and set(load(again.state.reflex)) == set(before)
+    assert League(league.folder, Plan(matches=6), league.recipe, seed=1).draw()[0].reflexes == ("", "")
+
+
+def test_a_run_from_before_robots_had_one_agent_goes_on(tmp_path):
+    league = League(tmp_path / "run", Plan(matches=6), Recipe(rounds=1, size=64), seed=1, kind="rounds")
+    league.begin(None)
+    league.save()
+    file = league.folder / "league.json"
+    file.write_text(json.dumps({**json.loads(file.read_text()), "fighter": "a.npz", "fighter_updates": 9, "duel": "", "duel_updates": 0}))
+    again = League(league.folder, Plan(matches=6, reflexes=1.0), league.recipe, seed=1)
+    assert again.state.reflex.endswith("reflex-0000.npz") and again.state.round == league.state.round
 
 
 def test_robots_that_are_sure_of_themselves_do_not_learn(tmp_path):
     from training.rollout import as_setup
 
-    league = League(tmp_path / "run", Plan(matches=6, fighters=1.0, sure=True), Recipe(rounds=1, size=64), seed=1, kind="rounds")
+    league = League(tmp_path / "run", Plan(matches=6, reflexes=1.0, sure=True), Recipe(rounds=1, size=64), seed=1, kind="rounds")
     league.begin(None)
-    before = league.apprentices["fighter"].net.weights()
+    before = league.apprentice.net.weights()
     crew = HereAndNow(8.0, "crossroads")
     league.round(crew)
     league.round(crew)
-    assert all(g.sure and as_setup(g).fighters["warmth"] == 0.0 for g in crew.games)
-    assert league.state.fighter_updates == 0 and all((league.apprentices["fighter"].net.weights()[k] == v).all() for k, v in before.items())
-    log = [json.loads(line) for line in (league.folder / "fighter.jsonl").read_text().splitlines()]
+    assert all(g.sure and as_setup(g).reflexes["warmth"] == 0.0 for g in crew.games)
+    assert league.state.reflex_updates == 0 and all((league.apprentice.net.weights()[k] == v).all() for k, v in before.items())
+    log = [json.loads(line) for line in (league.folder / "reflex.jsonl").read_text().splitlines()]
     assert len(log) == 1 and log[0]["sure"] and log[0]["choices"] > 100 and len(log[0]["won"]) == 2
-    entry = next(e for e in journal.read(league.folder / "matches.jsonl") if "fighters" in e)
+    entry = next(e for e in journal.read(league.folder / "matches.jsonl") if "reflexes" in e)
     assert journal.game_of(entry).sure
-    assert not any(g.sure for g in League(league.folder, Plan(matches=6, fighters=1.0), league.recipe, seed=1).draw())
+    assert not any(g.sure for g in League(league.folder, Plan(matches=6, reflexes=1.0), league.recipe, seed=1).draw())
