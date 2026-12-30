@@ -149,6 +149,15 @@ def test_from_school_to_the_league_and_back_after_a_stop(league):
     assert "Hammer" in json.loads((league.folder / "ratings.json").read_text()) or entries
 
 
+def test_a_league_goes_on_as_fast_as_it_is_told_to(league):
+    league.round(HereAndNow())
+    league.learn()
+    slower = League(league.folder, league.plan, Recipe(rate=league.recipe.rate / 10), seed=1)
+    (optimiser,) = slower.optimisers.values()
+    assert [g["lr"] for g in optimiser.param_groups] == [league.recipe.rate / 10]
+    assert optimiser.state_dict()["state"][0]["step"] > 0  # it still knows the rest
+
+
 def test_nobody_plays_before_they_have_learned_from_the_last_round(league):
     league.graduate()
     league.round(HereAndNow(4.0))
