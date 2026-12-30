@@ -59,19 +59,19 @@ const clock = s => new Date(1000 * s).toLocaleTimeString([], {hour:'numeric', mi
 
 // ---------- A chart of lines through time ----------
 // series: [name, [[hours, value, how many it is based on], ...]]
-function chart(series, {format = pct, mark = null, W = 340, H = 170, ends = false, low = null, high = null, unit = ''} = {}) {
+function chart(series, {format = pct, mark = null, W = 340, H = 170, ends = false, low = null, high = null, unit = '', from = 0} = {}) {
   series = series.filter(([n, p]) => p.length && !hidden.has(n)); if (!series.length) return el('p', {textContent:'Nothing yet.'});
   const vals = series.flatMap(([, p]) => p.map(q => q[1])); if (mark != null) vals.push(mark);
   const L = 40, B = 22, R = ends ? 98 : 10, end = Math.max(0.1, D.hours);
   let lo = Math.min(...vals), hi = Math.max(...vals); const pad = (hi - lo || 0.1) * 0.08; lo = low ?? lo - pad; hi = high ?? hi + pad;
-  const x = h => L + h / end * (W - L - R), y = v => (H - B) - (v - lo) / (hi - lo) * (H - B - 8), s = svg('svg', {viewBox:`0 0 ${W} ${H}`, role:'img', 'aria-label':series.map(([n, p]) => `${n} ${format(p[p.length - 1][1])}`).join(', ')});
+  const span = end - from, x = h => L + (h - from) / span * (W - L - R), y = v => (H - B) - (v - lo) / (hi - lo) * (H - B - 8), s = svg('svg', {viewBox:`0 0 ${W} ${H}`, role:'img', 'aria-label':series.map(([n, p]) => `${n} ${format(p[p.length - 1][1])}`).join(', ')});
   const steps = [.01, .02, .05, .1, .2, .25, .5, 1, 2, 5, 10, 20, 25, 50, 100, 200], step = steps.find(q => (hi - lo) / q <= (H > 220 ? 6 : 4)) || 500;
   for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + 1e-9; v += step) s.append(svg('line', {x1:L, x2:W - R, y1:y(v), y2:y(v), stroke:'var(--grid)'}), svg('text', {x:L - 6, y:y(v) + 4, 'text-anchor':'end'}, format(v)));
   if (mark != null) s.append(svg('line', {x1:L, x2:W - R, y1:y(mark), y2:y(mark), stroke:'var(--soft)', 'stroke-dasharray':'4 4'}));
-  const every = [.25, .5, 1, 2, 3, 5, 10].find(q => end / q <= (W > 600 ? 9 : 5)) || 20;
-  for (let h = 0; h <= end + 1e-9; h += every) s.append(svg('text', {x:x(h), y:H - 4, 'text-anchor':h ? 'middle' : 'start'}, `${+h.toFixed(2)} h`));
+  const every = [.25, .5, 1, 2, 3, 5, 10].find(q => span / q <= (W > 600 ? 9 : 5)) || 20;
+  for (let h = Math.ceil(from / every - 1e-9) * every; h <= end + 1e-9; h += every) s.append(svg('text', {x:x(h), y:H - 4, 'text-anchor':h - from > .15 * span ? 'middle' : 'start'}, `${+h.toFixed(2)} h`));
   if (ends && D.school) s.append(svg('line', {x1:x(D.school), x2:x(D.school), y1:8, y2:H - B, stroke:'var(--soft)', 'stroke-width':1}), svg('text', {x:x(D.school) + 6, y:H - B - 8}, 'the styles split off'));
-  for (const [h, text] of D.marks || []) if (h < end) {
+  for (const [h, text] of D.marks || []) if (h < end && h > from) {
     s.append(svg('line', {x1:x(h), x2:x(h), y1:8, y2:H - B, stroke:'var(--soft)', 'stroke-width':1}));
     if (ends) s.append(svg('text', x(h) < W / 2 ? {x:x(h) + 6, y:H - B - 8} : {x:x(h) - 6, y:H - B - 8, 'text-anchor':'end'}, text));
   }
@@ -85,7 +85,7 @@ function chart(series, {format = pct, mark = null, W = 340, H = 170, ends = fals
   }
   const hair = svg('line', {y1:0, y2:H - B, stroke:'var(--soft)', opacity:0}), hit = svg('rect', {x:L, y:0, width:W - L - R, height:H - B, fill:'transparent'}); s.append(hair, hit);
   const look = ev => {
-    const b = s.getBoundingClientRect(), h = Math.max(0, Math.min(end, ((ev.clientX - b.x) / b.width * W - L) / (W - L - R) * end));
+    const b = s.getBoundingClientRect(), h = Math.max(from, Math.min(end, from + ((ev.clientX - b.x) / b.width * W - L) / (W - L - R) * span));
     hair.setAttribute('x1', x(h)); hair.setAttribute('x2', x(h)); hair.setAttribute('opacity', .5);
     const near = series.filter(([, p]) => h >= p[0][0] - .15 && h <= p[p.length - 1][0] + .15).map(([n, p]) => [n, p.reduce((a, c) => Math.abs(c[0] - h) < Math.abs(a[0] - h) ? c : a)]).sort((a, b) => b[1][1] - a[1][1]);
     put(ev.clientX, ev.clientY, [`${h.toFixed(1)} h`, ...near.map(([n, q]) => `${format(q[1])}  ${n}${q[2] ? `, from ${q[2]} ${unit}` : ''}`)].join('\n'));
@@ -114,7 +114,7 @@ const ABOUT = {rush:'orders to keep moving', ambush:'orders to lie in wait', tog
 // ---------- The page ----------
 const state = el('span', {className:'state'}), more = el('nav');
 function draw() {
-  SLOT = {}; Object.keys(D.styles).forEach((n, i) => SLOT[n] = `var(--s${i + 1})`); ROUNDS = D.kind === 'rounds';
+  SLOT = {}; Object.keys(D.styles).forEach((n, i) => SLOT[n] = `var(--s${i + 1})`); for (const n of ['with it', 'walked', ...Object.values(CHOICES).map(c => c[0].toLowerCase())]) SLOT[n] = 'var(--s1)'; ROUNDS = D.kind === 'rounds';
   const point = ROUNDS ? 'rounds' : 'captures', scripted = Object.keys(D.scripted).filter(n => learners().some(l => D.won[l]?.[n]));
   const at = scrollY; drawn = D.matches; main.replaceChildren(); hush();
   main.append(el('header', {}, el('div', {className:'head'}, el('h1', {textContent:'Commander training'}), state, more),
@@ -131,6 +131,7 @@ function draw() {
   const plain = scripted.includes('Comet') ? 'Comet only rushes and shoots: above 50% means that tactics pay. ' : '';
   card(`Share of ${point} won, by opponent`, `${plain}Each point counts at least the last ten rounds of training, so small wiggles are luck.`, small(...scripted.map(o =>
     [o, D.scripted[o], chart(learners().map(n => [n, D.won[n]?.[o] || []]), {mark:.5, low:.2, high:1, unit:point})])));
+  duels(D.agents?.duel);
   if (learners().some(n => of(n, 'new_orders').length)) card('How often they change their orders', 'Each time a commander decides, it can let a robot carry on or give it a new order, which costs a little. This is the share of robots that got a new one. Lower is calmer.',
     el('div', {className:'plot'}, chart(learners().map(n => [n, smooth(of(n, 'new_orders'))]), {W, H:W > 600 ? 260 : 220, ends:true})));
   card('How their styles develop', 'Share of their orders, or of the time.', small(...['rush', 'ambush', 'together', ROUNDS ? 'apart' : 'sides', 'guard', 'escort'].map(h =>
@@ -146,6 +147,7 @@ function draw() {
   if (latest.length) card('Arena by arena', 'Matches won against the scripted commanders, in %.',
     heat(latest, arenas, (a, b) => { const s = D.arenas[a]?.[b]; return s && {text:Math.round(100 * s[0]), value:s[0], tip:`${pct(s[0])}\n${a} on ${b}\n${s[1]} matches`}; }, split));
   part('How everyone plays', 'In %, over the same matches. Darker is more.', heat(shown, Object.keys(ABOUT).filter(h => shown.some(n => D.habits[n]?.[h])), (a, h) => { const v = D.habits[a]?.[h]; return v != null && {text:Math.round(100 * v), value:v, tip:`${pct(v)}\n${a}: ${ABOUT[h]}`}; }, v => `color-mix(in srgb, rgb(var(--high)) ${Math.round(v * 60)}%, var(--card))`));
+  looks(D.agents?.fighter);
   const line = key => learners().map(n => [n, smooth(of(n, key))]);
   part('Under the hood', 'For whoever looks after the training.', small(
     ['Score against their own last copy', 'Above 50% means still getting better.', chart(line('last_copy'), {mark:.5})],
@@ -155,6 +157,33 @@ function draw() {
     ['Foresight', 'How well they can tell how it will go. 1 is perfectly.', chart(line('explained'), {format:two})],
     ['Matches a minute', 'How fast the computers play.', chart([['All', D.speed]], {format:whole, low:0})]));
   scrollTo(0, at);
+}
+// ---------- The agents that robots share ----------
+const CHOICES = {usual:['As usual', 'What the plain rules say'], stop:['Stop', 'Stand still to shoot'], side:['Sidestep', 'To the left or right of the enemy'], push:['Push', 'Towards the enemy'], back:['Back off', 'Away from the enemy'],
+  hide:['Hide', 'Go somewhere close by where nobody would see it'], others:['Other target', 'Shoot at someone else than the nearest'], held:['Hold fire', 'Have someone in view and not shoot']};
+const share1 = v => `${(100 * v).toFixed(1)}%`, give = s => s ? `${share1(s[0])} ± ${(100 * s[1]).toFixed(1)}` : '–';
+const verdict = s => !s ? 'nothing yet' : s[0] - s[1] > .5 ? 'better with it' : s[0] + s[1] < .5 ? 'worse with it' : 'no clear difference';
+const lead = (points, from) => chart([['with it', points]], {format:share1, mark:.5, from, W:innerWidth > 700 ? 480 : 340, low:Math.min(.45, ...points.map(p => p[1] - .005)), high:Math.max(.55, ...points.map(p => p[1] + .005)), unit:'matches'});
+function duels(a) {
+  if (!a) return;
+  const tile = (v, what) => el('div', {className:'tile'}, el('b', {textContent:v}), el('span', {textContent:what})), from = a.began >= D.hours - .05 ? 0 : a.began, late = `last ${a.lately} rounds of training`;
+  const kinds = Object.keys(CHOICES).filter(k => a.picks[k]?.length);
+  const box = card('Learning to fight', `One agent that all robots share. Five times a second in a fight, it picks how to move, whom to shoot at and whether to hold fire. It ${a.active ? 'is learning now' : 'is not learning at the moment'}. In a quarter of the matches only one team has it, which shows what it is worth.`,
+    el('div', {className:'tiles', style:'margin-top:12px'}, tile(give(a.now.won), `rounds won with it, against teams without it: ${verdict(a.now.won)} (${late})`), tile(give(a.now.out), `of eliminations, in the same matches: ${verdict(a.now.out)}`), tile(whole(a.updates), `times it has learned, from ${(a.choices / 1e6).toFixed(1)} million choices`)),
+    small(['Rounds won', 'By teams with it against teams without it. Each point is ten rounds of training.', lead(a.won, from)], ['Eliminations', 'In the same matches. There are more of them, so luck matters less. It is not trained for these.', lead(a.out, from)]));
+  box.append(el('h3', {textContent:'Does it make rushing pay?', style:'font-size:14px;margin:16px 0 0'}), el('p', {textContent:`Rounds that Comet, who only rushes, wins against the learned commanders. It should never be more than half. With everyone using the agent: ${give(a.rush.with)}. With nobody using it: ${give(a.rush.without)}.`}));
+  if (Object.keys(a.arenas).length) box.append(el('h3', {textContent:'Arena by arena', style:'font-size:14px;margin:16px 0 0'}), el('p', {textContent:`Rounds won with it, in %, over the ${late}.`}),
+    heat(['With it'], Object.keys(a.arenas), (r, c) => { const s = a.arenas[c]; return s && {text:(100 * s[0]).toFixed(0), value:.5 + 3 * (s[0] - .5), tip:`${give(s)}\n${c}\n${s[2]} matches`}; }, split));
+  if (a.situations) box.append(el('h3', {textContent:'What it would do, by situation', style:'font-size:14px;margin:16px 0 0'}), el('p', {textContent:'In %, each time in the same moments from real matches, and only where there is that choice. Blue is more than before it learned anything, red is less.'}),
+    heat(Object.keys(a.situations).filter(r => Object.values(a.situations[r]).some(s => s[2] >= 20)), Object.keys(CHOICES).map(k => CHOICES[k][0]), (r, c) => { const s = a.situations[r][Object.keys(CHOICES).find(k => CHOICES[k][0] === c)]; return s && s[2] >= 20 && {text:(100 * s[0]).toFixed(s[0] < .095 ? 1 : 0), value:Math.max(0, Math.min(1, .5 + 4 * (s[0] - s[1]))), tip:`${share1(s[0])}, and ${share1(s[1])} at first\n${r}: ${c.toLowerCase()}\n${s[2]} moments`}; }, split));
+  const more = el('details', {open:openParts.has('picks')}, el('summary', {textContent:'What it picked in matches, through time', style:'cursor:pointer;margin-top:16px;font-size:14px;font-weight:600'}),
+    small(...kinds.map(k => [CHOICES[k][0], CHOICES[k][1], chart([[CHOICES[k][0].toLowerCase(), smooth(a.picks[k])]], {format:share1, from})])));
+  more.addEventListener('toggle', () => more.open ? openParts.add('picks') : openParts.delete('picks')); box.append(more);
+}
+function looks(a) {
+  if (!a) return;
+  part(`Learning where to look${a.active ? '' : ' (paused)'}`, `Another agent, for robots with nobody in view: where to look, and whether to walk. It learned ${a.updates} times. In its last ${a.lately} rounds of training, teams with it won ${give(a.now.won)} of the rounds against teams without it: ${verdict(a.now.won)}.`,
+    small(['Rounds won', 'By teams with it against teams without it.', lead(a.won, a.began)], ['As usual', 'How often it did what the plain rules say.', chart([['as usual', smooth(a.picks.usual || [])]], {format:share1, from:a.began})], ['Walked', 'How often it had a robot walk, to be silent.', chart([['walked', smooth(a.picks.walk || [])]], {format:share1, from:a.began})]));
 }
 function ratings() {
   const rows = D.ratings.filter(r => r.kind !== 'past').concat(D.ratings.filter(r => r.kind === 'past').slice(0, 4)).sort((a, b) => b.rating - a.rating);

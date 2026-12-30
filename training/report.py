@@ -22,7 +22,7 @@ import numpy as np
 from game.commander.point_scripted import POINT_PERSONALITIES
 from game.commander.scripted import PERSONALITIES
 
-from . import journal
+from . import journal, situations
 from .ratings import Rating, rate, table
 from .rewards import HABITS, ROUND_STYLES, STYLES
 
@@ -88,6 +88,81 @@ def _speed(matches: List[Dict[str, Any]], hours: Dict[int, float]) -> List[List[
     return [[hours[r], round(count[r] / (60.0 * (hours[r + 1] - hours[r])), 1)] for r in sorted(hours) if hours.get(r + 1, 0.0) > hours[r]]
 
 
+# ---------- The agents that robots share ----------
+AGENTS = {"duel": "duels", "fighter": "fighters"}  # as in training.apprentice, and where a match says which teams had them
+LATELY = 20  # rounds of training that count for how an agent does now
+_TENDENCIES: Dict[Any, Any] = {}  # they take a second, so only when the agent has learned something
+
+
+def _share(pairs: Sequence[Sequence[int]]) -> Optional[List[float]]:
+    """Return the first one's share of the points, how unsure that is, and how many matches it is from."""
+    shares = [a / (a + b) for a, b in pairs if a + b]
+    if not shares:
+        return None
+    return [round(float(np.mean(shares)), 4), round(1.96 * float(np.std(shares)) / len(shares) ** 0.5, 4), len(shares)]
+
+
+def _tendencies(folder: Path, file: Path) -> Optional[Dict[str, Any]]:
+    """Return what the agent for fights would do in certain situations, now and before it learned anything."""
+    moments = folder / situations.FILE
+    if not moments.exists() or not file.exists():
+        return None
+    key = (str(file), moments.stat().st_mtime)
+    if key not in _TENDENCIES:
+        from game.duel import load
+
+        fights = situations.moments(moments)
+        now, first = (situations.tendencies(w, fights) for w in (load(file), situations.plain()))
+        _TENDENCIES.clear()
+        _TENDENCIES[key] = {name: {what: [share, first[name][what][0], n] for what, (share, n) in row.items()} for name, row in now.items()}
+    return _TENDENCIES[key]
+
+
+def _agent(folder: Path, name: str, matches: List[Dict[str, Any]], hours: Dict[int, float]) -> Optional[Dict[str, Any]]:
+    """Return how teams with an agent do against teams without it, and what it chooses."""
+    side, steps = AGENTS[name], list(journal.read(folder / f"{name}.jsonl"))
+    if not steps:
+        return None
+    first, last = steps[0]["round"], steps[-1]["round"]
+    alone: Dict[int, List[Dict[str, Any]]] = defaultdict(list)
+    rush: Dict[str, List[List[int]]] = {"with": [], "without": []}
+    for e in matches:
+        if not first <= e["round"] <= last or e.get("drill"):
+            continue
+        has = e.get(side, ("", ""))
+        if any(has) and not all(has):
+            alone[e["round"]].append(e)
+        elif e["round"] > last - 2 * LATELY:  # nobody or everyone has it: does that make rushing pay?
+            for i, (me, you) in enumerate((("red", "blue"), ("blue", "red"))):
+                if e[me]["name"] == "Comet" and e[you].get("file"):
+                    rush["with" if all(has) else "without"].append([e["captures"][i], e["captures"][1 - i]])
+
+    def ours(some: Iterable[Dict[str, Any]], what: str) -> List[List[int]]:
+        return [e[what] if e[side][0] else e[what][::-1] for e in some]
+
+    def line(what: str) -> List[List[float]]:
+        out = []
+        for r in range(min(first + 2, last), last + 1, max(1, (last - first) // POINTS)):
+            found = _share(ours((e for q in range(max(first, r - WINDOW + 1), r + 1) for e in alone[q]), what))
+            if found and r in hours:
+                out.append([hours[r], found[0], found[2]])
+        return out
+
+    late = [e for r in range(last - LATELY + 1, last + 1) for e in alone[r]]
+    picks: Dict[str, List[List[float]]] = defaultdict(list)
+    for s in steps:
+        for what, share in {**s.get("moves", {}), **s.get("looks", {}), **{k: s[k] for k in ("others", "held") if k in s}, **({"walk": s["paces"]["walk"]} if "paces" in s else {})}.items():
+            picks[what].append([s["hours"], share])
+    file = folder / "weights" / f"{name}-{steps[-1]['update']:04d}.npz"
+    return {
+        "updates": steps[-1]["update"], "choices": sum(s.get("choices", 0) for s in steps), "began": steps[0]["hours"], "ended": steps[-1]["hours"],
+        "active": last >= max(hours, default=last) - 3, "won": line("captures"), "out": line("tags"), "lately": min(LATELY, last - first + 1),
+        "now": {"won": _share(ours(late, "captures")), "out": _share(ours(late, "tags"))},
+        "arenas": {a: _share(ours((e for e in late if e["arena"] == a), "captures")) for a in sorted({e["arena"] for e in late})},
+        "rush": {k: _share(v) for k, v in rush.items()}, "picks": picks, "situations": _tendencies(folder, file) if name == "duel" else None,
+    }
+
+
 def collect(folder: Path, recent: int = RECENT) -> Dict[str, Any]:
     played = list(journal.read(folder / "matches.jsonl"))
     matches = journal.whole(played)
@@ -126,6 +201,7 @@ def collect(folder: Path, recent: int = RECENT) -> Dict[str, Any]:
         "scores": {a: {b: [round(s, 3), n] for b, (s, n) in row.items()} for a, row in scores.items()},
         "habits": {n: {h: round(float(np.mean([x.get(h, 0.0) for x in rows])), 3) for h in HABITS} for n, rows in habits.items()},
         "arenas": {n: {a: [round(float(np.mean(v)), 3), len(v)] for a, v in row.items()} for n, row in arenas.items()},
+        "agents": {name: agent for name in AGENTS if (agent := _agent(folder, name, matches, hours))},
         "lines": lines, "styles": {s.name: s.about for s in likes.values()},
         "captures": round(float(np.mean([sum(e["captures"]) for e in late])), 2) if late else 0,
     }

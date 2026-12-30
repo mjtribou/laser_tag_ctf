@@ -13,7 +13,8 @@ from typing import Any, Dict, Iterable, List, Mapping, Tuple
 
 import numpy as np
 
-from . import duel_net, fighter_net
+from game import duel, fighter
+
 from .rewards import standing, won
 
 HIT = 0.05  # when winning a round is worth 1
@@ -23,6 +24,11 @@ FADES = 25.0  # seconds; what comes later is hardly put down to a choice
 SMOOTH = 0.95
 SOON = 4.0  # seconds; in a fight, what comes of a choice mostly does so within this
 KEEP = 220  # choices to send home from a team's match: there are far more than it takes
+
+
+MATES = 7  # room for
+LOOK_SIZES = {"mates": MATES, "foes": fighter.FOES, "options": fighter.MOST}
+DUEL_SIZES = {"mates": MATES, "foes": duel.FOES, "moves": duel.MOST}
 
 
 @dataclass
@@ -166,8 +172,8 @@ def _seen(rows: List[Tuple[Any, ...]], sizes: Mapping[str, int]) -> Dict[str, np
 
 
 def arrays(rows: List[Tuple[Any, ...]]) -> Dict[str, np.ndarray]:
-    return {**_seen(rows, fighter_net.SIZES), **{name: np.array([r[i] for r in rows], np.int8) for i, name in ((1, "look"), (2, "pace"), (3, "moving"))}} if rows else {}
+    return {**_seen(rows, LOOK_SIZES), **{name: np.array([r[i] for r in rows], np.int8) for i, name in ((1, "look"), (2, "pace"), (3, "moving"))}} if rows else {}
 
 
 def duel_arrays(rows: List[Tuple[Any, ...]]) -> Dict[str, np.ndarray]:
-    return {**_seen(rows, duel_net.SIZES), **{name: np.array([r[1][i] for r in rows], np.int8) for i, name in enumerate(("move", "whom", "trigger"))}} if rows else {}
+    return {**_seen(rows, DUEL_SIZES), **{name: np.array([r[1][i] for r in rows], np.int8) for i, name in enumerate(("move", "whom", "trigger"))}} if rows else {}

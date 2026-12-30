@@ -1369,6 +1369,8 @@ class AStarBotBrain:
     # --- Main decision ---------------------------------------------------
 
     def decide(self, me, gs, mapdata) -> Dict:
+        if not me.alive:
+            return self._out_of_it(me)
         self.mover.nav = getattr(mapdata, "surface_nav", None)
         now = time.time()
         self._forget_stale_enemies(now)
@@ -1467,6 +1469,17 @@ class AStarBotBrain:
 
         self._last_inputs = inputs
         return self.steer(me)
+
+    def _out_of_it(self, me) -> Dict[str, Any]:
+        """Do nothing, and above all see nobody: whoever is out is of no use to their team as a lookout."""
+        self.last_visible, self._rumours, self._seen_parts, self._in_view = (), (), {}, {}
+        self._aim_point, self._may_fire = None, False
+        if self.hands is not None:
+            self.hands.drop_it()
+        if self.duel is not None:
+            self.duel.forget()
+        self._last_inputs = {"mx": 0.0, "mz": 0.0, "jump": False, "crouch": False, "walk": False, "fire": False, "interact": False}
+        return {**self._last_inputs, "grenade": 0.0, "yaw": math.degrees(me.yaw_rad), "pitch": math.degrees(me.pitch_rad)}
 
     def _lead(self, me, now: float) -> Optional[Tuple[float, float, float]]:
         """Return where an enemy was just seen by anyone in the team, or heard by this bot: the nearest of those."""
