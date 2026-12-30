@@ -30,7 +30,7 @@ import numpy as np
 import torch
 
 from game.commander.orders import Fire, Job
-from game.commander.policy import load, save
+from game.commander.policy import layout_of, load, read, save
 from game.commander.spot_features import HEADS
 from game.constants import TEAM_BLUE, TEAM_RED
 
@@ -270,7 +270,12 @@ class League:
         to = self.folder / "olds" / f"{Path(folder).name}_{Path(file).name}"  # others may have the same name
         to.parent.mkdir(exist_ok=True)
         there = [folder / part / Path(file).name for part in ("weights", "olds")]
-        to.write_bytes(next(f for f in there if f.exists()).read_bytes())
+        weights, about = read(next(f for f in there if f.exists()))
+        layout = layout_of(about["version"])
+        if layout is None:  # from before the latest change; the others can play as they are
+            layout = self.kind.layout
+            weights = upgrade(weights, to=layout)
+        save(to, weights, about, layout)
         return str(to)
 
     def graduate(self) -> None:

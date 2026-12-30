@@ -27,6 +27,7 @@ from panda3d.core import (
     AudioManager, AudioSound, Datagram, Filename, MovieAudio, VirtualFileMountRamdisk, VirtualFileSystem,
 )
 
+from game.blasters import NOISES, USUAL
 from game.noise import Cell, Noise, Point, heard, wall_between
 from game.noise_finder import NoiseFinder, OwnNoises
 
@@ -38,7 +39,7 @@ MOST_VOICES = 48
 HURRY = 10.0  # seconds of a round that have music again
 MOTOR_REACH = 32.0
 # How loud your own noises are to yourself, next to those of someone right beside you.
-OWN = {"shot": 0.5, "motor": 0.15, "landing": 0.6, "launch": 0.8, "portal": 0.8, "throw": 0.8, "reload": 0.7, "out": 0.8}
+OWN = {**{kind: 0.5 for kind in NOISES.values()}, "motor": 0.15, "landing": 0.6, "launch": 0.8, "portal": 0.8, "throw": 0.8, "reload": 0.7, "out": 0.8}
 OWN_HIT = 10.0  # metres; however far away a robot is, you hear that you hit it
 _folders = itertools.count()
 
@@ -305,8 +306,8 @@ class MatchSounds:
         if kind == "throw":
             self.finder.already(kind, at)
 
-    def own_shot(self, eye: Point, end: Point, victim: Optional[int], hit: bool) -> None:
-        self.own("shot", eye)
+    def own_shot(self, eye: Point, end: Point, victim: Optional[int], hit: bool, blaster: str = USUAL) -> None:
+        self.own(NOISES[blaster], eye)
         if hit:
             if victim is not None:
                 share = min(1.0, OWN_HIT / max(1e-6, math.dist(eye, end)))
@@ -349,7 +350,7 @@ class MatchSounds:
         pitch = 1.0
         if noise.kind == "capturing":
             pitch = 2.0 ** (2.0 * noise.much - 1.5)  # goes up as time runs out
-        elif noise.kind in ("shot", "wall_hit", "robot_hit", "bounce", "landing"):
+        elif noise.kind in (*NOISES.values(), "wall_hit", "robot_hit", "bounce", "landing"):
             pitch = random.uniform(0.96, 1.04)
         if noise.at is None or own:
             sound = self.board.start(noise.kind, take, INSIDE, heard(noise.kind, 0.0, 0.0, noise.much).strength * (OWN[noise.kind] if own else 1.0), pitch)

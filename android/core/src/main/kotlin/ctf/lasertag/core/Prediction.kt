@@ -128,6 +128,7 @@ class Predictor(private val mover: PlayerMover, private val features: ArenaFeatu
             abs(a.x - b.x) < SAME && abs(a.y - b.y) < SAME && abs(a.z - b.z) < SAME &&
             abs(a.vx - b.vx) < SAME && abs(a.vy - b.vy) < SAME && abs(a.vz - b.vz) < SAME
 
+    val onGround get() = now?.onGround ?: true
     fun velocity(): Vec = now?.let { Vec(it.vx, it.vy, it.vz) } ?: Vec.ZERO
 
     /** Returns where to show the player: between the last two moves, so it looks smooth. */

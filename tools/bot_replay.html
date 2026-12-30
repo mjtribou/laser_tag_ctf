@@ -308,6 +308,7 @@ function drawGround() {  // once for each map, one block of pixels per cell, lig
   }));
 }
 const since = (list, now) => list?.findLast(e => e[0] <= now);  // the last thing to have happened
+const armed = (id, frame) => since(R.players[id].arms, frame)?.[1];  // which blaster it has; older replays do not say
 let scale = 1, ox = 0, oy = 0;
 const X = x => ox + (x - M.x) * scale, Y = y => oy + (M.y + rows * M.cube - y) * scale;
 const ring = (x, y, r) => { g.beginPath(); g.arc(X(x), Y(y), r, 0, 7); };
@@ -409,7 +410,8 @@ function draw() {
     const color = COLORS[R.players[id].team], x = X(s[0]), y = Y(s[1]);
     if (!s[4]) { g.strokeStyle = color; g.globalAlpha = 0.5; g.lineWidth = 2; g.beginPath(); g.moveTo(x - 4, y - 4); g.lineTo(x + 4, y + 4); g.moveTo(x + 4, y - 4); g.lineTo(x - 4, y + 4); g.stroke(); g.globalAlpha = 1; continue; }
     const dx = -Math.sin(s[3]), dy = -Math.cos(s[3]);
-    g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.moveTo(x, y); g.lineTo(x + dx * size * 2, y + dy * size * 2); g.stroke();
+    const [long, thick] = {scatter:[1.7, 5], longshot:[3.2, 1.5]}[armed(id, whole)] ?? [2, 2];
+    g.strokeStyle = '#fff'; g.lineWidth = thick; g.beginPath(); g.moveTo(x, y); g.lineTo(x + dx * size * long, y + dy * size * long); g.stroke();
     g.fillStyle = color; g.beginPath(); g.arc(x, y, size, 0, 7); g.fill();
     if (picked === id) { g.strokeStyle = '#fff'; g.beginPath(); g.arc(x, y, size + 4, 0, 7); g.stroke(); }
     const d = plan(id, whole);
@@ -480,7 +482,7 @@ function detail() {
   head.textContent = R.players[picked].name; if (!s?.[4]) { box.append(R.rounds?.length ? 'Out for the rest of this round' : 'Waiting to respawn'); return; } if (!d) return;
   const table = make('table'); box.append(table);
   const row = (a, b) => { const r = table.insertRow(); r.insertCell().append(a); r.insertCell().append(b); };
-  row('Job', words(d.job)); if (d.order) row('Order', d.order); const skill = R.players[picked].skill; if (skill) row('Skills', Object.entries(skill).map(([k, v]) => `${k} ${Math.round(v * 100)}`).join(', ')); row('Role', d.role ? words(d.role).toLowerCase() : 'none'); if (d.state) row('Stance', words(d.state)); row('Enemies seen', Array.isArray(d.sees) ? d.sees.map(nameOf).join(', ') || 'nobody' : String(d.sees));
+  row('Job', words(d.job)); const has = armed(picked, Math.floor(at)); if (has) row('Blaster', words(has)); if (d.order) row('Order', d.order); const skill = R.players[picked].skill; if (skill) row('Skills', Object.entries(skill).map(([k, v]) => `${k} ${Math.round(v * 100)}`).join(', ')); row('Role', d.role ? words(d.role).toLowerCase() : 'none'); if (d.state) row('Stance', words(d.state)); row('Enemies seen', Array.isArray(d.sees) ? d.sees.map(nameOf).join(', ') || 'nobody' : String(d.sees));
   row('Position', `${s[0].toFixed(1)}, ${s[1].toFixed(1)}`); row('Height', `${Math.max(0, s[2] - 0.9).toFixed(1)} m`); row('Target', d.target.join(', '));
   const h = make('h2', 'Options considered'); h.style.marginTop = '10px'; box.append(h);
   const t2 = make('table'); box.append(t2);

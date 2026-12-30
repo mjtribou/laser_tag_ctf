@@ -4,9 +4,10 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import dataclass, replace
-from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from game.arena_features import ArenaFeatures
+from game.blasters import rules_for
 from game.player_movement import PlayerMover
 from game.prediction import carry_out
 from game.rewind import SentUpdates
@@ -31,6 +32,9 @@ from .components import (
 from .world import System, World
 
 
+CARRY_OVER = 0.05  # seconds that a shot may come early after a late one
+
+
 @dataclass
 class HitEvent:
     attacker_entity: int
@@ -39,6 +43,7 @@ class HitEvent:
     shot_dir: Optional[Tuple[float, float, float]]
     cause: str = "beam"
     out: bool = True  # or they can take more
+    cost: float = 1.0  # how much of what they could take, in hits of the usual blaster
 
 
 @dataclass
@@ -46,6 +51,11 @@ class GrenadeRequest:
     entity: int
     owner_pid: int
     power: float
+
+
+def whole(hits: float) -> float:
+    """Return a number of hits without a fraction if it has none, as nobody wants to read 2.0."""
+    return int(hits) if hits == int(hits) else hits
 
 
 class MovementSystem(System):
@@ -113,6 +123,7 @@ class CombatSystem(System):
     ) -> None:
         super().__init__(world)
         self.gameplay_cfg = gameplay_cfg
+        self._rules: Dict[str, Dict[str, Any]] = {}
         self.server_cfg = server_cfg
         self.solid, self.cube = solid, cube
         self._now = now_fn
@@ -129,9 +140,6 @@ class CombatSystem(System):
         self.hit_events.clear()
         self.grenade_requests.clear()
 
-        rof = float(self.gameplay_cfg.get("rapid_fire_rate_hz", 8.0))
-        min_dt = 1.0 / max(1e-6, rof)
-        reload_sec = float(self.gameplay_cfg.get("reload_seconds", 1.5))
         friendly_fire = bool(self.server_cfg.get("friendly_fire", False))
 
         now_t = self._now()
@@ -141,11 +149,12 @@ class CombatSystem(System):
         standing = {entity for entity, comps in ready if comps[4].alive}
         for entity, comps in ready:
             pos, phys, inputs, weapon, health, info = comps
+            rules = self.rules(weapon.blaster)
 
             if weapon.shots_remaining <= 0 and now_t >= weapon.reload_end:
                 weapon.shots_remaining = weapon.shots_per_mag
 
-            weapon.recoil_accum = recoil_after_time(self.gameplay_cfg, weapon.recoil_accum, dt)
+            weapon.recoil_accum = recoil_after_time(rules, weapon.recoil_accum, dt)
 
             if entity not in standing:
                 while inputs.shots:
@@ -164,9 +173,7 @@ class CombatSystem(System):
                     weapon.next_grenade_at = weapon.next_grenade_at or now_t + self.grenade_wait
                 inputs.grenade_charge = 0.0
 
-            spread_deg = spread_degrees(
-                self.gameplay_cfg, inputs.mx, inputs.mz, bool(inputs.crouch), weapon.recoil_accum
-            )
+            spread_deg = spread_degrees(rules, math.hypot(phys.vx, phys.vy), phys.on_ground, weapon.recoil_accum)
             weapon.spread_deg = spread_deg
 
             # Bots hold ``fire``; clients queue individual shots.
@@ -175,10 +182,10 @@ class CombatSystem(System):
             fire_pressed = bool(inputs.fire) or bool(inputs.shots)
 
             if fire_pressed and weapon.shots_remaining > 0 and now_t >= weapon.reload_end:
+                min_dt = 1.0 / max(1e-6, float(rules.get("rapid_fire_rate_hz", 8.0)))
                 if now_t - weapon.last_fire_time >= min_dt - 1e-6:
-                    # Carry over up to half an interval so tick rounding does not
-                    # lower the average fire rate.
-                    weapon.last_fire_time = max(weapon.last_fire_time + min_dt, now_t - 0.5 * min_dt)
+                    # Carry a little over, so that tick rounding does not lower the average fire rate.
+                    weapon.last_fire_time = max(weapon.last_fire_time + min_dt, now_t - min(CARRY_OVER, 0.5 * min_dt))
                     aim = pos
                     shown = number = None  # bots react to where players are now
                     if inputs.shots:
@@ -189,22 +196,26 @@ class CombatSystem(System):
                         aim = replace(pos, yaw=deg_to_rad(shot.yaw), pitch=deg_to_rad(shot.pitch))
                     weapon.shots_remaining = max(0, weapon.shots_remaining - 1)
 
-                    hit_entity, hit_point, direction = self._apply_hitscan(
-                        entity, aim, spread_deg, number, shown, friendly_fire
-                    )
+                    hits: Dict[int, List[Any]] = {}  # by victim: how often, where, and from which way
+                    for pellet in range(max(1, int(rules.get("pellets", 1)))):
+                        hit_entity, hit_point, direction = self._apply_hitscan(entity, aim, spread_deg, number, shown, friendly_fire, weapon.blaster, pellet)
+                        if hit_entity is not None:
+                            hits.setdefault(hit_entity, [0, hit_point, direction])[0] += 1
 
-                    weapon.recoil_accum = recoil_after_shot(self.gameplay_cfg, weapon.recoil_accum)
+                    weapon.recoil_accum = recoil_after_shot(rules, weapon.recoil_accum)
                     if weapon.shots_remaining == 0:
-                        weapon.reload_end = now_t + reload_sec
+                        weapon.reload_end = now_t + float(rules.get("reload_seconds", 1.5))
 
-                    if hit_entity is not None:
+                    if hits:
                         stats = self.world.get_component(entity, PlayerStats)
                         if stats is not None:
                             stats.landed += 1
+                    for hit_entity, (times, hit_point, direction) in hits.items():
+                        cost, out = times * float(rules.get("hit_cost", 1.0)), True
                         victim_health = self.world.get_component(hit_entity, Health)
-                        out = True
                         if victim_health and victim_health.alive:
-                            victim_health.hp -= 1
+                            cost = min(cost, victim_health.hp)
+                            victim_health.hp = whole(victim_health.hp - cost)
                             out = victim_health.hp <= 0
                             if out:
                                 victim_health.alive = False
@@ -217,6 +228,7 @@ class CombatSystem(System):
                                 shot_dir=direction,
                                 cause="beam",
                                 out=out,
+                                cost=cost,
                             )
                         )
 
@@ -225,6 +237,12 @@ class CombatSystem(System):
         for _, weapon in self.world.components_of_type(Weapon).items():
             if weapon.shots_remaining <= 0 and now_t >= weapon.reload_end:
                 weapon.shots_remaining = weapon.shots_per_mag
+
+    def rules(self, blaster: str) -> Dict[str, Any]:
+        """Return the rules for a blaster."""
+        if blaster not in self._rules:
+            self._rules[blaster] = rules_for(self.gameplay_cfg, blaster)
+        return self._rules[blaster]
 
     @staticmethod
     def _drop_shot(inputs: PlayerInput, weapon: Weapon) -> QueuedShot:
@@ -242,12 +260,14 @@ class CombatSystem(System):
         shot_number: Optional[int],
         shown: Optional[Dict[int, Tuple[float, float, float]]],
         friendly_fire: bool,
+        blaster: str,
+        pellet: int = 0,
     ) -> Tuple[Optional[int], Optional[Tuple[float, float, float]], Tuple[float, float, float]]:
         """Fire one shot. Returns who it hit, where on them, and its direction."""
         shooter = self.world.get_component(shooter_entity, PlayerInfo)
         height = float(self.gameplay_cfg.get("player_height", 1.8))
         start = (aim.x, aim.y, aim.z + EYE_HEIGHT * height)
-        direction = shot_direction(aim.yaw, aim.pitch, spread_deg, shot_chance(shooter.pid, shot_number))
+        direction = shot_direction(aim.yaw, aim.pitch, spread_deg, shot_chance(shooter.pid, shot_number, pellet))
 
         now_at: Dict[int, Tuple[float, float, float]] = {}
         seen_at: Dict[int, Tuple[float, float, float]] = {}
@@ -264,7 +284,7 @@ class CombatSystem(System):
             self.solid, self.cube, start, direction, float(self.gameplay_cfg.get("laser_range_m", 80.0)),
             seen_at.items(), float(self.gameplay_cfg.get("player_radius", 0.5)), height,
         )
-        self._register_beam(shooter_entity, start, end, hit_something)
+        self._register_beam(shooter_entity, start, end, hit_something, blaster, pellet)
         if victim is None:
             return None, None, direction
         # The ragdoll is knocked back from where the player is now.
@@ -276,6 +296,8 @@ class CombatSystem(System):
         start: Tuple[float, float, float],
         end: Tuple[float, float, float],
         hit: bool,
+        blaster: str,
+        pellet: int,
     ) -> None:
         shooter_info = self.world.get_component(shooter_entity, PlayerInfo)
         if shooter_info is None:
@@ -302,6 +324,8 @@ class CombatSystem(System):
                 "t": self._now(),
                 "owner": pid,
                 "hit": hit,
+                "kind": blaster,
+                "pellet": pellet,  # 0 for the first; they make one noise together
             }
         )
 

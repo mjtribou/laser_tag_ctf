@@ -54,6 +54,7 @@ def match_entry(played: Played, **more: Any) -> Dict[str, Any]:
         **({"reflexes": list(played.game.reflexes)} if any(played.game.reflexes) else {}), **({"sure": True} if played.game.sure else {}),
         "red": _player(played.game.red), "blue": _player(played.game.blue), "lasted": r.seconds, "captures": r.captures,
         "tags": r.tags, "pickups": r.pickups, "falls": r.falls,
+        **({"arms": [dict(a) for a in r.arms], "duels": dict(r.duels)} if any(r.arms) else {}),
         "habits": [played.habits[TEAM_RED], played.habits[TEAM_BLUE]], "decisions": [played.decisions[TEAM_RED], played.decisions[TEAM_BLUE]],
     }
 

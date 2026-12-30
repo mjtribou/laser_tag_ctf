@@ -220,8 +220,10 @@ class Recorder:
     def frame(self) -> None:
         for pid, p in self.server.gs.players.items():
             track = self.players.setdefault(
-                pid, {"name": p.name, "team": p.team, "from": self.frames, "pos": [], "plans": [], "skill": self._skill(pid)}
+                pid, {"name": p.name, "team": p.team, "from": self.frames, "pos": [], "plans": [], "arms": [], "skill": self._skill(pid)}
             )
+            if not track["arms"] or track["arms"][-1][1] != p.blaster:
+                track["arms"].append([self.frames, p.blaster])
             track["pos"].append([round(p.x, 2), round(p.y, 2), round(p.z, 1), round(p.yaw_rad, 2), int(p.alive)])
             brain = self.server.bot_brains.get(pid)
             if brain is not None and p.alive and getattr(brain, "last_decision", None) is not None:

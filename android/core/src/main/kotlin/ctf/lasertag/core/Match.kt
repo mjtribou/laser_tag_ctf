@@ -1,7 +1,7 @@
 package ctf.lasertag.core
 
 /** A shot to draw. [from] is null for your own, which start from your blaster. */
-class Shot(val team: Int, val owner: Int?, val from: Vec?, val to: Vec, val hit: Boolean, val age: Double)
+class Shot(val team: Int, val owner: Int?, val from: Vec?, val to: Vec, val hit: Boolean, val age: Double, val blaster: Blaster, val pellet: Int)
 
 /** Where the picture is taken from, and which way, in degrees. */
 data class Camera(val eye: Vec, val yaw: Double, val pitch: Double)
@@ -123,7 +123,7 @@ abstract class Match(protected val session: Session, val timeline: Timeline = Ti
             val b = beams.removeFirst()
             val age = timeline.time - b.time
             if (age > 0.5 || b.owner == pid) continue  // from before a long pause, or drawn when you fired
-            shots.add(Shot(b.team, b.owner, b.from, b.to, b.hit, age))
+            shots.add(Shot(b.team, b.owner, b.from, b.to, b.hit, age, b.blaster, b.pellet))
         }
         for (s in timeline.passed()) {
             newExplosions.of(s.explosions).mapTo(explosions) { it.at }

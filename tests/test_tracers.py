@@ -138,9 +138,9 @@ def test_every_shot_is_shown_once_even_if_frames_are_slow():
     muzzle = NodePath("blaster")
     app = SimpleNamespace(
         snapshots=[], snap_times=[], latest_server_time=0.0, _newest_beam=0.0, _beams_waiting=deque(), render_time=0.0,
-        client=SimpleNamespace(pid=1), predictor=object(), robot_parts={2: {"blaster": muzzle}}, render=muzzle,
+        client=SimpleNamespace(pid=1), predictor=object(), robot_parts={2: {"muzzle": muzzle}}, render=muzzle,
         tracers=SimpleNamespace(update=lambda dt: None, flash=lambda team, at: drawn.append("flash"),
-                                fire=lambda team, start, end, hit, age: drawn.append(round(end[0]))), match_sounds=None,
+                                fire=lambda team, start, end, hit, age, blaster: drawn.append(round(end[0]))), match_sounds=None,
     )
 
     def beam(t, owner, x):

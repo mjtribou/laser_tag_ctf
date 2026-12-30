@@ -6,6 +6,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Tuple, TYPE_CHECKING
 
+from game.blasters import rules_for
 from game.constants import TEAM_BLUE, TEAM_RED
 from game.ecs import (
     CharacterBody,
@@ -121,11 +122,7 @@ class GameMode:
         return Weapon(
             shots_remaining=shots_per_mag,
             shots_per_mag=shots_per_mag,
-            reload_end=0.0,
-            last_fire_time=0.0,
-            cooldown=0.0,
             spread_deg=float(gameplay.get("base_spread_deg", 1.0)),
-            recoil_accum=0.0,
             grenades=int(gameplay.get("grenade_supply", 1)),
         )
 
@@ -255,16 +252,21 @@ class GameMode:
         skill = bot_cfg.get("skill") or {}
         return skill.get("red" if team == TEAM_RED else "blue", skill)
 
-    def spawn_weapon_state(self, team: int, is_bot: bool) -> Dict[str, float]:
-        """Return weapon parameters that should be applied on spawn."""
+    def may_change_blaster(self, pid: int) -> bool:
+        """Return whether someone can take another blaster right now. In any case they can on coming back."""
 
-        shots_per_mag = int(self.server.cfg.get("gameplay", {}).get("shots_per_mag", 20))
-        return {
-            "shots_per_mag": shots_per_mag,
-            "shots_remaining": shots_per_mag,
-            "reload_end": 0.0,
-            "recoil_accum": 0.0,
-        }
+        return False
+
+    def hand_out_blaster(self, pid: int) -> None:
+        """Give a player the blaster they want, fully loaded."""
+
+        entity = self.server.pid_to_entity[pid]
+        weapon, info = (self.server.ecs.get_component(entity, kind) for kind in (Weapon, PlayerInfo))
+        rules = rules_for(self.server.cfg.get("gameplay", {}), info.wants)
+        weapon.blaster = info.wants
+        weapon.shots_per_mag = weapon.shots_remaining = int(rules.get("shots_per_mag", 20))
+        weapon.reload_end = weapon.recoil_accum = weapon.last_fire_time = 0.0
+        weapon.spread_deg = float(rules.get("base_spread_deg", 1.0))
 
     def respawn_player(self, pid: int) -> None:
         """Reset state and move the player to a spawn location."""
@@ -287,11 +289,7 @@ class GameMode:
         player.alive = True
         player.respawn_at = 0.0
 
-        weapon_state = self.spawn_weapon_state(player.team, player.is_bot)
-        player.shots_per_mag = int(weapon_state["shots_per_mag"])
-        player.shots_remaining = int(weapon_state["shots_remaining"])
-        player.reload_end = float(weapon_state["reload_end"])
-        player.recoil_accum = float(weapon_state["recoil_accum"])
+        self.hand_out_blaster(pid)
         player.grenades = int(self.server.cfg.get("gameplay", {}).get("grenade_supply", 1))
 
         mover = getattr(self.server.bot_brains.get(pid), "mover", None)

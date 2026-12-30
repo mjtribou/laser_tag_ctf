@@ -111,6 +111,21 @@ def shot(v):
     return 0.9 * fly + 0.7 * tone(70 + 170 * fall(t, 0.02)) * fall(t, 0.035) + 0.28 * hiss(len(t), 2500, 12000, int(100 * v)) * fall(t, 0.014)
 
 
+def shot_scatter(v):
+    """Short and heavy, like a door that slams."""
+    t = times(0.42)
+    fly = tone(170 + 900 * v * fall(t, 0.03), lambda p: saw(p, 8)) * fall(t, 0.07)
+    return 0.6 * fly + 1.1 * tone(48 + 150 * v * fall(t, 0.03)) * fall(t, 0.09) + 0.7 * hiss(len(t), 400, 6000, int(110 * v), slope=-1.5) * fall(t, 0.05)
+
+
+def shot_longshot(v):
+    """A sharp crack that rings on for a while."""
+    t = times(0.8)
+    fly = tone(900 + 4200 * v * fall(t, 0.045), lambda p: saw(p, 4)) * fall(t, 0.08)
+    wire = ring(t, [1180 * v, 1770 * v, 2960 * v], 0.3, seed=6)
+    return 0.8 * fly + 0.35 * wire + 0.7 * hiss(len(t), 3000, 13000, int(120 * v)) * fall(t, 0.012) + 0.6 * tone(80 + 260 * fall(t, 0.02)) * fall(t, 0.05)
+
+
 def wall_hit(v):
     t = times(0.2)
     crackle = np.random.default_rng(int(10 * v)).random(len(t)) > 0.985
@@ -240,6 +255,8 @@ EFFECTS = {
     "motor": [motor()],
     "landing": [thump()],
     "shot": [shot(1.0), shot(0.95), shot(1.05)],
+    "shot_scatter": [shot_scatter(1.0), shot_scatter(0.93), shot_scatter(1.07)],
+    "shot_longshot": [shot_longshot(1.0), shot_longshot(1.05)],
     "wall_hit": [wall_hit(1.0), wall_hit(0.85), wall_hit(1.2)],
     "robot_hit": [robot_hit(1.0), robot_hit(1.12)],
     "out": [out()],

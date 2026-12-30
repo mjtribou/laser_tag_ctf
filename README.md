@@ -5,6 +5,7 @@ Authoritative, server-driven capture-the-flag arena built on Panda3D + Bullet. S
 ## Highlights
 - **Authoritative server loop** at 60 Hz with JSON-over-TCP clients and UDP LAN discovery.
 - **Entity-component systems** (`game/ecs`) drive player input, movement, combat, collisions, and flag state; legacy views expose the same API to existing client/bot code.
+- **Three blasters** to choose from before every round, each at its best somewhere else.
 - **Hitscan combat** with Bullet ray occlusion, recoil/spread tuning, killfeed, ragdoll corpses, and beam replication.
 - **Authored map pipeline** (JSON + CSG) feeding chunk meshes and merged colliders; single neutral-flag CTF out of the box.
 - **Bot fill and HUD**: A* navigation bots keep lobbies full, live scoreboard (Tab) shows team captures, ping, tags, outs, captures, defences.
@@ -47,6 +48,7 @@ python client.py --spectator
 Additional preferences (FOV, HUD scale, audio, keybinds, etc.) can be set in `configs/client_settings.json`. If the game runs slowly, set `video.shadows` to `false` there. The client will remember the last server in `configs/client_state.json`.
 
 ## Controls (default)
+- `1`, `2`, `3` choose a blaster for the next round
 - `WASD` move, `Space` jump, `Shift` or `Ctrl` walk, which is nearly silent, `E` interact
 - `Mouse` to aim, `LMB` fire, hold for continuous shots
 - `Tab` toggles the scoreboard, `M` turns the sound off and on
@@ -89,6 +91,9 @@ Five arenas have two flags and two capture points, and are played in rounds. Eit
 | `bearpit` | At the bottom of a pit, one jump down from a balcony | The round hall |
 | `stockyard` | The yard | The pit |
 | `wormhole` | A ring of columns, with a stage on either side | The hall with a gallery |
+| `longreach` | A great open hall, with stands to shoot from | A cellar full of small rooms |
+
+On the way to each point there is a straight avenue along the outside, where one sees far, and a crooked alley beside it, where nobody does.
 
 Beside each flag in `wormhole` is a portal to the hall at the other end. It saves a third of the way, but it is no secret where you come out.
 
@@ -97,6 +102,19 @@ Green rings are launch pads, and columns of light are portals: step in, and you 
 After a capture, the flag is away for as long as it takes to run from a base to the middle, so that the team that scored can be there when it returns. `server.flag_rest_seconds` in `configs/defaults.json` sets a fixed time instead.
 
 The arenas are built by `tools/make_arenas.py`. Each is a short function there; edit it, or add your own, and run `python tools/make_arenas.py`.
+
+### Blasters
+In rounds, everyone chooses a blaster while the round gets ready, with the keys `1` to `3`. What you choose during a round you get in the next one. Bots get theirs from their commander.
+
+| Blaster | What it does | Where it is good |
+|---|---|---|
+| Pulse | 5 shots a second | Anywhere, if nothing special |
+| Scatter | 8 pulses at once that count half a hit each and spread out, 1.4 times a second | Up close, and it hardly minds running |
+| Longshot | One precise shot that counts as two hits, 2.2 a second | Far away, but only standing still |
+
+All of them stray more the faster you move, and most in the air. The marks around the crosshair show how much. You can tell who has what by the look of the arm and by the sound.
+
+`gameplay.blasters` in `configs/defaults.json` lists what is different about each; everything else is as in the rest of `gameplay`. `python tools/make_blasters.py` makes their shapes and paint. Bots know what theirs is good for: with a scatter they go by the alleys and wait round corners, with a longshot they take the open ways, stop before they shoot and take their time.
 
 ### Block textures
 The tiles are drawn by `tools/make_block_textures.py`. Edit it and run `python tools/make_block_textures.py` to rebuild `models/textures/`. Tiles are numbered from the bottom-left of the 4x4 sheet, left to right.
@@ -269,6 +287,7 @@ laser_tag_ctf/
     prediction.py        # Moves you at once, then agrees with the server
     rewind.py            # Checks shots against what the shooter saw
     shooting.py          # Spread, and what a shot hits
+    blasters.py          # The three blasters, and the rules for each
     noise.py             # What makes a noise, and how much of it gets to you
     noise_finder.py      # Works out what there is to hear from the server's updates
   render/                # Chunk meshes, block textures, arena themes, sounds

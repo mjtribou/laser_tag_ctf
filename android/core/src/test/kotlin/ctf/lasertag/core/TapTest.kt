@@ -126,15 +126,17 @@ class TapTest {
     @Volatile private var alive = true
     @Volatile private var answered = -1
     @Volatile private var more = ""
+    @Volatile private var blasters = ""
+    @Volatile private var has = "pulse"
     private fun shots() = heard.map { it["data"].asMap() }.filter { it["fire"] == true }
 
     private fun serve() = thread(isDaemon = true) {
         try { while (true) server.accept().use { s ->
             val lines = s.getInputStream().bufferedReader(); val out = s.getOutputStream()
             if (Json.parseObject(lines.readLine())["type"] == "info") { out.write("{\"type\": \"info\", \"map\": \"flat\"}\n".toByteArray()); return@use }
-            out.write("{\"type\": \"welcome\", \"pid\": 1, \"team\": 0, \"gameplay\": {\"player_height\": 1.8, \"rapid_fire_rate_hz\": 10}}\n".toByteArray())
+            out.write("{\"type\": \"welcome\", \"pid\": 1, \"team\": 0, \"gameplay\": {\"player_height\": 1.8, \"rapid_fire_rate_hz\": 10$blasters}}\n".toByteArray())
             thread(isDaemon = true) { try { while (true) heard.add(Json.parseObject(lines.readLine() ?: break)) } catch (_: Exception) {} }
-            fun player(pid: Int, team: Int, x: Int, y: Int, up: Boolean) = """{"pid": $pid, "name": "p$pid", "team": $team, "x": $x, "y": $y, "z": 0.9, "alive": $up, "shots": $ammo, "reload": ${if (ammo == 0) 0.3 else 0.0}}"""
+            fun player(pid: Int, team: Int, x: Int, y: Int, up: Boolean) = """{"pid": $pid, "name": "p$pid", "team": $team, "x": $x, "y": $y, "z": 0.9, "alive": $up, "blaster": "${if (pid == 1) has else "pulse"}", "shots": $ammo, "reload": ${if (ammo == 0) 0.3 else 0.0}}"""
             var time = 1000.0
             while (true) {
                 time += 1 / 30.0
@@ -192,6 +194,23 @@ class TapTest {
         assertEquals("but no more than one waits", listOf(10, 20, 30, 50), shotYaws())
         val numbers = shots().map { it["shot"] as Double }
         assertEquals(numbers.sorted().distinct(), numbers)
+    }
+
+    @Test fun aScatterFiresManyAtOnceAndMoreSlowly() {
+        blasters = """, "base_spread_deg": 1, "blasters": {"pulse": {}, "scatter": {"pellets": 5, "rapid_fire_rate_hz": 2, "shots_per_mag": 4}}""".replace("\n", "")
+        has = "scatter"; ammo = 4; hands.blaster = Blaster.SCATTER
+        join()
+        assertEquals(Blaster.SCATTER, game.blaster)
+        val drawn = ArrayList<Shot>(); val noises = ArrayList<Noise>()
+        hands.pressFire()
+        run(0.8) { drawn.addAll(game.shots); noises.addAll(game.noises) }
+        assertEquals("held down, two in this time", 2, shots().size)
+        assertEquals(List(2) { listOf(0, 1, 2, 3, 4) }.flatten(), drawn.map { it.pellet })
+        assertEquals(10, drawn.map { it.to }.distinct().size)
+        assertEquals(2, noises.count { it.kind == "shot_scatter" })
+        assertEquals("scatter", heard.last()["data"].asMap()["blaster"])
+        val hud = game.hud(seconds())
+        assertEquals(listOf(Blaster.SCATTER, Blaster.SCATTER, 4, false), listOf(hud.blaster, hud.wanted, hud.magazine, hud.choosing))
     }
 
     @Test fun nothingComesLaterOfATapWithoutAmmunition() {

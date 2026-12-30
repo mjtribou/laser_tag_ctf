@@ -17,7 +17,7 @@ from game.reflexes import FOES, WIDTH, Scene
 
 from .rewards import standing, won
 
-HIT = 0.05  # when winning a round is worth 1
+HIT = 0.05  # for each hit that the usual blaster would take; when winning a round is worth 1
 FIRST = 0.03  # for having an enemy in view who has not noticed
 AFRESH = 3.0  # seconds without seeing someone before it counts again
 FADES = 25.0  # seconds; what comes later is hardly put down to a choice
@@ -56,9 +56,9 @@ class Record:
             self._server.reflexes[team].note = self._chosen
         server, feel, death = self._server, self._server._feel_hit, self._server._handle_player_death
 
-        def feel_hit(victim: int, attacker: Any) -> None:
-            self._hit(victim, attacker)
-            feel(victim, attacker)
+        def feel_hit(victim: int, attacker: Any, cost: float = 1.0) -> None:
+            self._hit(victim, attacker, cost)
+            feel(victim, attacker, cost)
 
         def out(victim: int, attacker: Any = None, *rest: Any, **more: Any) -> None:
             if victim in server.gs.players:
@@ -67,10 +67,10 @@ class Record:
 
         server._feel_hit, server._handle_player_death = feel_hit, out
 
-    def _hit(self, victim: int, attacker: Any) -> None:
+    def _hit(self, victim: int, attacker: Any, cost: float = 1.0) -> None:
         players = self._server.gs.players
         if attacker in players and players[attacker].team != players[victim].team:
-            self._give(attacker, victim, HIT)
+            self._give(attacker, victim, HIT * cost)
 
     def _give(self, winner: int, loser: int, much: float) -> None:
         self._own[winner] = self._own.get(winner, 0.0) + much

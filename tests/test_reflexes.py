@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from game import reflexes as R
+from game.bot_ai import AStarBotBrain
 from game.constants import TEAM_BLUE, TEAM_RED
 from game.reflexes import LISTS, PARTS, Look, Move, Pace, Scene, Surroundings, Trigger
 
@@ -236,13 +237,15 @@ def test_it_has_only_so_long_to_itself(monkeypatch):
     assert 0.2 < longest < 0.3 + R.BUSY + 0.1
 
 
-def test_robots_hold_fire_when_it_says():
+def test_robots_hold_fire_when_it_says(monkeypatch):
+    monkeypatch.setattr(AStarBotBrain, "_covers", lambda *_: False)  # nor shoot at a place because they were told to
+
     def shots(trigger, parts=R.IN_USE):
         fired = []
         _play(_both(trigger=trigger, parts=parts), 20.0, lambda m: fired.append(sum(p.shots_per_mag - p.shots_remaining for p in m.server.gs.players.values())))
         return max(fired)
 
-    assert shots(Trigger.USUAL) > 5 and shots(Trigger.HOLD) <= 1  # an order may have one shoot at a place
+    assert shots(Trigger.USUAL) > 5 and shots(Trigger.HOLD) == 0
     assert shots(Trigger.HOLD, parts=("look", "pace")) > 5
 
 

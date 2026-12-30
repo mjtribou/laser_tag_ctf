@@ -85,10 +85,10 @@ class NoiseFinder(private val blocks: Blocks, private val capturePoints: List<Ve
 
     private fun shots(s: Snapshot, out: MutableList<Noise>) {
         val already = beam
-        for (b in s.beams.filter { it.time > already }.sortedBy { it.time }) {
+        for (b in s.beams.filter { it.time > already && it.pellet == 0 }.sortedBy { it.time }) {
             beam = b.time
             if (b.owner != null && b.owner == me) continue  // heard when you fired
-            out.add(Noise("shot", b.from, 1.0, b.owner))
+            out.add(Noise(b.blaster.noise, b.from, 1.0, b.owner))
             if (b.hit) out.add(struck(b.from, b.to, null, s.players))
         }
     }

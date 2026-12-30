@@ -16,6 +16,7 @@ import android.view.ViewConfiguration
 import android.view.WindowInsets
 import ctf.lasertag.core.BLUE
 import ctf.lasertag.core.Bit
+import ctf.lasertag.core.Blaster
 import ctf.lasertag.core.Controls
 import ctf.lasertag.core.Fingers
 import ctf.lasertag.core.GameClient
@@ -43,7 +44,7 @@ import kotlin.math.min
  */
 @SuppressLint("ViewConstructor")
 class TouchScreen(context: Context, private val settings: Settings, private val controls: Controls, private val watch: WatchControls?, private val hintEdge: (DoubleArray) -> Unit, private val openMenu: () -> Unit) : View(context) {
-    private enum class Job { FREE, FIRE, FIRE_LEFT, JUMP, WALK, GRENADE, SCORES, MENU, WAY, AUTO, PREVIOUS, NEXT, UP, DOWN, MAP }
+    private enum class Job { FREE, FIRE, FIRE_LEFT, JUMP, WALK, GRENADE, BLASTER, PULSE, SCATTER, LONGSHOT, SCORES, MENU, WAY, AUTO, PREVIOUS, NEXT, UP, DOWN, MAP }
     private class Finger(val job: Job, var x: Float, var y: Float)
     /** A round button, or a long one if it goes on for [w] to both sides. */
     private class Spot(val job: Job, val x: Float, val y: Float, val r: Float, val w: Float = 0f) {
@@ -60,6 +61,10 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
     private fun dp(v: Float) = v * density
     private val fingers = HashMap<Int, Finger>()
     private var spots = emptyList<Spot>()
+    private var cards = emptyList<Spot>()  // to choose a blaster from
+    private var picking = false  // outside of the time when everyone does
+    private val choice get() = hud?.takeIf { it.watching == null && it.blaster != null }
+    private val choosing get() = choice?.let { it.choosing || picking } ?: false
     private var restX = 0f
     private var restY = 0f
     private val loose = Fingers(controls, ViewConfiguration.get(context).scaledTouchSlop / density.toDouble(), STICK.toDouble())
@@ -114,10 +119,12 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
             Spot(Job.JUMP, right - dp(38f), bottom - dp(60f), dp(31f)),
             Spot(Job.WALK, right - dp(202f), bottom - dp(42f), dp(27f)),
             Spot(Job.GRENADE, right - dp(38f), bottom - dp(146f), dp(28f)),
+            Spot(Job.BLASTER, right - dp(118f), bottom - dp(170f), dp(18f), dp(26f)),
             Spot(Job.FIRE_LEFT, left + dp(40f), top + dp(116f), dp(30f)).takeIf { settings.fireButtons && settings.leftFire },
             Spot(Job.MENU, left + dp(20f), top + dp(20f), dp(18f)),
             Spot(Job.SCORES, right - dp(20f), top + dp(20f), dp(18f)),
         )
+        cards = CARDS.keys.mapIndexed { i, job -> Spot(job, width / 2f + (i - 1) * dp(150f), height * 0.53f, dp(29f), dp(42f)) }
         if (Build.VERSION.SDK_INT >= 29) {
             // Do not take a thumb near the edge for the gesture to go back.
             val tall = dp(200f).toInt()
@@ -168,7 +175,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
     }
 
     private fun down(id: Int, x: Float, y: Float, time: Double) {
-        val spot = spots.filter { it.distance(x, y) <= it.r + dp(9f) }.minByOrNull { it.distance(x, y) / it.r }
+        val spot = (if (choosing) cards else emptyList()).firstOrNull { it.distance(x, y) <= it.r } ?: spots.filter { it.job != Job.BLASTER || choice != null }.filter { it.distance(x, y) <= it.r + dp(9f) }.minByOrNull { it.distance(x, y) / it.r }
         val job = spot?.job ?: if (watch?.way == Way.ABOVE) Job.MAP else Job.FREE
         fingers[id] = Finger(job, x, y)
         when (job) {
@@ -180,6 +187,8 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
             Job.JUMP -> controls.pressJump()
             Job.WALK -> controls.walk = !controls.walk
             Job.GRENADE -> controls.grenade = true
+            Job.BLASTER -> picking = !picking
+            Job.PULSE, Job.SCATTER, Job.LONGSHOT -> { choose(CARDS.getValue(job)); picking = false }
             Job.SCORES -> scores = !scores
             Job.MENU -> openMenu()
             Job.WAY -> changeWay()
@@ -190,6 +199,11 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
             else -> {}
         }
     }
+
+    private fun choose(blaster: Blaster) { controls.blaster = blaster; settings.blaster = blaster }
+
+    /** For a gamepad. */
+    fun nextBlaster() { choose(Blaster.entries[(controls.blaster.ordinal + 1) % Blaster.entries.size]); invalidate() }
 
     /** Goes on to the next way to watch. */
     fun changeWay() {
@@ -227,7 +241,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         f.x = x; f.y = y
         when (f.job) {
             Job.FREE -> loose.move(id, x.toDouble() / density, y.toDouble() / density, time)
-            Job.MENU, Job.SCORES, Job.FIRE_LEFT, Job.WAY, Job.AUTO, Job.MAP -> {}
+            Job.MENU, Job.SCORES, Job.BLASTER, Job.PULSE, Job.SCATTER, Job.LONGSHOT, Job.FIRE_LEFT, Job.WAY, Job.AUTO, Job.MAP -> {}
             else -> controls.turn(-dx * settings.turning, -dy * settings.turning * (if (settings.invertPitch) -1 else 1))
         }
     }
@@ -453,7 +467,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         c.drawArc(box, -90f, 360f * share, false, paint)
     }
 
-    private var healthWas = 1
+    private var healthWas = 1.0
     private var hurtAt = -1.0
 
     /** Draws a bar for every hit you can still take, and a red edge around the screen when you lose one. */
@@ -474,8 +488,13 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         for (i in 0 until hud.mostHealth) {
             box.set(x, y - dp(10f), x + wide, y)
             paint.style = Paint.Style.FILL
-            paint.color = if (i >= hud.health) Color.argb(150, 6, 6, 20) else if (hud.health == 1) RED_LIGHT else Color.rgb(110, 240, 140)
+            paint.color = Color.argb(150, 6, 6, 20)
             c.drawRoundRect(box, dp(3f), dp(3f), paint)
+            val full = (hud.health - i).coerceIn(0.0, 1.0).toFloat()  // a scatter takes off halves
+            paint.color = if (hud.health <= 1.0) RED_LIGHT else Color.rgb(110, 240, 140)
+            box.right = x + wide * full
+            if (full > 0f) c.drawRoundRect(box, dp(3f), dp(3f), paint)
+            box.right = x + wide
             paint.style = Paint.Style.STROKE; paint.strokeWidth = dp(1f); paint.color = Color.argb(150, 255, 255, 255)
             c.drawRoundRect(box, dp(3f), dp(3f), paint)
             x += wide + gap
@@ -499,6 +518,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
                     val left = hud.grenadeIn
                     if (left != null) write(c, "$left", s.x, s.y + dp(7f), 20f, Color.LTGRAY) else drawIcon(c, s, alpha)
                 }
+                Job.BLASTER -> hud.blaster?.let { drawLong(c, s, it.label, if (hud.wanted == it) "Blaster" else "Next: ${hud.wanted?.label}", picking) }
                 Job.WALK -> { drawButton(c, s, controls.walk); write(c, "Walk", s.x, s.y + dp(4.5f), 13f, Color.WHITE) }
                 Job.SCORES -> { drawButton(c, s, scores); drawIcon(c, s) }
                 else -> { drawButton(c, s, s.job in held); drawIcon(c, s) }
@@ -506,6 +526,19 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         }
         if (!settings.fireButtons) drawAmmo(c, hud, Spot(Job.FIRE, right - dp(118f), bottom - dp(30f), dp(25f)), words = true)
         drawStick(c)
+        if (choosing) for (s in cards) drawCard(c, s, CARDS.getValue(s.job), hud.wanted)
+    }
+
+    /** Draws a blaster to choose, and what it is good for. */
+    private fun drawCard(c: Canvas, s: Spot, blaster: Blaster, wanted: Blaster?) {
+        val lit = blaster == wanted
+        box.set(s.x - s.w - s.r, s.y - s.r, s.x + s.w + s.r, s.y + s.r)
+        paint.style = Paint.Style.FILL
+        paint.color = if (lit) Color.argb(215, 32, 70, 130) else Color.argb(170, 10, 10, 30); c.drawRoundRect(box, dp(10f), dp(10f), paint)
+        paint.style = Paint.Style.STROKE; paint.strokeWidth = dp(if (lit) 2.5f else 1.5f)
+        paint.color = Color.WHITE; paint.alpha = if (lit) 255 else 130; c.drawRoundRect(box, dp(10f), dp(10f), paint)
+        write(c, blaster.label, s.x, s.y - dp(9f), 16f)
+        for ((i, line) in blaster.about.withIndex()) write(c, line, s.x, s.y + dp(7f + 13f * i), 11f, Color.LTGRAY, heavy = false)
     }
 
     private fun drawAmmo(c: Canvas, hud: HudState, s: Spot, words: Boolean) {
@@ -621,6 +654,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
     }
 
     private companion object {
+        val CARDS = linkedMapOf(Job.PULSE to Blaster.PULSE, Job.SCATTER to Blaster.SCATTER, Job.LONGSHOT to Blaster.LONGSHOT)
         const val PULSE_SECONDS = 0.5
         const val HURT_SECONDS = 0.45  // that the edge of the screen is red after a hit
         val WARNING = Color.rgb(255, 190, 70)
@@ -651,7 +685,8 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
                     paint.color = Color.argb(60, 255, 255, 255)
                     c.drawRect(x - dp(4f), y - line * 0.72f, x + w + dp(4f), y + line * 0.28f, paint)
                 }
-                var name = p.name
+                // What the others have, you find out by looking.
+                var name = if (t == hud.team && hud.blaster != null) "${p.name} (${p.blaster.label})" else p.name
                 text.textSize = dp(13f); text.typeface = bold
                 while (name.length > 1 && text.measureText(name) > w * 0.44f) name = name.dropLast(1)
                 write(c, name, x, y, 13f, if (p.alive) color(t) else Color.GRAY, Paint.Align.LEFT)

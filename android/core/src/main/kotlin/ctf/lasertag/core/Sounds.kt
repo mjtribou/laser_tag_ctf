@@ -99,7 +99,7 @@ class Listening(private val sounds: Sounds, private val noises: Noises, private 
         takes[n.kind] = take
         val pitch = when (n.kind) {
             "capturing" -> 2.0.pow(2 * n.much - 1.5)  // goes up as time runs out
-            "shot", "wall_hit", "robot_hit", "bounce", "landing" -> 0.96 + 0.08 * random.nextDouble()
+            in SHOTS, "wall_hit", "robot_hit", "bounce", "landing" -> 0.96 + 0.08 * random.nextDouble()
             else -> 1.0
         }
         val voice = mixer.play(clips[take], reach, pitch)
@@ -158,7 +158,8 @@ class Listening(private val sounds: Sounds, private val noises: Noises, private 
     private companion object {
         const val MOTOR_REACH = 32.0
         /** How loud your own noises are to yourself, next to those of someone right beside you. */
-        val OWN = mapOf("shot" to 0.5, "motor" to 0.15, "landing" to 0.6, "launch" to 0.8, "portal" to 0.8, "throw" to 0.8, "reload" to 0.7, "out" to 0.8)
+        val SHOTS = Blaster.entries.map { it.noise }
+        val OWN = SHOTS.associateWith { 0.5 } + mapOf("motor" to 0.15, "landing" to 0.6, "launch" to 0.8, "portal" to 0.8, "throw" to 0.8, "reload" to 0.7, "out" to 0.8)
 
         /** The faster it turns, the higher it sings. */
         fun speedOf(much: Double) = 0.72 + 0.38 * much.pow(0.37)

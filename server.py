@@ -23,6 +23,7 @@ from game.prediction import MoveQueue, own_state
 from game.rewind import SentUpdates
 from game.surface_nav import SurfaceNav
 from game.transform import wrap_pi, deg_to_rad, rad_to_deg, forward_vector, heading_forward_xy
+from game.blasters import BLASTERS
 from game.bot_ai import Lookout, SimpleBotBrain, forget_all_enemies, report_enemy
 from game.bot_coordination import SquadCoordinator
 from game.bot_grenades import Grenade
@@ -51,6 +52,7 @@ from game.ecs import (
     Weapon,
 )
 from game.ecs.replication import SnapshotBuilder
+from game.ecs.systems import whole
 from game.ecs.views import GameStateView, PlayerView, FlagView, TeamView
 from game.modes import CapturePointMode, GameMode, NeutralFlagGameMode
 
@@ -803,6 +805,8 @@ class LaserTagServer:
         Several messages can arrive between ticks, so shots are queued instead
         of being merged; otherwise the next message would overwrite them.
         """
+        if isinstance(data, dict) and data.get("blaster") is not None:
+            self.want_blaster(pid, data["blaster"])
         current = self.inputs.setdefault(pid, {})
         current.update(sanitize_input(data))
         fire = bool(current.pop("fire", False))
@@ -828,6 +832,16 @@ class LaserTagServer:
                 number=None if number is None else int(number),
             )
         )
+
+    def want_blaster(self, pid: int, blaster: Any) -> None:
+        """Note which blaster someone wants. They get it at once if that is allowed just now, or else on coming back."""
+        entity = self.pid_to_entity.get(pid)
+        info = self.ecs.get_component(entity, PlayerInfo) if entity is not None else None
+        if info is None or blaster not in BLASTERS:
+            return
+        info.wants = blaster
+        if self.game_mode.may_change_blaster(pid) and self.ecs.get_component(entity, Weapon).blaster != blaster:
+            self.game_mode.hand_out_blaster(pid)
 
     def _sync_inputs_to_ecs(self):
         now_t, frozen = now(), self.game_mode.frozen()
@@ -876,7 +890,7 @@ class LaserTagServer:
                 continue
             attacker_pid = self.entity_to_pid.get(event.attacker_entity) if event.attacker_entity is not None else None
             if not event.out:
-                self._feel_hit(victim_pid, attacker_pid)
+                self._feel_hit(victim_pid, attacker_pid, event.cost)
                 continue
             self._handle_player_death(
                 victim_pid,
@@ -886,7 +900,7 @@ class LaserTagServer:
                 cause=event.cause,
             )
 
-    def _feel_hit(self, victim_pid: int, attacker_pid: Optional[int]) -> None:
+    def _feel_hit(self, victim_pid: int, attacker_pid: Optional[int], cost: float = 1.0) -> None:
         """Let a robot that can take more know where a shot came from."""
         attacker = self.gs.players.get(attacker_pid)
         if attacker is None:
@@ -899,7 +913,7 @@ class LaserTagServer:
     def _blast(self, pid: int) -> bool:
         """Take off what a grenade costs, and return whether that was the last of it."""
         health = self.ecs.get_component(self.pid_to_entity[pid], Health)
-        health.hp -= max(1, int(self.cfg["gameplay"].get("grenade_hits", health.max_hp)))
+        health.hp = whole(health.hp - max(1, int(self.cfg["gameplay"].get("grenade_hits", health.max_hp))))
         return health.hp <= 0
 
     def _handle_player_death(self, victim_pid: int, attacker: Optional[int] = None,

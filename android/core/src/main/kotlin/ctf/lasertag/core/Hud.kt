@@ -23,10 +23,14 @@ data class HudState(
     val orders: HintLine? = null,
     val alive: Boolean = true,
     /** How many more hits you can take, and how many at first. */
-    val health: Int = 1,
+    val health: Double = 1.0,
     val mostHealth: Int = 1,
     val ammo: Int = 0,
     val magazine: Int = 1,
+    /** What you have, what you will have in the next round, and whether to choose now. Null if there is no choice. */
+    val blaster: Blaster? = null,
+    val wanted: Blaster? = null,
+    val choosing: Boolean = false,
     /** How much of a reload is done, from 0 to 1. */
     val reloading: Float? = null,
     /** How far a grenade will go, from 0 to 1. */

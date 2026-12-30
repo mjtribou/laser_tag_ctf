@@ -22,6 +22,8 @@ class Controls {
     @Volatile var walk = false
     @Volatile var fire = false
     @Volatile var grenade = false
+    /** What you would like to have. The server hands it out before the next round. */
+    @Volatile var blaster = Blaster.PULSE
 
     // Presses since last asked, so that a tap between two frames still counts.
     private val jumps = AtomicInteger()
@@ -107,7 +109,14 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
     private class Seen(val at: Double, val time: Double, val view: Timeline.Pair, val eye: Vec)
     private val seen = ArrayDeque<Seen>()
     private var recoil = 0.0  // kept in step with the server, for spread
-    private var ammo = rules.magazine
+    var blaster = controls.blaster
+        private set
+    /** The rules for the blaster you have. */
+    private val mine get() = rules.of(blaster)
+    private var ammo = mine.magazine
+    /** How far a shot fired now may stray, in degrees. */
+    var spread = 0.0
+        private set
     private var reloadUntil = 0.0  // by our clock
     private var grenadeSince: Double? = null
     private var hasGrenade = true
@@ -156,9 +165,10 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
         data["mx"] = strafe; data["mz"] = forward
         data["jump"] = jump; data["crouch"] = false; data["walk"] = walk; data["interact"] = false
         data["yaw"] = tidy(yaw); data["pitch"] = tidy(pitch)
+        data["blaster"] = controls.blaster.key
         data["moves"] = moves.map { it.toJson() }
         remember(now, view)
-        val fired = fire(now, dt, firing, taps, strafe, forward, view, data)
+        val fired = fire(now, dt, firing, taps, view, data)
         val threw = holdGrenade(now, data)
         if (moves.isNotEmpty() || fired || threw || now - lastSent > 0.05) {
             lastSent = now
@@ -183,6 +193,7 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
         countCorrections()
 
         val state = latest.player(pid) ?: return
+        blaster = state.blaster
         ammo = if (you == null) state.shots else max(0, you.ammo - max(0, lastShot - you.lastShot))
         feelHits(state)
         hasGrenade = state.grenades == null || state.grenades > 0
@@ -260,10 +271,12 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
 
     // ---------- Shooting ----------
     private fun fire(
-        now: Double, dt: Double, firing: Boolean, taps: List<Aim>, strafe: Double, forward: Double,
+        now: Double, dt: Double, firing: Boolean, taps: List<Aim>,
         view: Timeline.Pair, data: MutableMap<String, Any?>,
     ): Boolean {
+        val rules = mine
         recoil = Shooting.recoilAfterTime(rules, recoil, dt)
+        spread = predictor.velocity().let { Shooting.spreadDegrees(rules, hypot(it.x, it.y), predictor.onGround, recoil) }
         val reloading = now < reloadUntil
         if (!reloading && ammo == 0 && own != null && lastShot <= own!!.lastShot) ammo = rules.magazine
         val shooting = (firing || taps.isNotEmpty()) && predictor.active && !reloading && ammo > 0
@@ -289,11 +302,14 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
         data["yaw"] = aimYaw
         data["pitch"] = aimPitch
         data["shot"] = lastShot
-        val spread = Shooting.spreadDegrees(rules, strafe, forward, false, recoil)
-        val direction = Shooting.direction(Math.toRadians(aimYaw), Math.toRadians(aimPitch), spread, Shooting.chance(pid, lastShot))
-        val trace = trace(eye()!!, direction, shown?.view ?: view)
-        shots.add(Shot(team, pid, null, trace.end, trace.hit, 0.0))
-        noises.add(Noise("shot", eye(), 1.0, pid))
+        val pellets = (0 until rules.pellets).map { pellet ->
+            val direction = Shooting.direction(Math.toRadians(aimYaw), Math.toRadians(aimPitch), spread, Shooting.chance(pid, lastShot, pellet))
+            val trace = trace(eye()!!, direction, shown?.view ?: view)
+            shots.add(Shot(team, pid, null, trace.end, trace.hit, 0.0, blaster, pellet))
+            direction to trace
+        }
+        noises.add(Noise(blaster.noise, eye(), 1.0, pid))
+        val (direction, trace) = pellets.firstOrNull { it.second.who != null } ?: pellets.first()  // one noise for all of them
         if (trace.hit) {
             // However far away a robot is, you hear that you hit it.
             val far = if (trace.who != null) min(OWN_HIT, (trace.end - eye()!!).length()) else null
@@ -361,7 +377,7 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
     }
 
     private var landed: Int? = null
-    private var health = 1
+    private var health = 1.0
     private var mostHealth = 1
     /** How often you were hit without being out. */
     var hurt = 0
@@ -381,7 +397,7 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
     }
 
     override fun hud(now: Double): HudState {
-        val s = view?.after ?: return HudState(team = team, ammo = ammo, magazine = rules.magazine)
+        val s = view?.after ?: return HudState(team = team, ammo = ammo, magazine = mine.magazine)
         val watched = s.player(watching.pid)
         val left = reloadUntil - now
         val orders = guide.line(now)
@@ -399,8 +415,10 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
                 arenaSeemsWrong -> "This app's copy of the arena may be out of date"
                 else -> ""
             },
-            orders = orders, alive = alive, health = health, mostHealth = mostHealth, ammo = ammo, magazine = rules.magazine,
-            reloading = if (alive && left > 0.0) (1.0 - left / rules.reloadSeconds).coerceIn(0.0, 1.0).toFloat() else null,
+            orders = orders, alive = alive, health = health, mostHealth = mostHealth, ammo = ammo, magazine = mine.magazine,
+            blaster = blaster.takeIf { rules.severalBlasters }, wanted = controls.blaster.takeIf { rules.severalBlasters },
+            choosing = rules.severalBlasters && s.rounds != null && s.rounds.phase != "live",
+            reloading = if (alive && left > 0.0) (1.0 - left / mine.reloadSeconds).coerceIn(0.0, 1.0).toFloat() else null,
             grenade = grenadeSince?.let { min(1.0, (now - it) / rules.grenadeCharge).toFloat() },
             hasGrenade = hasGrenade,
             grenadeIn = if (!hasGrenade && nextGrenadeAt > now) ceil(nextGrenadeAt - now).toInt() else null,

@@ -5,7 +5,6 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.floor
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -18,9 +17,9 @@ object Shooting {
 
     class Trace(val end: Vec, val who: Int?, val hit: Boolean)
 
-    fun spreadDegrees(rules: Rules, strafe: Double, forward: Double, crouch: Boolean, recoil: Double): Double =
-        rules.get("base_spread_deg", 1.0) + rules.get("spread_move_factor", 2.0) * min(1.0, hypot(strafe, forward)) +
-            (if (crouch) rules.get("spread_crouch_bonus", -1.0) else 0.0) + recoil
+    /** Returns how far from the aim a shot may go. [speed] is in metres a second, across the floor. */
+    fun spreadDegrees(rules: Rules, speed: Double, onGround: Boolean, recoil: Double): Double =
+        rules.get("base_spread_deg", 1.0) + rules.get("spread_move_factor", 2.0) * (if (onGround) min(1.0, speed / max(0.1, rules.runSpeed)) else 1.0) + recoil
 
     fun recoilAfterShot(rules: Rules, recoil: Double) = min(MOST_RECOIL, recoil + abs(rules.get("recoil_per_shot_deg", 0.18)))
 
@@ -29,9 +28,9 @@ object Shooting {
         return if (left >= 1e-4) left else 0.0
     }
 
-    /** Returns the luck of one shot: which way it strays, and what share of the spread. */
-    fun chance(pid: Int, number: Int): Pair<Double, Double> {
-        val dice = PythonRandom("$pid:$number")
+    /** Returns the luck of one shot: which way it strays, and what share of the spread. Some blasters fire several at once. */
+    fun chance(pid: Int, number: Int, pellet: Int = 0): Pair<Double, Double> {
+        val dice = PythonRandom(if (pellet == 0) "$pid:$number" else "$pid:$number:$pellet")
         return 2.0 * Math.PI * dice.random() to sqrt(dice.random())
     }
 

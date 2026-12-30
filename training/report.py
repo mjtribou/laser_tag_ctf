@@ -12,13 +12,14 @@ import argparse
 import json
 import subprocess
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from game.blasters import BLASTERS
 from game.commander.point_scripted import POINT_PERSONALITIES
 from game.commander.scripted import PERSONALITIES
 
@@ -181,6 +182,12 @@ def collect(folder: Path, recent: int = RECENT) -> Dict[str, Any]:
     for e in late:
         for i, side in enumerate(("red", "blue")):
             habits[e[side]["name"]].append(e["habits"][i])
+    arms: Dict[str, Counter] = defaultdict(Counter)
+    duels: Counter = Counter()
+    for e in late:
+        duels.update(e.get("duels", {}))
+        for side, has in zip(("red", "blue"), e.get("arms", ())):
+            arms[e[side]["name"]].update(has)
     arenas: Dict[str, Dict[str, List[float]]] = defaultdict(lambda: defaultdict(list))
     for e in late:
         score = journal.score_of(e)
@@ -202,6 +209,8 @@ def collect(folder: Path, recent: int = RECENT) -> Dict[str, Any]:
         "ratings": [{"name": n, "kind": kinds[n], "rating": ratings[n].rating, "unsure": ratings[n].unsure, "matches": ratings[n].matches} for n in ranked],
         "scores": {a: {b: [round(s, 3), n] for b, (s, n) in row.items()} for a, row in scores.items()},
         "habits": {n: {h: round(float(np.mean([x.get(h, 0.0) for x in rows])), 3) for h in HABITS} for n, rows in habits.items()},
+        "arms": {n: {b: round(has[b] / sum(has.values()), 3) for b in BLASTERS} for n, has in arms.items() if has},
+        "duels": {a: {b: [round(duels[f"{a}>{b}"] / n, 3), n] for b in BLASTERS if a != b and (n := duels[f"{a}>{b}"] + duels[f"{b}>{a}"])} for a in BLASTERS} if duels else {},
         "arenas": {n: {a: [round(float(np.mean(v)), 3), len(v)] for a, v in row.items()} for n, row in arenas.items()},
         "agents": {name: agent for name in AGENTS if (agent := _agent(folder, name, matches, hours))},
         "lines": lines, "styles": {s.name: s.about for s in likes.values()},

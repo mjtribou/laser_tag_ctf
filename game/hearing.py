@@ -11,6 +11,7 @@ import math
 import random
 from typing import Any, Dict, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
+from game.blasters import NOISES
 from game.noise import Noise, Point, heard, wall_between
 from game.noise_finder import NoiseFinder
 from game.shooting import EYE_HEIGHT
@@ -25,7 +26,7 @@ KEEP_ERROR = 1.0  # seconds; or else listening again and again would average it 
 DROWNS = 1.0 / 3.0  # of how loud a robot's own motor is to itself: what is fainter than that, it misses
 FORGET = {"motor": 4.0}  # seconds
 FORGET_OTHERS = 6.0
-GIVE_AWAY = ("motor", "landing", "shot", "reload", "launch", "portal", "throw")  # where someone is
+GIVE_AWAY = ("motor", "landing", *NOISES.values(), "reload", "launch", "portal", "throw")  # where someone is
 BESIDE = 2.5  # metres; how near someone is to a noise that was theirs
 
 

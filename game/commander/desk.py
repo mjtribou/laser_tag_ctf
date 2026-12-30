@@ -169,6 +169,9 @@ class CommanderDesk:
             given = {}
         orders = {pid: order for pid, order in {**self.orders[team], **given}.items() if pid in mine}
         self.orders[team] = orders
+        for pid, blaster in getattr(commander, "arms", {}).items() if situation.arming else ():
+            if pid in mine:
+                self._server.want_blaster(pid, blaster)
         for pid, turn in turns(orders).items():
             self._server.bot_brains[pid].follow(orders[pid], turn, self.ground)
         for watcher in self.watchers:
@@ -206,4 +209,4 @@ class CommanderDesk:
         spot = (flag.x, flag.y, flag.z)
         if carrier is not None and carrier.team != team:
             spot = self.carrier_spot(team, carrier, now)
-        return look(self._server, team, self.ground, now, self.orders[team], self.sightings(team), spot, self.time_left)
+        return look(self._server, team, self.ground, now, self.orders[team], self.sightings(team), spot, self.time_left, self._seen[team])

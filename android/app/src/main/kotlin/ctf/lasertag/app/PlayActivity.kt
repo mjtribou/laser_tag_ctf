@@ -52,6 +52,7 @@ class PlayActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         settings = Settings(this)
+        controls.blaster = settings.blaster
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         volumeControlStream = AudioManager.STREAM_MUSIC
 
@@ -237,6 +238,7 @@ class PlayActivity : Activity() {
             KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_L2 -> controls.grenade = down
             KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_BUTTON_SELECT -> if (down) screen.toggleScores()
             KeyEvent.KEYCODE_BUTTON_START -> if (down) openMenu()
+            KeyEvent.KEYCODE_BUTTON_X -> if (down) screen.nextBlaster()
             else -> return super.dispatchKeyEvent(e)
         }
         return true

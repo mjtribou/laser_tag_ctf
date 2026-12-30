@@ -35,6 +35,13 @@ class Rules(private val given: Map<String, Any?>) {
     val laserRange = get("laser_range_m", 80.0)
     val grenadeRadius = get("grenade_radius", 5.0)
     val grenadeCharge = get("grenade_max_charge", 1.5)
+    val pellets = get("pellets", 1.0).toInt().coerceIn(1, 40)
+
+    private val others = HashMap<Blaster, Rules>()
+    /** Returns the rules for whoever has a [blaster], which the server lists by how they differ. Older servers have only one. */
+    fun of(blaster: Blaster): Rules = others.getOrPut(blaster) { Rules(given + given["blasters"].asMap()[blaster.key].asMap()) }
+    /** Whether there is anything to choose from. */
+    val severalBlasters get() = given["blasters"].asMap().size > 1
 }
 
 /**

@@ -20,15 +20,10 @@ MOST_RECOIL = 4.0  # degrees
 
 
 # ---------- Spread ----------
-def spread_degrees(gameplay: Mapping[str, Any], strafe: float, forward: float, crouch: bool, recoil: float) -> float:
-    """Return how far from the aim a shot may go."""
-    moving = min(1.0, math.hypot(strafe, forward))
-    return (
-        float(gameplay.get("base_spread_deg", 1.0))
-        + float(gameplay.get("spread_move_factor", 2.0)) * moving
-        + (float(gameplay.get("spread_crouch_bonus", -1.0)) if crouch else 0.0)
-        + recoil
-    )
+def spread_degrees(gameplay: Mapping[str, Any], speed: float, on_ground: bool, recoil: float) -> float:
+    """Return how far from the aim a shot may go. ``speed`` is in metres a second, across the floor."""
+    moving = min(1.0, speed / max(0.1, float(gameplay.get("run_speed", 7.0)))) if on_ground else 1.0
+    return float(gameplay.get("base_spread_deg", 1.0)) + float(gameplay.get("spread_move_factor", 2.0)) * moving + recoil
 
 
 def recoil_after_shot(gameplay: Mapping[str, Any], recoil: float) -> float:
@@ -41,12 +36,13 @@ def recoil_after_time(gameplay: Mapping[str, Any], recoil: float, dt: float) -> 
     return recoil if recoil >= 1e-4 else 0.0
 
 
-def shot_chance(pid: int, number: Optional[int]) -> Tuple[float, float]:
+def shot_chance(pid: int, number: Optional[int], pellet: int = 0) -> Tuple[float, float]:
     """Return the luck of one shot: which way it strays, and what share of the spread.
 
     A numbered shot always gets the same luck, so its shooter can work it out too.
+    Blasters that fire several at once have some for each.
     """
-    dice = random if number is None else random.Random(f"{pid}:{number}")
+    dice = random if number is None else random.Random(f"{pid}:{number}:{pellet}" if pellet else f"{pid}:{number}")
     return dice.uniform(0.0, 2.0 * math.pi), math.sqrt(dice.random())
 
 

@@ -10,6 +10,7 @@ import json
 import random
 import sys
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
@@ -56,6 +57,8 @@ class Result:
     pickups: Tuple[int, int] = (0, 0)
     falls: Tuple[int, int] = (0, 0)
     events: List[Tuple[float, str, int]] = field(default_factory=list)  # when, what, and which team did it
+    arms: Tuple[Counter, Counter] = field(default_factory=lambda: (Counter(), Counter()))  # how many robots of each team began a round with each blaster
+    duels: Counter = field(default_factory=Counter)  # who put whom out by shooting, by blaster: "scatter>pulse"
 
     @property
     def winner(self) -> Optional[int]:
@@ -105,6 +108,21 @@ class Match:
             if setup.drill:
                 self._start_with_drill()
         self._was = self._counts()
+        self._watch_duels()
+
+    def _watch_duels(self) -> None:
+        players, as_usual = self.server.gs.players, self.server._handle_player_death
+
+        def out(victim: int, attacker: Optional[int] = None, *rest: Any, **more: Any) -> None:
+            if more.get("cause") == "beam" and attacker in players and victim in players:
+                self.result.duels[f"{players[attacker].blaster}>{players[victim].blaster}"] += 1
+            as_usual(victim, attacker, *rest, **more)
+
+        self.server._handle_player_death = out
+
+    def _note_arms(self) -> None:
+        for p in self.server.gs.players.values():
+            self.result.arms[TEAMS.index(p.team)][p.blaster] += 1
 
     def _start_with_drill(self) -> None:
         if self.setup.drill not in drills.DRILLS or not self.server.mapdata.capture_points:
@@ -142,10 +160,12 @@ class Match:
     def tick(self) -> None:
         """Play one tick. Call it inside ``world``."""
         self.server.commander_desk.time_left = max(0.0, 1.0 - self.elapsed / self.setup.seconds)
-        ready = self.setup.drill and self.server.game_mode.phase == "ready"
+        ready = getattr(self.server.game_mode, "phase", None) == "ready"
         self.server.tick(self.clock, self._dt)
-        if ready and self.server.game_mode.phase == "live":  # late in a round, as far as anyone knows
-            self.server.game_mode.ends_at = self.clock + drills.seconds(self)
+        if ready and self.server.game_mode.phase == "live":
+            self._note_arms()
+            if self.setup.drill:  # late in a round, as far as anyone knows
+                self.server.game_mode.ends_at = self.clock + drills.seconds(self)
         self.clock += self._dt
         self._note_events()
         if self.server.headless:

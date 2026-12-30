@@ -9,7 +9,7 @@ from torch import nn
 
 from game.commander.features import CLASSIC, Layout
 from game.commander.orders import Job
-from game.commander.plans import PLAN_COLUMN, PLANNED_COLUMN, leanings
+from game.commander.plans import ARM_COLUMN, ARMED_COLUMN, PLAN_COLUMN, PLANNED_COLUMN, leanings
 from game.commander.policy import layers
 from game.commander.spot_features import KEY, SPOT_COLUMN, SPOTS, WATCH_COLUMN
 
@@ -119,7 +119,7 @@ class MapNet(Net):
             self.pull.weight.copy_(torch.tensor([LOOK_NEARBY]))
             self.orders.bias.copy_(torch.from_numpy(usual_orders(layout)))
             if "plan" in layout.more:
-                for part in (self.plan, self.plan_in, self.plan_says):
+                for part in (self.plan, self.plan_in, self.plan_says, self.arm):
                     part.weight.zero_()
                 self.plan.bias[0] = PLAN_NOTHING
                 self.plan_says.weight.copy_(torch.from_numpy(leanings()))
@@ -144,7 +144,7 @@ class MapNet(Net):
             plans = self.plan(trunk).log_softmax(-1)
         bots = bots.relu()
         return Reading(self.orders(bots) + says, self.value(self.value1(trunk).relu()).squeeze(-1), self.goto(bots) @ keys + go * way,
-                       self.eye(bots) @ keys, getattr(self, "from")(here), keys, plans)
+                       self.eye(bots) @ keys, getattr(self, "from")(here), keys, plans, self.arm(bots).log_softmax(-1) if plan is not None else None)
 
 
 class Maps(NamedTuple):
@@ -169,6 +169,7 @@ class Reading(NamedTuple):
     origin: torch.Tensor  # decisions x spots x KEY: with the keys, what each spot adds as a place to watch from
     keys: torch.Tensor
     plans: Optional[torch.Tensor] = None  # decisions x plans, as logarithms
+    arms: Optional[torch.Tensor] = None  # decisions x robots x blasters, the same
 
 
 def spot_chances(net: MapNet, r: Reading, m: Maps, actions: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -203,6 +204,9 @@ def judge_spots(net: MapNet, r: Reading, m: Maps, actions: torch.Tensor, may_kee
         planned = actions[..., PLANNED_COLUMN].float()
         likely = likely + planned * r.plans.gather(-1, actions[:, :1, PLAN_COLUMN])
         choice = choice - planned * (r.plans.exp() * r.plans).sum(-1, keepdim=True)
+        armed = actions[..., ARMED_COLUMN].float()
+        likely = likely + armed * r.arms.gather(-1, actions[..., ARM_COLUMN:ARM_COLUMN + 1]).squeeze(-1)
+        choice = choice - armed * (r.arms.exp() * r.arms).sum(-1)
     return likely, choice
 
 

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from typing import Any, Generator, List, Optional, Sequence, Tuple
 
 from game.constants import PLAYER_HEIGHT
-from game.surface_nav import RUN_SPEED, Point, Step, SurfaceNav
+from game.surface_nav import ANY, RUN_SPEED, Point, Step, SurfaceNav
 
 GRAVITY = 9.81
 LAUNCHED = 6.0  # rising faster than any jump, in metres a second
@@ -33,6 +33,7 @@ class RouteFollower:
         self._jump_until = 0.0
         self._dodge = 0.0
         self._dodge_until = 0.0
+        self.likes = ANY
         self.new_life()
 
     def new_life(self) -> None:
@@ -41,10 +42,11 @@ class RouteFollower:
         self._search = self._found = None
         self.lane = random.choice((-1, 0, 1))
 
-    def prefer(self, lane: int) -> None:
-        """Favour a side of the arena, and think again about the way if that is new."""
-        if lane != self.lane:
-            self.lane, self._replan_at = lane, 0.0
+    def prefer(self, lane: Optional[int] = None, likes: Optional[int] = None) -> None:
+        """Favour a side of the arena, or a kind of way, and think again about the route if that is new."""
+        wishes = self.lane if lane is None else lane, self.likes if likes is None else likes
+        if wishes != (self.lane, self.likes):
+            (self.lane, self.likes), self._replan_at = wishes, 0.0
 
     @property
     def path(self) -> List[Tuple[float, float]]:
@@ -77,7 +79,7 @@ class RouteFollower:
         if not getattr(me, "on_ground", True) or self._committed(me) or not self.nav.take_turn(now):
             return
         self._search_goal, self._search_start = goal, (me.x, me.y, feet)
-        self._search = self.nav.search(self._search_start, self._near_side(goal, me), self.lane)
+        self._search = self.nav.search(self._search_start, self._near_side(goal, me), self.lane, self.likes)
         self._carry_on(me, now)
 
     def _carry_on(self, me: Any, now: float) -> None:
