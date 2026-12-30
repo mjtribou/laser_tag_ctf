@@ -128,10 +128,10 @@ function draw() {
   const W = Math.max(330, main.clientWidth - (innerWidth > 600 ? 64 : 44));
   card('Matches won against the scripted commanders', 'Averaged over all of them. 50% is even. Tap a name to show or hide it everywhere.', legend(),
     el('div', {className:'plot'}, chart(learners().map(n => [n, smooth(of(n, 'scripted'))]), {W, H:W > 600 ? 320 : 260, mark:.5, ends:true})));
+  duels(D.agents?.duel);
   const plain = scripted.includes('Comet') ? 'Comet only rushes and shoots: above 50% means that tactics pay. ' : '';
   card(`Share of ${point} won, by opponent`, `${plain}Each point counts at least the last ten rounds of training, so small wiggles are luck.`, small(...scripted.map(o =>
     [o, D.scripted[o], chart(learners().map(n => [n, D.won[n]?.[o] || []]), {mark:.5, low:.2, high:1, unit:point})])));
-  duels(D.agents?.duel);
   if (learners().some(n => of(n, 'new_orders').length)) card('How often they change their orders', 'Each time a commander decides, it can let a robot carry on or give it a new order, which costs a little. This is the share of robots that got a new one. Lower is calmer.',
     el('div', {className:'plot'}, chart(learners().map(n => [n, smooth(of(n, 'new_orders'))]), {W, H:W > 600 ? 260 : 220, ends:true})));
   card('How their styles develop', 'Share of their orders, or of the time.', small(...['rush', 'ambush', 'together', ROUNDS ? 'apart' : 'sides', 'guard', 'escort'].map(h =>
