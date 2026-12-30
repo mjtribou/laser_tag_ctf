@@ -269,7 +269,7 @@ class League:
         """Copy a network from another league, which may have been moved, and return where it is now."""
         to = self.folder / "olds" / f"{Path(folder).name}_{Path(file).name}"  # others may have the same name
         to.parent.mkdir(exist_ok=True)
-        there = [folder / part / Path(file).name for part in ("weights", "olds")]
+        there = [folder / part / Path(file).name for part in ("weights", "olds")] + [Path(file)]  # the last for those it had from yet another
         weights, about = read(next(f for f in there if f.exists()))
         layout = layout_of(about["version"])
         if layout is None:  # from before the latest change; the others can play as they are

@@ -2,6 +2,7 @@
 import json
 import random
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -81,9 +82,15 @@ def test_a_league_whose_commanders_share(tmp_path, monkeypatch):
     old = League(tmp_path / "old", Plan(), Recipe(), kind="plans")
     old.begin(None)
     old.graduate()  # all four from the same one, so they have the same weights still
+    elsewhere = tmp_path / "older" / "weights" / "Viper-0099.npz"  # it had met one from yet another league
+    elsewhere.parent.mkdir(parents=True)
+    elsewhere.write_bytes(Path(old.state.learners[0].file).read_bytes())
+    old.state.past.append({"name": "Viper-9", "file": str(elsewhere), "of": "Viper"})
+    old.state.past.append({"name": "Viper-10", "file": old.state.learners[0].file, "of": "Viper"})
     old.save()
     league = League(tmp_path / "new", Plan(matches=4), Recipe(rounds=1), kind="plans")
     league.take_over(tmp_path / "old", together=True)
+    assert "Viper-9-old" in {p["name"] for p in league.state.past}
     with Crew(2, kind=None) as crew:
         league.round(crew)
         league.round(crew)
