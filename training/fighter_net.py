@@ -105,8 +105,14 @@ def improve_fighter(net: FighterNet, optimiser: torch.optim.Optimizer, data: Map
         if np.mean(log["change"][-8:]) > recipe.enough:
             break
     out = {k: round(float(np.mean(v)), 5) for k, v in log.items()}
+    return {**out, "rounds": done, "explained": round(1 - out["value_miss"] / max(1e-6, float(data["returns"].var())), 3), **chosen(data)}
+
+
+def chosen(data: Mapping[str, np.ndarray]) -> Dict[str, Any]:
+    """Return how many choices there are, and the share of each kind."""
+    n = len(data["look"])
     kinds = data["options"][np.arange(n), data["look"], :len(Look)].argmax(-1)
     moving = data["moving"] > 0
-    return {**out, "rounds": done, "choices": n, "explained": round(1 - out["value_miss"] / max(1e-6, float(data["returns"].var())), 3),
+    return {"choices": n,
             "looks": {k.name.lower(): round(float((kinds == k).mean()), 3) for k in Look},
             "paces": {k.name.lower(): round(float((data["pace"][moving] == k).sum() / max(1, moving.sum())), 3) for k in Pace}}

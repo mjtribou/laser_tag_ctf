@@ -37,7 +37,7 @@ from game.fighter import load as load_fighter, save as save_fighter
 
 from . import journal
 from .drills import DRILLS, Collection
-from .fighter_net import FighterNet, FighterRecipe, improve_fighter, together
+from .fighter_net import FighterNet, FighterRecipe, chosen, improve_fighter, together
 from .learn import Pupil, Recipe, improve_all
 from .net import all_parameters, network, share, shared
 from .plan import KINDS, Kind, setup
@@ -101,6 +101,7 @@ class Plan:
     drills: float = 0.0  # share of matches that are drills, see training.drills
     drill: str = "real"  # which
     fighters: float = 0.0  # share of matches in which robots choose where to look; in half of those only one team, to see what it is worth
+    sure: bool = False  # those robots try nothing out: they choose what they think best, and do not learn
 
 
 @dataclass
@@ -112,6 +113,7 @@ class Lessons:
     entries: List[Dict[str, Any]]
     indulge: Dict[str, float]  # as things were at the end of it
     fights: List[Dict[str, np.ndarray]] = field(default_factory=list)  # what robots chose to look at
+    sure: bool = False  # and whether without trying anything out
 
 
 class Teacher:
@@ -245,9 +247,12 @@ class League:
         found = [f for f in lessons.fights if f]
         if self.fighter is None or not found:
             return
-        log = improve_fighter(self.fighter, self.fighter_optimiser, together(found), self.fighter_recipe)
-        self.state.fighter_updates += 1
-        self._write_fighter()
+        if lessons.sure:
+            log = {"sure": True, **chosen(together(found))}
+        else:
+            log = improve_fighter(self.fighter, self.fighter_optimiser, together(found), self.fighter_recipe)
+            self.state.fighter_updates += 1
+            self._write_fighter()
         for_it, against = 0, 0
         alone = [e for e in lessons.entries if "fighters" in e and not all(e["fighters"]) and not e.get("drill")]
         for e in alone:
@@ -390,7 +395,7 @@ class League:
             latest = self.state.fighter
             fighters = ("", "") if roll >= 1.0 else (latest, latest) if roll >= 0.5 else (latest, "") if roll >= 0.25 else ("", latest)
             games.append(Game(setup(self.dice, kind=self.state.kind, arenas=self.plan.arenas, drills=self.plan.drills,
-                                    moments=self.moments if self.plan.drill == "real" else None), *((me, you) if home else (you, me)), keep=keep, fighters=fighters))
+                                    moments=self.moments if self.plan.drill == "real" else None), *((me, you) if home else (you, me)), keep=keep, fighters=fighters, sure=self.plan.sure and any(fighters)))
         # The longest first, so that nobody waits for them: they take longer with more robots
         return sorted(games, key=lambda g: (g.setup.arena not in self.kind.lengthy, -g.setup.per_team))
 
@@ -427,7 +432,7 @@ class League:
                     if me.name != you.name and not played.game.setup.drill:
                         self._note(me.name, you.name, played.result.score(team))
         teacher.finish()
-        self.lessons = Lessons(state.round, traces, entries, {x.name: self.indulge(x) for x in state.learners}, fights)
+        self.lessons = Lessons(state.round, traces, entries, {x.name: self.indulge(x) for x in state.learners}, fights, self.plan.sure)
         waited = time.time() - began
         state.seconds += waited
         self.save()
@@ -538,6 +543,7 @@ def main() -> None:
     parser.add_argument("--drills", type=float, default=Plan.drills, help="share of matches that are short drills, for rounds only")
     parser.add_argument("--drill", choices=DRILLS, default=Plan.drill, help="which: from moments of its own matches, or around a point")
     parser.add_argument("--fighters", type=float, default=Plan.fighters, help="share of matches in which robots learn where to look, for rounds only")
+    parser.add_argument("--sure", action="store_true", help="have those robots do what they think best instead of trying things out; they do not learn meanwhile")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--kind", choices=KINDS, default="classic", help="of game, for a new run")
     args = parser.parse_args()
@@ -552,7 +558,7 @@ def main() -> None:
         parser.error("--drills are for rounds")
     torch.set_num_threads(args.threads)
     torch.manual_seed(args.seed)
-    league = League(journal.RUNS / args.run, Plan(matches=args.matches, live=args.live, past=args.past, arenas=arenas, drills=args.drills, drill=args.drill, fighters=args.fighters), Recipe(rate=args.rate, taste=args.taste, effort=args.effort), args.seed, args.kind, args.device)
+    league = League(journal.RUNS / args.run, Plan(matches=args.matches, live=args.live, past=args.past, arenas=arenas, drills=args.drills, drill=args.drill, fighters=args.fighters, sure=args.sure), Recipe(rate=args.rate, taste=args.taste, effort=args.effort), args.seed, args.kind, args.device)
     with Crew(args.workers, kind=league.state.kind, door=league.folder / "helpers.sock" if args.helpers else None) as crew:
         if not league.state.learners:
             league.take_over(args.upgrade, steady=args.steady, together=args.shared) if args.upgrade else league.begin(args.start)
