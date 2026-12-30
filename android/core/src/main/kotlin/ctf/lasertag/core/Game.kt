@@ -19,7 +19,7 @@ class Controls {
     @Volatile var strafe = 0.0
     @Volatile var forward = 0.0
     @Volatile var jump = false
-    @Volatile var crouch = false
+    @Volatile var walk = false
     @Volatile var fire = false
     @Volatile var grenade = false
 
@@ -63,7 +63,7 @@ class Controls {
     /** Lets go of everything. */
     fun release() {
         strafe = 0.0; forward = 0.0
-        jump = false; crouch = false; fire = false; grenade = false
+        jump = false; walk = false; fire = false; grenade = false
         jumps.set(0); shots.set(0)
         synchronized(this) { taps.clear() }
     }
@@ -139,14 +139,14 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
         turn(newest)
 
         val strafe = tidy(controls.strafe); val forward = tidy(controls.forward)
-        val jump = controls.takeJump(); val crouch = controls.crouch; val firing = controls.takeFire()
+        val jump = controls.takeJump(); val walk = controls.walk; val firing = controls.takeFire()
         // An old one is from before the connection was lost.
         val taps = controls.takeTaps().filter { now - it.time < 1.0 }
-        val moves = predictor.advance(dt, strafe, forward, yaw, (if (jump) JUMP else 0) + (if (crouch) CROUCH else 0))
+        val moves = predictor.advance(dt, strafe, forward, yaw, (if (jump) JUMP else 0) + (if (walk) WALK else 0))
         if (jump && moves.isEmpty() && predictor.active) controls.pressAgain()
 
         findMe(dt)
-        hearYourself(crouch)
+        hearYourself(walk)
         val state = view.after.player(pid) ?: newest.player(pid) ?: return
         if (newest.rounds != null) for (tap in taps) watching.next(now, state, view.after.players)
         watching.update(now, state, view.after.players, firing && newest.rounds != null)
@@ -154,11 +154,11 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
 
         val data = LinkedHashMap<String, Any?>()
         data["mx"] = strafe; data["mz"] = forward
-        data["jump"] = jump; data["crouch"] = crouch; data["walk"] = false; data["interact"] = false
+        data["jump"] = jump; data["crouch"] = false; data["walk"] = walk; data["interact"] = false
         data["yaw"] = tidy(yaw); data["pitch"] = tidy(pitch)
         data["moves"] = moves.map { it.toJson() }
         remember(now, view)
-        val fired = fire(now, dt, firing, taps, strafe, forward, crouch, view, data)
+        val fired = fire(now, dt, firing, taps, strafe, forward, view, data)
         val threw = holdGrenade(now, data)
         if (moves.isNotEmpty() || fired || threw || now - lastSent > 0.05) {
             lastSent = now
@@ -248,10 +248,10 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
     }
 
     /** Your own noises come at once, and are left out when the server tells of them. */
-    private fun hearYourself(crouch: Boolean) {
+    private fun hearYourself(quiet: Boolean) {
         val at = me
         if (at == null || !predictor.active) return ownNoises.stop()
-        for (n in ownNoises.move(at, predictor.velocity(), crouch)) {
+        for (n in ownNoises.move(at, predictor.velocity(), quiet)) {
             // Coming out of a portal, the other end is already far away.
             noises.add(if ((n.at!! - at).length() < 1.0) n.copy(pid = pid) else n)
             if (n.kind != "landing") finder.already(n.kind, n.at)
@@ -260,7 +260,7 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
 
     // ---------- Shooting ----------
     private fun fire(
-        now: Double, dt: Double, firing: Boolean, taps: List<Aim>, strafe: Double, forward: Double, crouch: Boolean,
+        now: Double, dt: Double, firing: Boolean, taps: List<Aim>, strafe: Double, forward: Double,
         view: Timeline.Pair, data: MutableMap<String, Any?>,
     ): Boolean {
         recoil = Shooting.recoilAfterTime(rules, recoil, dt)
@@ -289,7 +289,7 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
         data["yaw"] = aimYaw
         data["pitch"] = aimPitch
         data["shot"] = lastShot
-        val spread = Shooting.spreadDegrees(rules, strafe, forward, crouch, recoil)
+        val spread = Shooting.spreadDegrees(rules, strafe, forward, false, recoil)
         val direction = Shooting.direction(Math.toRadians(aimYaw), Math.toRadians(aimPitch), spread, Shooting.chance(pid, lastShot))
         val trace = trace(eye()!!, direction, shown?.view ?: view)
         shots.add(Shot(team, pid, null, trace.end, trace.hit, 0.0))

@@ -32,12 +32,16 @@
       "commanders": { "red": "random", "blue": "random" },
       "skill": { "level": 0.6, "spread": 0.2 },
       "fov_deg": [90.0, 60.0],
+      "hearing": true,
       "engagement_range_m": 200.0,
       "target_acquire_range_m": 200.0
     }
   },
   "gameplay": {
     "run_speed": 7.0,
+    "walk_speed": 2.5,
+    "crouch_speed": 2.5,
+    "spread_crouch_bonus": 0.0,
     "acceleration_mps2": 60.0,
     "decel_release_mps2": 45.0,
     "decel_counter_mps2": 60.0,

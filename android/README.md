@@ -29,14 +29,14 @@ The menu lists the servers on your local network by themselves, with the arena a
 | Look | Drag anywhere on the right, also from a button | Right stick |
 | Fire | Tap anywhere, or hold one of the two fire buttons | Right trigger or R1 |
 | Jump | Arrows up | A |
-| Crouch | Arrows down, once to go down and again to stand up | B |
+| Walk, which is nearly silent | Walk, once to walk and again to run | B |
 | Grenade | Hold to throw further | Left trigger or L1 |
 | Scoreboard | Top right | Y or Select |
 | Menu | Top left, or go back | Start |
 
 A tap fires one shot at what was in the crosshair when your finger came down, also while other fingers move and aim. It has to be shorter than 0.2 seconds and hardly move, or it is a slide. **Tap to fire** and **Show fire buttons** in the settings turn either way of firing off, though the buttons stay if you turn tapping off. While you are out of a round, a tap goes on to the next teammate.
 
-In a round, the commander of your team may show what it would have you do: a line at the top, and a marker where to go with the metres to it, or an arrow if you have to turn. The pictures are a flag to take, a shield for a teammate to escort, a crosshair to hunt, an eye for a place to hold and an arrow for where to bring the flag. Beside the text, a grenade means to throw one ahead first, two arrows down to stay low and wait, and a clock when to be there. Once you are there, an eye marks what to watch. You may ignore all of it, or turn off **Commander hints** in the settings.
+In a round, the commander of your team may show what it would have you do: a line at the top, and a marker where to go with the metres to it, or an arrow if you have to turn. The pictures are a flag to take, a shield for a teammate to escort, a crosshair to hunt, an eye for a place to hold and an arrow for where to bring the flag. Beside the text, a grenade means to throw one ahead first, two arrows down to stay put and wait, and a clock when to be there. Once you are there, an eye marks what to watch. You may ignore all of it, or turn off **Commander hints** in the settings.
 
 If you leave the app for more than a few seconds it leaves the match, and joins again when you return. If the game stutters, set Graphics to Fast.
 
@@ -45,7 +45,7 @@ If you leave the app for more than a few seconds it leaves the match, and joins 
 **Share log** in the menu passes on the app's notes about its connection and its pictures, for example to find out why you were pulled back. They do not say where the server is.
 
 ## Sound
-You hear where things happen, and headphones make that a lot clearer: with them each ear hears a sound as it would round a head. What is behind you is duller, and what is behind a wall much duller and quieter. The app finds out whether you wear any. If it guesses wrong, set **Made for** in the settings. Running gives you away from about 30 m, and crouching hardly at all.
+You hear where things happen, and headphones make that a lot clearer: with them each ear hears a sound as it would round a head. What is behind you is duller, and what is behind a wall much duller and quieter. The app finds out whether you wear any. If it guesses wrong, set **Made for** in the settings. Running gives you away from about 30 m, and walking hardly at all.
 
 **Effects** and **Music** have their own volumes, and **Sound** turns everything off. There is no music while there is something to listen for, and none at all if you were already playing your own.
 

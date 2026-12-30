@@ -51,7 +51,7 @@ fun main(all: Array<String>) {
             controls.forward = if (random.nextInt(5) == 0) -0.5 else 1.0
             controls.strafe = listOf(-1.0, -0.4, 0.0, 0.0, 0.7)[random.nextInt(5)]
             if (random.nextInt(3) == 0) controls.pressJump() else controls.jump = false
-            controls.crouch = random.nextInt(8) == 0
+            controls.walk = random.nextInt(8) == 0
             if (target == null) {
                 // Roughly towards the nearest enemy, so that there is something to shoot at.
                 val near = g.me?.let { me -> g.players.filter { it.state.team != s.team && it.state.alive }.minByOrNull { (it.at - me).length() }?.let { it.at - me } }

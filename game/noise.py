@@ -21,7 +21,7 @@ Cell = Tuple[int, int, int]
 
 FAINTEST = 0.01  # anything quieter than this is not heard at all
 NEAR = 5.0  # metres at which a noise is half as loud as right beside it
-CROUCHING = 0.45  # how loud a motor is that is held back, next to one at the same speed
+CROUCHING = 0.45  # how loud a motor is that is held back, as when walking on purpose, next to one at the same speed
 QUIETEST_SPEED = 0.3  # metres a second; slower wheels are silent
 QUIETEST_FALL = 2.5  # metres a second; anything softer is not heard to land
 HARDEST_FALL = 12.0
@@ -58,7 +58,7 @@ def kinds() -> Mapping[str, Kind]:
 
 # ---------- How loud things are ----------
 def rolling(speed: float, run_speed: float, crouching: bool = False) -> float:
-    """Return how loud a robot's motor and tyres are: 1 when running, 0.3 when walking, and next to nothing when crouching."""
+    """Return how loud a robot's motor and tyres are: 1 when running, and next to nothing when walking or crouching on purpose."""
     if speed < QUIETEST_SPEED:
         return 0.0
     return min(1.0, (speed / max(0.1, run_speed)) ** 2.7) * (CROUCHING if crouching else 1.0)

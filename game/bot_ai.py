@@ -13,6 +13,7 @@ from .bot_coordination import SquadRole
 from .bot_grenades import SAME_TIME, STANDING, WARM, Hands, forget_grenades
 from .bot_movement import RouteFollower
 from .bot_skill import PERFECT, BotSkill
+from .hearing import Rumour
 from .commander.orders import Fire, Ground, Job, Order, Stance
 from .bot_vision import Clear, best_outlook, eye_of, open_between, visible_part
 from .surface_nav import RUN_SPEED, SurfaceNav
@@ -89,6 +90,7 @@ class SimpleBotBrain:
 # --- Shared nav-cache across all brains (one grid per map/settings) ---
 _ENEMY_MEMORY: Dict[int, Dict[int, Tuple[Tuple[float, float, float], float]]] = defaultdict(dict)
 _ENEMY_MEMORY_TTL = 12.0
+LOOK_SECONDS = 0.1  # between two looks around
 NOTICE_SECONDS = 0.25  # that an enemy has to be in a person's view to count as seen
 _PACE: Dict[Tuple[int, int], float] = {}  # by team and enemy: how fast they were going when last seen
 # For each team: which enemy has the flag, where they were last seen, and when.
@@ -124,11 +126,14 @@ class Lookout:
     def __init__(self, team: int, clear: Clear, fov_deg: Sequence[float]) -> None:
         self.team, self._clear, self._fov = team, clear, (math.radians(fov_deg[0]), math.radians(fov_deg[1]))
         self._since: Dict[int, float] = {}  # by enemy, when they came into view
+        self._was: Optional[Tuple[float, float]] = None  # which way they looked, and when
 
     def look(self, me: Any, players: Iterable[Any], now: float) -> int:
         """Look around, tell the team, and return how many are in sight."""
         seen = [p for p in players if p.team != me.team and p.alive and visible_part(me, p, self._clear, self._fov) is not None] if me.alive else []
-        self._since = {p.pid: self._since.get(p.pid, now) for p in seen}
+        before, self._was = self._was, (me.yaw_rad, now)
+        blurred = before is not None and abs(_wrap_pi(me.yaw_rad - before[0])) > BLUR * max(1e-3, now - before[1])
+        self._since = {p.pid: now if blurred else self._since.get(p.pid, now) for p in seen}
         noticed = [p for p in seen if now - self._since[p.pid] >= NOTICE_SECONDS]
         for enemy in noticed:
             report_enemy(self.team, enemy, now)
@@ -305,6 +310,11 @@ AMBUSH_RANGE = 14.0  # metres; how close enemies may come before an ambush opens
 SPOTTED = math.radians(8.0)  # an ambush is over once an enemy in sight faces it this closely
 FAR_AWAY = 60.0  # metres; it takes twice as long to notice someone there
 FORGET_SECONDS = 1.0  # out of view, before someone has to be noticed again
+BLUR = math.radians(240.0)  # a second; nobody makes out anyone new while turning faster
+EXPECTED = 0.6  # of the usual time to notice someone where they were heard
+FRESH_SIGHT = 4.0  # seconds after an enemy was last seen, in which to look there
+FRESH_NOISE = 1.5  # the same for one that was heard
+WORTH_LOOKING = 40.0  # metres; farther away than that, what is ahead matters more
 STRAY_SECONDS = 0.35  # before an unsteady aim drifts elsewhere
 KEEP_WITHIN = 5.0  # metres of way that those who go together may be ahead of the last of them
 POINT_BLANK = 6.0  # metres; closer than this, holding fire is no use
@@ -520,11 +530,13 @@ class AStarBotBrain:
         self._may_fire = False
         self._on_guard = True
         self._turned_at = 0.0
+        self._spin = 0.0  # how fast it is turning, in radians a second
         self.skill = skill
         self._turn_rate_idle *= skill.turning
         self._turn_rate_engaged *= skill.turning
         self._fov = (math.radians(fov_deg[0]) * skill.view, math.radians(fov_deg[1]))  # width and height
-        self._in_view: Dict[int, Tuple[float, float]] = {}  # by pid, since when and until when
+        self._in_view: Dict[int, Tuple[float, float]] = {}  # by pid, for how long and until when
+        self._rumours: Sequence[Rumour] = ()  # whom it has heard
         self._stray = (0.0, 0.0)  # how far off the aim is just now, in radians
         self._stray_until = 0.0
         self._seen_parts: Dict[int, Tuple[float, float, float]] = {}  # by pid, what to aim at
@@ -747,16 +759,21 @@ class AStarBotBrain:
 
     def _noticed(self, me, enemy, part, now: float) -> bool:
         """Return True once an enemy has been in view long enough to react to."""
-        since, until = self._in_view.get(enemy.pid, (now, -math.inf))
-        if now - until > FORGET_SECONDS:
-            since = now
-        self._in_view[enemy.pid] = (since, now)
+        seen_for, until = self._in_view.get(enemy.pid, (0.0, -math.inf))
+        away, blurred = now - until, self._spin > BLUR
+        if away > FORGET_SECONDS:
+            seen_for = 0.0
+        elif away <= 1.5 * LOOK_SECONDS and not blurred:  # or else it was out of view in between
+            seen_for += away
+        self._in_view[enemy.pid] = (seen_for, now)
         if self.skill.reaction <= 0.0:
             return True
         needed = self.skill.reaction * (1.0 + math.dist((me.x, me.y), (enemy.x, enemy.y)) / FAR_AWAY)
         if part != (enemy.x, enemy.y, enemy.z):
             needed *= 1.5  # only a part of them shows
-        return now - since >= needed
+        if any(math.dist(r.spot[:2], (enemy.x, enemy.y)) < r.radius + 1.0 for r in self._rumours):
+            needed *= EXPECTED
+        return seen_for >= needed
 
     def _carrier_spot(self, ctx: BotContext, carrier) -> Tuple[float, float, float]:
         return believed_carrier_spot(self.team, carrier, self.mover.nav, ctx.their_goals, ctx.now)
@@ -842,6 +859,10 @@ class AStarBotBrain:
         known = self._last_known_enemy(ctx.now)
         if known is not None:
             return self._as_ordered("hunt_enemy", known[0], focus=known[0])
+        rumour = ctx.gs.newest_rumour(self.team) if hasattr(ctx.gs, "newest_rumour") else None
+        near = self.mover.nav.nearest(rumour.spot) if rumour is not None and self.mover.nav is not None else None
+        if near is not None:
+            return self._as_ordered("hunt_enemy", self.mover.nav.point(near), focus=rumour.spot)
         return self._as_ordered("guard_flag", self._shifted((flag.x, flag.y, flag.z), ctx.enemy_base, ESCORT_GAP))
 
     def _bound_for(self, ctx: BotContext, mate) -> Optional[int]:
@@ -1347,6 +1368,7 @@ class AStarBotBrain:
         self.mover.nav = getattr(mapdata, "surface_nav", None)
         now = time.time()
         self._forget_stale_enemies(now)
+        self._rumours = gs.rumours(me.pid) if hasattr(gs, "rumours") else ()
         visible = self._update_visible_enemies(me, gs, mapdata, now)
         self.last_visible = visible
 
@@ -1395,6 +1417,7 @@ class AStarBotBrain:
         self._aim_point = None
         self._aim_rate = self._turn_rate_idle
         self._may_fire = False
+        lead = None  # where someone should be, with nobody in view
         if enemy is not None:
             self._aim_point = self._seen_parts[enemy.pid]
             self._aim_rate = self._turn_rate_engaged
@@ -1412,10 +1435,12 @@ class AStarBotBrain:
             self._aim_rate = self._turn_rate_engaged
         elif self.hit_from is not None and now - self.hit_from[1] < TURN_TO_HIT:
             self._aim_point, self._aim_rate = self.hit_from[0], self._turn_rate_engaged
+        elif (lead := self._lead(me, now)) is not None:
+            self._aim_point = lead
         elif decision.focus is not None:
             self._aim_point = tuple(decision.focus)
             self._may_fire = self._covers(me, decision)
-        self._on_guard = enemy is None and not self._may_fire
+        self._on_guard = enemy is None and not self._may_fire and lead is None
 
         inputs["interact"] = self._flag_interact_needed(me, gs)
         if self._micro_state == "retreat" and self._micro_retreat_vec is not None:
@@ -1424,6 +1449,13 @@ class AStarBotBrain:
 
         self._last_inputs = inputs
         return self.steer(me)
+
+    def _lead(self, me, now: float) -> Optional[Tuple[float, float, float]]:
+        """Return where an enemy was just seen by anyone in the team, or heard by this bot: the nearest of those."""
+        spots = [spot for spot, seen_at in self._enemy_memory_bucket().values() if now - seen_at < FRESH_SIGHT]
+        spots += [r.spot for r in self._rumours if now - r.at < FRESH_NOISE and now - r.since >= self.skill.reaction]
+        near = min(spots, key=lambda s: math.dist(s, (me.x, me.y, me.z)), default=None)
+        return near if near is not None and math.dist(near, (me.x, me.y, me.z)) < WORTH_LOOKING else None
 
     # ---------- Grenades, and going together ----------
     def _dodge(self, ctx: BotContext) -> Optional[BotDecision]:
@@ -1571,11 +1603,12 @@ class AStarBotBrain:
         """Turn towards the aim point, or the way the bot is going, as far as time allows."""
         # A bot that has not turned for a while, such as after respawning, does not catch up in one go.
         dt = min(max(0.0, now - self._turned_at), MAX_TURN_STEP)
-        self._turned_at = now
+        self._turned_at, was = now, me.yaw_rad
         if self.hands is not None and self.hands.throw is not None:
             step = self._turn_rate_engaged * dt
             me.yaw_rad = _turn_toward(me.yaw_rad, self.hands.throw.yaw, step)
             me.pitch_rad = _turn_toward(me.pitch_rad, self.hands.throw.pitch, step)
+            self._spin = abs(_wrap_pi(me.yaw_rad - was)) / dt if dt > 0.0 else self._spin
             return
         aim, moving, level = self._aim_point, bool(heading[0] or heading[1]), eye_of(me)[2]
         if aim is None:
@@ -1590,6 +1623,7 @@ class AStarBotBrain:
         step = self._aim_rate * dt
         me.yaw_rad = _turn_toward(me.yaw_rad, me.yaw_rad if yaw is None else yaw, step)
         me.pitch_rad = _turn_toward(me.pitch_rad, pitch, step)
+        self._spin = abs(_wrap_pi(me.yaw_rad - was)) / dt if dt > 0.0 else self._spin
 
     def _angles_to(self, me, point: Sequence[float]) -> Tuple[Optional[float], float]:
         """Return the yaw and pitch that look at a point, as well as this bot can. There is no yaw to one straight above."""

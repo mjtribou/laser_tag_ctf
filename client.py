@@ -993,7 +993,7 @@ class PlayerRole(ClientRole):
         if "d" in app.keys:
             mx += 1
         crouch = bool(getattr(app, "_crouch_toggle_state", False)) if app._toggle_crouch else "control" in app.keys
-        return mx, mz, "space" in app.keys, crouch, "shift" in app.keys
+        return mx, mz, "space" in app.keys, False, crouch or "shift" in app.keys  # crouching is walking for now
 
     def update_post_render(self, dt: float, latest_snapshot: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         app = self.app
@@ -2623,7 +2623,7 @@ class GameApp(ShowBase):
         if self.match_sounds is not None:
             me = None
             if self.predictor is not None and self.predictor.active:
-                me = (self.predictor.position(), self.predictor.velocity(), self.role.wanted_movement()[3])
+                me = (self.predictor.position(), self.predictor.velocity(), self.role.wanted_movement()[4])
             places = {pid: tuple(node.getPos()) for pid, node in self.player_nodes.items()}
             ear = Ear(tuple(self.camera.getPos(self.render)), math.radians(self.yaw), math.radians(self.pitch))
             self.match_sounds.frame(dt, self.render_time, ear, places, me)

@@ -49,9 +49,20 @@ def test_someone_out_of_view_for_long_has_to_be_noticed_again():
     brain, me, enemy = _brain(POOR), _robot(1, 0.0, TEAM_RED), _robot(2, 10.0)
     part = (enemy.x, enemy.y, enemy.z)
     assert not brain._noticed(me, enemy, part, 100.0)
-    brain._in_view[2] = (100.0, 100.9)
+    brain._in_view[2] = (0.9, 100.9)  # for how long, and until when
     assert brain._noticed(me, enemy, part, 101.0)  # a glimpse lost for a moment
     assert not brain._noticed(me, enemy, part, 105.0)
+
+
+def test_only_time_in_view_counts_and_turning_fast_blurs():
+    enemy, me = _robot(2, 10.0), _robot(1, 0.0, TEAM_RED)
+    part = (enemy.x, enemy.y, enemy.z)
+    steady, glimpses, spinning = _brain(POOR), _brain(POOR), _brain(POOR)
+    spinning._spin = math.radians(300.0)
+    looks = [steady._noticed(me, enemy, part, 100.0 + i / 10) for i in range(10)]
+    assert not looks[0] and looks[-1]
+    assert not any(glimpses._noticed(me, enemy, part, 100.0 + 0.8 * i) for i in range(10))  # as when turning round and round
+    assert not any(spinning._noticed(me, enemy, part, 100.0 + i / 10) for i in range(10))
 
 
 @pytest.mark.parametrize("skill, most", [(PERFECT, 0.0), (GOOD, 1.2), (POOR, 6.0)])

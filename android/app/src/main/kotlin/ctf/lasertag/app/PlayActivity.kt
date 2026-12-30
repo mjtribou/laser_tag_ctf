@@ -232,7 +232,7 @@ class PlayActivity : Activity() {
         watch?.let { if (watchKey(it, e.keyCode, down)) return true }
         when (e.keyCode) {
             KeyEvent.KEYCODE_BUTTON_A -> if (down) controls.pressJump() else controls.jump = false
-            KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_THUMBR -> if (down) controls.crouch = !controls.crouch
+            KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_THUMBR -> if (down) controls.walk = !controls.walk
             KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_R2 -> if (down) controls.pressFire() else controls.fire = false
             KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_L2 -> controls.grenade = down
             KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_BUTTON_SELECT -> if (down) screen.toggleScores()

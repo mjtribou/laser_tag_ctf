@@ -397,6 +397,15 @@ class GameStateView:
         brain = self._server.bot_brains.get(pid)
         return brain.order if brain is not None else None
 
+    def rumours(self, pid: int):
+        """Return which enemies a player has heard lately, and about where."""
+        return self._server.hearing.rumours(pid) if self._server.hearing is not None else []
+
+    def newest_rumour(self, team: int):
+        """Return the latest that anyone in a team has heard, if anything."""
+        ears = self._server.hearing
+        return ears.newest(p.pid for p in self.players.values() if p.team == team) if ears is not None else None
+
     def way_left(self, pid: int) -> Optional[float]:
         """Return how far a bot still has to go, in metres, as far as it knows."""
         brain = self._server.bot_brains.get(pid)
