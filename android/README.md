@@ -14,7 +14,7 @@ The app is then in `app/build/outputs/apk/release/app-release.apk`.
 - To have your server filled in from the start, put `laserTag.server=ADDRESS:PORT` in `android/local.properties`. Git ignores that file. When the server moves, add `laserTag.formerServer=OLD_ADDRESS:PORT`, and everyone who has never entered another address moves along.
 - If your server asks for a join code, put it in the same file as `laserTag.code=CODE` (letters, digits and hyphens). Anyone who has the app can then join without typing anything, so only give it to those you want there.
 - The app is signed with the debug key of the computer that builds it. Keep building on the same computer, or Android will refuse the update until you remove the old app.
-- **The arenas and sounds are part of the app.** Build and install it again after changing anything in `configs/maps`, `configs/noises.json` or `sounds`.
+- **The arenas and sounds are part of the app.** Build and install it again after changing anything in `configs/maps`, `configs/noises.json`, `models` or `sounds`.
 
 ## Install
 Copy the APK to the phone and open it there. Android asks once whether that app (your browser or file manager) may install apps. With a cable and USB debugging, `adb install -r app-release.apk` does the same.
@@ -31,8 +31,11 @@ The menu lists the servers on your local network by themselves, with the arena a
 | Jump | Arrows up | A |
 | Walk, which is nearly silent | Walk, once to walk and again to run | B |
 | Grenade | Hold to throw further | Left trigger or L1 |
+| Choose a blaster | The cards before a round, or the button above Fire | X, for the next one |
 | Scoreboard | Top right | Y or Select |
 | Menu | Top left, or go back | Start |
+
+Before every round you choose a blaster: Pulse, Scatter for close up, or Longshot for far away. What you choose during a round you get in the next one, and the app remembers it. The marks of the crosshair move apart as far as your shots may stray, which is more the faster you go.
 
 A tap fires one shot at what was in the crosshair when your finger came down, also while other fingers move and aim. It has to be shorter than 0.2 seconds and hardly move, or it is a slide. **Tap to fire** and **Show fire buttons** in the settings turn either way of firing off, though the buttons stay if you turn tapping off. While you are out of a round, a tap goes on to the next teammate.
 

@@ -844,26 +844,21 @@ def terminal(a: Arena) -> Iterator[None]:
 
 
 def square_plaza(a: Arena) -> Iterator[None]:
-    """Wide open, with a view from one end of the arena to the other. A wall on a low stage keeps the teams from seeing each other."""
+    """A wall on a low stage, to run around or along, and screens around the flags so that running straight for one is a risk."""
     _streets(a)
     yield
     _gate(a)
-    a.box(-4, 0, -4, 4, 0, 1, TECH)
-    a.box(-1, 0, -13, -5, 0, 6, None)
-    a.box(-1, 0, 5, 13, 0, 6, None)
+    a.box(-4, 4, -4, 4, 0, 1, TECH)
     a.box(-1, 0, -5, 5, 1, 5, PANEL)
     for side in (1, -1):
         with a.drawn(side):
-            a.box(-3, 0, -12, -10, 0, 3, PANEL)
-            a.box(-14, -11, -21, -20, 0, 3, PANEL)
-            a.box(-10, -8, -13, -11, 0, 2, CRATE)
-            a.box(-8, -6, -22, -19, 0, 3, CRATE)
-            a.box(-28, -27, -10, -5, 0, 4, PANEL)
-            a.box(-13, -12, -9, -4, 0, 3, CRATE)
-            a.box(-3, 0, -24, -23, 0, 3, PANEL)
+            a.box(-14, -9, -11, -10, 0, 3, PANEL)
+            a.box(-4, 4, -24, -23, 0, 6, PANEL)
+            a.box(-10, -8, -20, -17, 0, 3, CRATE)
+            a.box(-7, -5, -14, -13, 0, 2, CRATE)
     a.box(-30, -29, -4, 4, 0, 4, PANEL)
-    a.box(-20, -19, -5, 5, 0, 3, TECH)
-    a.box(-12, -10, -2, 2, 0, 2, CRATE)
+    a.box(-21, -20, 1, 9, 0, 3, TECH)
+    a.box(-18, -17, -9, -2, 0, 3, PANEL)
 
 
 def cellar(a: Arena) -> Iterator[None]:

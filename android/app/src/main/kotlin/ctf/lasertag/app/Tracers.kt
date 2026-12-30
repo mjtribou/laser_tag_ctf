@@ -1,5 +1,6 @@
 package ctf.lasertag.app
 
+import ctf.lasertag.core.Blaster
 import ctf.lasertag.core.GlowMesh
 import ctf.lasertag.core.Vec
 import kotlin.math.PI
@@ -14,16 +15,16 @@ fun vivid(c: FloatArray): FloatArray = max(c[0], max(c[1], c[2])).coerceAtLeast(
 
 /** Shots and flashes, drawn like render/tracers.py: a pulse, and a line of light that fades. */
 class Tracers {
-    private class Flight(val from: Vec, val along: Vec, val length: Double, val hit: Boolean, val color: FloatArray, var age: Double)
+    private class Flight(val from: Vec, val along: Vec, val length: Double, val hit: Boolean, val color: FloatArray, var age: Double, val wide: Double)
     private class Burst(val at: () -> Vec?, val color: FloatArray, val size: Double, val lasts: Double, var left: Double)
 
     private val flights = ArrayList<Flight>()
     private val bursts = ArrayList<Burst>()
     val mesh = GlowMesh()
 
-    fun fire(from: Vec, to: Vec, hit: Boolean, color: FloatArray, age: Double) {
+    fun fire(from: Vec, to: Vec, hit: Boolean, color: FloatArray, age: Double, blaster: Blaster) {
         val length = (to - from).length()
-        if (length > 1e-3) flights.add(Flight(from, (to - from) * (1 / length), length, hit, vivid(color), max(age, STEP)))
+        if (length > 1e-3) flights.add(Flight(from, (to - from) * (1 / length), length, hit, vivid(color), max(age, STEP), WIDE[blaster] ?: 1.0))
     }
 
     /** Shows a muzzle flash, at a place that may move. */
@@ -73,7 +74,7 @@ class Tracers {
         val spark = 1.0 - sinceHit / SPARK_TIME
         if (f.hit && sinceHit >= 0.0 && spark > 0.0) {
             val at = f.from + f.along * (f.length - 0.05)
-            star(at, f.color, SPARK_SIZE * grown(eye, at) * (0.5 + 0.5 * spark), spark.toFloat(), 9, right, up)
+            star(at, f.color, SPARK_SIZE * f.wide * grown(eye, at) * (0.5 + 0.5 * spark), spark.toFloat(), 9, right, up)
         }
     }
 
@@ -84,8 +85,8 @@ class Tracers {
         var side = Vec(d.y * e.z - d.z * e.y, d.z * e.x - d.x * e.z, d.x * e.y - d.y * e.x)
         if (side.length() < 1e-5) side = Vec(d.y, -d.x, 0.0)
         side *= 1 / side.length().coerceAtLeast(1e-6)
-        val near = side * (width * max(LEAST_WIDTH, (eye - a).length() / FULL_SIZE))
-        val far = side * (width * max(LEAST_WIDTH, (eye - b).length() / FULL_SIZE))
+        val near = side * (f.wide * width * max(LEAST_WIDTH, (eye - a).length() / FULL_SIZE))
+        val far = side * (f.wide * width * max(LEAST_WIDTH, (eye - b).length() / FULL_SIZE))
         for (s in SIDES) mesh.quad(listOf(a, a + near * s, b + far * s, b), listOf(tail, NONE, NONE, head))
     }
 
@@ -102,6 +103,7 @@ class Tracers {
     }
 
     private companion object {
+        val WIDE = mapOf(Blaster.SCATTER to 0.55, Blaster.LONGSHOT to 1.7)  // than the usual ones
         const val SPEED = 1200.0
         const val BOLT_LENGTH = 3.5
         const val TRAIL_LENGTH = 60.0

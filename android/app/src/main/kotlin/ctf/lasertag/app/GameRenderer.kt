@@ -4,6 +4,7 @@ import android.content.res.AssetManager
 import android.graphics.Color
 import android.opengl.GLES30.*
 import android.opengl.GLSurfaceView
+import ctf.lasertag.core.Blaster
 import ctf.lasertag.core.*
 import java.util.concurrent.ConcurrentHashMap
 import javax.microedition.khronos.egl.EGLConfig
@@ -59,6 +60,8 @@ class GameRenderer(
     private lateinit var hats: ModelShapes
     private lateinit var flag: ModelShapes
     private lateinit var grenade: ModelShapes
+    private lateinit var blasters: ModelShapes
+    private val muzzles = HashMap<Blaster, Vec>()  // where shots come out, from the end of the usual blaster
     private lateinit var arm: Arm
     private lateinit var flagSkin: Skin
     private lateinit var lights: GlowShapes
@@ -78,7 +81,8 @@ class GameRenderer(
         shadowProgram = Program(SHADOW_VERTEX, SHADOW_FRAGMENT)
         stencils = Stencils()
         fun model(name: String) = ModelShapes(Model(assets.open("models/$name.glb").use { it.readBytes() }))
-        robot = model("robot_textured"); hats = model("hats"); flag = model("flag"); grenade = model("grenade")
+        robot = model("robot_textured"); hats = model("hats"); flag = model("flag"); grenade = model("grenade"); blasters = model("blasters")
+        for (b in Blaster.entries) muzzles[b] = blasters.model.find("${b.key}-muzzle").let { if (it < 0) Vec.ZERO else blasters.model.nodes[it].move }
         robotMiddle = robot.model.heights().let { (it.first + it.second) / 2 }
         arm = Arm(robot.model)
         flagSkin = Skin(plainTexture(255, 255, 255, 255), plainTexture(128, 128, 150, 0), plainTexture(150, 0, 0, 0))
@@ -221,6 +225,7 @@ class GameRenderer(
         val up = Vec(right.y * ahead.z, -right.x * ahead.z, right.x * ahead.y - right.y * ahead.x)
 
         poseRobots(g, now, dt)
+        if (g is Game) arm.ahead = muzzles.getValue(g.blaster)
         if (g is Game && g.alive) arm.update(dt, eye, g.yaw, g.pitch, g.predictor.velocity()) else arm.hide()
         startEffects(g, now, eye)
         tracers.update(dt, eye, right, up)
@@ -269,15 +274,16 @@ class GameRenderer(
         for (s in g.shots) {
             val color = color(s.team)
             if (s.owner == g.pid) {
+                tracers.fire(arm.muzzle, s.to, s.hit, color, 0.0, s.blaster)
+                if (s.pellet > 0) continue
                 arm.fire()
-                tracers.fire(arm.muzzle, s.to, s.hit, color, 0.0)
                 tracers.flash(color, 0.13) { if (g.alive) arm.muzzle else null }
                 continue
             }
             val owner = s.owner
-            val muzzle = robots[owner]?.get(blaster)?.let { Mat4.place(it) }
-            tracers.fire(muzzle ?: s.from ?: eye, s.to, s.hit, color, s.age)
-            if (owner != null && muzzle != null) tracers.flash(color, 0.42) { robots[owner]?.get(blaster)?.let { Mat4.place(it) } }
+            fun muzzle() = robots[owner]?.get(blaster)?.let { Mat4.apply(it, muzzles.getValue(s.blaster)) }
+            tracers.fire(muzzle() ?: s.from ?: eye, s.to, s.hit, color, s.age, s.blaster)
+            if (s.pellet == 0 && muzzle() != null) tracers.flash(color, 0.42) { muzzle() }
         }
         blasts.removeAll { now - it.second > FLASH_SECONDS }
         for (at in g.explosions) blasts.add(at to now)
@@ -379,6 +385,15 @@ class GameRenderer(
             wear(hatSkin, color(p.state.team))
             hats.draw(modelProgram, hat, Mat4.times(robots[p.state.pid]!![hatPlace], hats.model.nodes[hat].local), wires = !p.state.alive)
         }
+        val blasterSkin = skin("blasters"); val tip = robot.model.find("Blaster")
+        fun hold(blaster: Blaster, place: FloatArray, wires: Boolean = false) {
+            val shape = blasters.model.find(blaster.key)  // the usual one is part of the robot
+            if (shape >= 0) blasters.draw(modelProgram, shape, Mat4.times(place, blasters.model.nodes[shape].local), wires)
+        }
+        for (p in seen) if (p.state.blaster != Blaster.PULSE) {
+            wear(blasterSkin, color(p.state.team))
+            hold(p.state.blaster, robots[p.state.pid]!![tip], wires = !p.state.alive)
+        }
         val grenadeSkin = skin("grenade")
         for (one in grenades.all) {
             wear(grenadeSkin, color(one.team))
@@ -391,6 +406,8 @@ class GameRenderer(
             modelProgram.set("uFlash", 1.5f * arm.glare)
             glDepthRangef(0f, 0.05f)  // so that walls never cut into it
             for (n in arm.nodes) robot.draw(modelProgram, n, arm.places[n])
+            wear(blasterSkin, color(g.team))
+            hold(g.blaster, arm.tip)
             glDepthRangef(0f, 1f)
             modelProgram.set("uFlash", 0f)
         }
@@ -665,6 +682,7 @@ class GameRenderer(
     }
 
     private val crosshair = GlowMesh()
+    private var shownGap = 0.012
 
     private fun drawCrosshair(g: Game, now: Double, aspect: Double, fov: Double) {
         if (!g.alive) return
@@ -672,8 +690,12 @@ class GameRenderer(
         crosshair.clear()
         fun bar(x0: Double, y0: Double, x1: Double, y1: Double, color: FloatArray) =
             crosshair.quad(listOf(Vec(x0 / aspect, y0 + y, 0.0), Vec(x1 / aspect, y0 + y, 0.0), Vec(x1 / aspect, y1 + y, 0.0), Vec(x0 / aspect, y1 + y, 0.0)), color)
+        // The marks are as far apart as a shot may stray.
+        val gap = max(0.012, tan(Math.toRadians(g.spread)) / tan(Math.toRadians(fov / 2)))
+        shownGap += (gap - shownGap) * 0.3
         for ((grow, color) in listOf(0.0025 to DARK, 0.0 to WHITE)) {
-            val w = 0.0025 + grow; val a = 0.012 - grow; val b = 0.034 + grow
+            val w = 0.0025 + grow; val a = shownGap - grow; val b = shownGap + 0.024 + grow
+            bar(-w, -w, w, w, color)
             bar(-b, -w, -a, w, color); bar(a, -w, b, w, color)
             bar(-w, -b, w, -a, color); bar(-w, a, w, b, color)
         }

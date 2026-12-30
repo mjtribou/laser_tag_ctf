@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 
 from game.arena_features import ArenaFeatures
+from game.blasters import BLASTERS, rules_for
 from game.hats import choose_hat
 from game.map_gen import load_from_file
 from game.noise import heard, kinds, landing, rolling, wall_between
@@ -83,14 +84,14 @@ for path in sorted(Path("configs/maps").glob("*.json")):
         x, y, z = arena.red_base if n % 2 else arena.blue_base
         eye = (x + rng.uniform(-3, 3), y + rng.uniform(-3, 3), z + rng.uniform(1.2, 9))
         yaw, pitch, spread = rng.uniform(-math.pi, math.pi), rng.uniform(-1.2, 0.8), rng.uniform(0, 5)
-        chance = shot_chance(n, n * 37)
+        chance = shot_chance(n, n * 37, n % 9)
         direction = shot_direction(yaw, pitch, spread, chance)
         places = {}
         for k in range(4):
             far = rng.uniform(1, 12)
             places[k] = tuple(e + far * d + rng.uniform(-0.6, 0.6) for e, d in zip(eye, direction))
         end, who, hit = trace(solid, arena.cube_size, eye, direction, 200.0, places.items(), 0.4, 1.8)
-        shots.append({"arena": path.stem, "pid": n, "number": n * 37, "eye": eye, "yaw": yaw, "pitch": pitch, "spread": spread,
+        shots.append({"arena": path.stem, "pid": n, "number": n * 37, "pellet": n % 9, "eye": eye, "yaw": yaw, "pitch": pitch, "spread": spread,
                       "chance": chance, "direction": direction, "places": places, "end": end, "who": who, "hit": hit})
 
 
@@ -123,7 +124,7 @@ def listen(rng, solid, points):
                 end, _, hit = trace(solid, 1.0, start, shot_direction(rng.uniform(-3, 3), rng.uniform(-0.3, 0.3), 0.0, (0.0, 0.0)), 200.0, (), 0.4, 1.8)
                 if rng.random() < 0.3:
                     end, hit = (robots[0]["x"], robots[0]["y"] - 0.4, robots[0]["z"]), True
-                beams.append(dict(zip(("sx", "sy", "sz", "ex", "ey", "ez"), (*start, *end)), t=now - 0.01 * rng.random(), owner=p["pid"], team=p["team"], hit=hit))
+                beams.append(dict(zip(("sx", "sy", "sz", "ex", "ey", "ez"), (*start, *end)), t=now - 0.01 * rng.random(), owner=p["pid"], team=p["team"], hit=hit, kind=rng.choice(BLASTERS), pellet=rng.choice((0, 0, 1))))
         beams = [b for b in beams if now - b["t"] < 0.12]
         effects = [{"kind": rng.choice(("launch", "portal", "unknown")), "x": rng.uniform(-9, 9), "y": 1.0, "z": 0.0}] if rng.random() < 0.05 else []
         if effects and rng.random() < 0.5:
@@ -195,8 +196,8 @@ save("runs", {"every": EVERY, "gameplay": GAMEPLAY, "runs": runs})
 save("shots", shots)
 names = ["Player", "BotR1", "BotB5", "Zoë", "某人", "🤖", ""] + [f"n{i}" for i in range(40)]
 save("hats", {name: "-".join(choose_hat(name, {})) for name in names})
-moving = ((0.0, 0.0, False, 0.0), (0.5, 0.25, False, 1.0), (1.0, 1.0, True, 0.4))
-save("spread", [[*how, spread_degrees(GAMEPLAY, *how)] for how in moving])
+moving = ((0.0, True, 0.0), (3.5, True, 1.0), (7.0, True, 0.4), (1.0, False, 0.0), (12.0, True, 0.0))
+save("spread", [[blaster, *how, spread_degrees(rules_for(GAMEPLAY, blaster), *how)] for how in moving for blaster in BLASTERS])
 
 try:
     from gltf import load_model

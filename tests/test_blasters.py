@@ -227,5 +227,13 @@ def test_every_arena_has_an_open_way_and_a_tight_one(name):
     nav.limit_to(m.places())
     views = np.array([v for cell, v in zip(nav._ids, nav._views()) if cell in nav.reachable])
     assert np.mean(views < 5.0) > 0.03  # metres that one sees around, in the alleys
-    for x, way in ((-31.5, -1), (-31.5, 1), (31.5, -1), (31.5, 1)):  # and one sees all along the avenues
-        assert open_between(nav.solid, nav.cube, (x, 6.0 * way, 1.5), (x, 44.0 * way, 1.5))
+    for x, way in ((-31.5, -1), (-31.5, 1), (31.5, -1), (31.5, 1)):  # and one sees far along the avenues
+        assert open_between(nav.solid, nav.cube, (x, 6.0 * way, 1.5), (x, 30.0 * way, 1.5))
+
+
+# ---------- For training ----------
+def test_matches_count_who_had_what_and_which_blaster_won():
+    result = Match(Setup("longreach", "Vulture", "Shade", seed=4, seconds=60.0, per_team=5, to_win=9, pauses=False)).run()
+    begun = [sum(has.values()) for has in result.arms]
+    assert begun[0] == begun[1] >= 5 and begun[0] % 5 == 0
+    assert 0 < sum(result.duels.values()) <= sum(result.tags) and all(set(d.split(">")) <= set(BLASTERS) for d in result.duels)

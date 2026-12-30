@@ -81,25 +81,28 @@ def test_a_shooter_can_work_out_its_own_shots(make_server, run_ticks, clock, pla
     pid = server.add_player("A")
     place(server, pid, -30.0, 10.0)
     rules, dice = server.cfg["gameplay"], random.Random(2)
-    recoil, number, last, expected, beams = 0.0, 0, -1.0, [], []
+    recoil, number, last, expected, beams, fired = 0.0, 0, -1.0, [], [], []
 
     def frame():
         nonlocal recoil, number, last
+        if fired:  # by now the server has done the move that came with the shot
+            me = server.gs.players[pid]
+            *aim, before = fired.pop()
+            spread = shooting.spread_degrees(rules, math.hypot(me.vx, me.vy), me.on_ground, before)
+            expected.append(shooting.shot_direction(*aim, spread, shooting.shot_chance(pid, len(expected))))
         beams.extend(b for b in server.combat_system.beam_events if b not in beams)
         recoil = shooting.recoil_after_time(rules, recoil, 1 / 60)
         if clock.t - last < 0.1 or (number // 8) % 2 and clock.t - last < 0.4:
             return
         last = clock.t
         yaw, pitch, forward = dice.uniform(-180, 180), dice.uniform(-20, 5), dice.choice((0.0, 1.0))
-        me = server.gs.players[pid]
-        spread = shooting.spread_degrees(rules, math.hypot(me.vx, me.vy), me.on_ground, recoil)
-        chance = shooting.shot_chance(pid, number)
-        expected.append(shooting.shot_direction(math.radians(yaw), math.radians(pitch), spread, chance))
+        fired.append((math.radians(yaw), math.radians(pitch), recoil))
         server.apply_client_input(pid, {"yaw": yaw, "pitch": pitch, "mz": forward, "fire": True, "shot": number})
         recoil = shooting.recoil_after_shot(rules, recoil)
         number += 1
 
     run_ticks(server, 10.0, frame)
+    frame()
     run_ticks(server, 0.1, lambda: beams.extend(b for b in server.combat_system.beam_events if b not in beams))
     assert number > 40 and len(beams) == number
     for beam, direction in zip(beams, expected):

@@ -14,15 +14,17 @@ class PlayerState(
     /** Only for how much noise they make. */
     val crouching: Boolean = false,
     /** How many more hits they can take, and how many at first. Older servers do not say: one is enough there. */
-    val health: Int = 1, val mostHealth: Int = 1,
+    val health: Double = 1.0, val mostHealth: Int = 1,
     /** How many of their shots have hit someone, or null if the server does not say. */
     val landed: Int? = null,
+    val blaster: Blaster = Blaster.PULSE,
 )
 
 /** [key] tells the flags apart. [backIn] is how many seconds a flag stays away, or 0. */
 class FlagState(val key: Int, val atBase: Boolean, val carriedBy: Int?, val at: Vec, val backIn: Double)
 
-class Beam(val time: Double, val team: Int, val owner: Int?, val from: Vec, val to: Vec, val hit: Boolean)
+/** One shot, or one [pellet] of it. The first is number 0, and makes the noise for all. */
+class Beam(val time: Double, val team: Int, val owner: Int?, val from: Vec, val to: Vec, val hit: Boolean, val blaster: Blaster, val pellet: Int)
 class Grenade(val id: Int, val team: Int, val at: Vec)
 /** A grenade that went off. Each is in many updates, so that none is missed; older servers send it once, without an id. */
 data class Explosion(val id: Int?, val at: Vec)
@@ -97,6 +99,7 @@ class Snapshot(
                 Beam(
                     it.num("t"), it.int("team", -1), it.intOrNull("owner"),
                     Vec(it.num("sx"), it.num("sy"), it.num("sz")), Vec(it.num("ex"), it.num("ey"), it.num("ez")), it.bool("hit", true),
+                    Blaster.of(it["kind"] as? String), it.int("pellet"),
                 )
             },
             tags = m["killfeed"].asList().map { it.asMap() }.map {
@@ -130,7 +133,8 @@ class Snapshot(
                 ping = m.int("ping"), hat = hat["type"] as? String, hatSkin = hat["skin"] as? String,
                 grenades = m.intOrNull("grenades"), grenadeIn = m.num("grenade_in"),
                 crouching = m.bool("crouching"),
-                health = m.int("hp", 1), mostHealth = m.int("max_hp", 1), landed = m.intOrNull("landed"),
+                health = m.num("hp", 1.0), mostHealth = m.int("max_hp", 1), landed = m.intOrNull("landed"),
+                blaster = Blaster.of(m["blaster"] as? String),
             )
         }
 

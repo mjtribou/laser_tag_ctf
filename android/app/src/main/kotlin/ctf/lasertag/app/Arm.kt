@@ -35,7 +35,10 @@ class Arm(private val robot: Model) {
 
     /** How much the last shot still lights it up. */
     val glare: Float get() = (max(0.0, shine) / LIGHT_TIME).let { (it * it).toFloat() }
-    val muzzle: Vec get() = Mat4.place(places[blaster])
+    /** Where the blaster goes, and how far in front of that the shots come out. */
+    val tip: FloatArray get() = places[blaster]
+    var ahead = Vec.ZERO
+    val muzzle: Vec get() = Mat4.apply(tip, ahead)
 
     fun update(dtIn: Double, eye: Vec, yaw: Double, pitch: Double, velocity: Vec) {
         val dt = dtIn.coerceIn(1e-4, 0.1)

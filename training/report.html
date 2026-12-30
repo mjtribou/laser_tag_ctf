@@ -147,6 +147,10 @@ function draw() {
   if (latest.length) card('Arena by arena', 'Matches won against the scripted commanders, in %.',
     heat(latest, arenas, (a, b) => { const s = D.arenas[a]?.[b]; return s && {text:Math.round(100 * s[0]), value:s[0], tip:`${pct(s[0])}\n${a} on ${b}\n${s[1]} matches`}; }, split));
   part('How everyone plays', 'In %, over the same matches. Darker is more.', heat(shown, Object.keys(ABOUT).filter(h => shown.some(n => D.habits[n]?.[h])), (a, h) => { const v = D.habits[a]?.[h]; return v != null && {text:Math.round(100 * v), value:v, tip:`${pct(v)}\n${a}: ${ABOUT[h]}`}; }, v => `color-mix(in srgb, rgb(var(--high)) ${Math.round(v * 60)}%, var(--card))`));
+  const kinds = Object.keys(D.duels ?? {});
+  if (kinds.length) part('Blasters', 'Which ones robots begin a round with, and how fights between two of them end. All in %.', small(
+    ['Who picks what', 'Of the robots of each commander.', heat(shown.filter(n => D.arms[n]), kinds, (a, b) => { const v = D.arms[a]?.[b]; return v != null && {text:Math.round(100 * v), value:v, tip:`${pct(v)}\n${a}: ${b}`}; }, v => `color-mix(in srgb, rgb(var(--high)) ${Math.round(v * 60)}%, var(--card))`)],
+    ['What beats what', 'How often each row puts out each column rather than the other way round.', heat(kinds, kinds, (a, b) => { const s = D.duels[a]?.[b]; return s && {text:Math.round(100 * s[0]), value:s[0], tip:`${pct(s[0])}\n${a} against ${b}\n${s[1].toLocaleString()} fights`}; }, split)]));
   before(D.agents?.duel, 'fights'); before(D.agents?.fighter, 'where to look');
   const line = key => learners().map(n => [n, smooth(of(n, key))]);
   part('Under the hood', 'For whoever looks after the training.', small(

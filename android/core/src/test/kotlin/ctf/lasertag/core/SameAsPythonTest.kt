@@ -69,7 +69,7 @@ class SameAsPythonTest {
     @Test fun shotsGoTheSameWay() {
         var hits = 0
         for (s in load("shots").asList().map { it.asMap() }) {
-            val chance = Shooting.chance(s.int("pid"), s.int("number"))
+            val chance = Shooting.chance(s.int("pid"), s.int("number"), s.int("pellet"))
             assertEquals(numbers(s["chance"]), listOf(chance.first, chance.second))
             val direction = Shooting.direction(s.num("yaw"), s.num("pitch"), s.num("spread"), chance)
             val want = s["direction"].asPoint()!!
@@ -87,7 +87,7 @@ class SameAsPythonTest {
     @Test fun spreadIsTheSame() {
         val rules = Rules(load("runs").asMap()["gameplay"].asMap())
         for (row in load("spread").asList().map { it.asList() })
-            assertEquals(row[4] as Double, Shooting.spreadDegrees(rules, row[0] as Double, row[1] as Double, row[2] as Boolean, row[3] as Double), 1e-12)
+            assertEquals(row[4] as Double, Shooting.spreadDegrees(rules.of(Blaster.of(row[0] as String)), row[1] as Double, row[2] as Boolean, row[3] as Double), 1e-12)
     }
 
     @Test fun everyoneWearsTheSameHat() {

@@ -2,6 +2,7 @@ package ctf.lasertag.app
 
 import android.content.Context
 import android.os.Build
+import ctf.lasertag.core.Blaster
 import ctf.lasertag.core.Notes
 import ctf.lasertag.core.UsualServer
 import java.io.File
@@ -62,6 +63,9 @@ class Settings(context: Context) {
         set(v) { field = v; kept.edit().putBoolean("show_fire", v).apply() }
     @Volatile var leftFire = kept.getBoolean("left_fire", true)
         set(v) { field = v; kept.edit().putBoolean("left_fire", v).apply() }
+    /** The blaster you chose last. */
+    @Volatile var blaster = Blaster.of(kept.getString("blaster", null))
+        set(v) { field = v; kept.edit().putString("blaster", v.key).apply() }
     @Volatile var vibrate = kept.getBoolean("vibrate", true)
         set(v) { field = v; kept.edit().putBoolean("vibrate", v).apply() }
     @Volatile var showRate = kept.getBoolean("show_rate", false)

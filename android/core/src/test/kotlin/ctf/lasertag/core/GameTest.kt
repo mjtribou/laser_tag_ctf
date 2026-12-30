@@ -54,6 +54,19 @@ class GameTest {
         assertEquals(listOf("DRAW", "Time ran out   2 : 2") to null, Words.banner(over, 2))
     }
 
+    @Test fun blasters() {
+        val rules = Rules(Json.parseObject("""{"rapid_fire_rate_hz": 5, "run_speed": 7, "blasters": {"pulse": {}, "scatter": {"rapid_fire_rate_hz": 1.4, "pellets": 8}, "cannon": {}}}"""))
+        assertEquals(listOf(5.0, 1.4, 5.0), Blaster.entries.map { rules.of(it).fireRate })
+        assertEquals(listOf(1, 8, 1), Blaster.entries.map { rules.of(it).pellets })
+        assertTrue(rules.severalBlasters)
+        assertFalse("an older server", Rules(emptyMap()).severalBlasters)
+        val s = snapshot(1.0, """{"pid": 1, "blaster": "longshot", "hp": 1.5, "max_hp": 3}, {"pid": 2, "blaster": "cannon"}, {"pid": 3}""",
+            """, "beams": [{"t": 1, "kind": "scatter", "pellet": 0}, {"t": 1, "kind": "scatter", "pellet": 1}, {"t": 0.9}]""")
+        assertEquals(listOf(Blaster.LONGSHOT, Blaster.PULSE, Blaster.PULSE), s.players.map { it.blaster })
+        assertEquals(listOf(1.5, 1.0, 1.0), s.players.map { it.health })
+        assertEquals(listOf(Blaster.SCATTER to 0, Blaster.SCATTER to 1, Blaster.PULSE to 0), s.beams.map { it.blaster to it.pellet })
+    }
+
     @Test fun grenades() {
         val news = NewExplosions()
         fun heard(list: String) = news.of(snapshot(1.0, "", """, "explosions": $list""").explosions).size
