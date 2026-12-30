@@ -7,11 +7,10 @@ import numpy as np
 import torch
 from torch import nn
 
-from game.duel import FOES, IN_VIEW, LAYERS, MOST, SAME, WHOM, Fight, Move, Trigger, mirrored
+from game.duel import IN_VIEW, LAYERS, SAME, WHOM, Fight, Move, Trigger, mirrored
 
-from .fighter_net import MATES, FighterNet
+from .fighter_net import FighterNet
 
-SIZES = {"mates": MATES, "foes": FOES, "moves": MOST}
 USUALLY = 3.0  # how strongly a new one leans towards what the plain rules say
 GOES_ON = 3.0  # and towards what it is doing already, as nothing comes of a move that ends at once
 

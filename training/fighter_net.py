@@ -8,10 +8,8 @@ import numpy as np
 import torch
 from torch import nn
 
-from game.fighter import FOES, LAYERS, MOST, Look, Pace, Scene, mirrored
+from game.fighter import LAYERS, Look, Pace, Scene, mirrored
 
-MATES = 7  # room for
-SIZES = {"mates": MATES, "foes": FOES, "options": MOST}
 USUALLY = 4.0  # how strongly a new one leans towards what the plain rules say: it does so 85% of the time
 
 
