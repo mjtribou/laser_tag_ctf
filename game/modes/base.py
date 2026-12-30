@@ -215,6 +215,7 @@ class GameMode:
 
         from game.bot_ai import AStarBotBrain
         from game.bot_skill import roll
+        from game.fighter import Judgement
 
         team = player.team
         base_pos = self.server.mapdata.red_base if team == TEAM_RED else self.server.mapdata.blue_base
@@ -230,7 +231,7 @@ class GameMode:
         if target_acquire_range < engagement_range:
             target_acquire_range = engagement_range
 
-        return AStarBotBrain(
+        brain = AStarBotBrain(
             team,
             base_pos,
             enemy_base,
@@ -244,6 +245,9 @@ class GameMode:
             skill=roll(self._skill_settings(bot_cfg, team)),
             gameplay=self.server.cfg.get("gameplay", {}) if bot_cfg.get("grenades", True) else None,
         )
+        fighter = self.server.fighters[team]
+        brain.judgement = Judgement(fighter) if fighter is not None else None
+        return brain
 
     @staticmethod
     def _skill_settings(bot_cfg: Dict[str, Any], team: int) -> Optional[Dict[str, Any]]:
@@ -293,6 +297,8 @@ class GameMode:
         mover = getattr(self.server.bot_brains.get(pid), "mover", None)
         if mover is not None:
             mover.new_life()
+            if self.server.bot_brains[pid].judgement is not None:
+                self.server.bot_brains[pid].judgement.forget()
             if self.server.bot_brains[pid].hands is not None:
                 self.server.bot_brains[pid].hands.drop_it()
 

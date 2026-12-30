@@ -118,7 +118,7 @@ class Helper:
 
 
 def _files(game: Any) -> List[str]:
-    return [p.file for p in (game.red, game.blue) if p.file] if isinstance(game, Game) else []
+    return [f for f in (game.red.file, game.blue.file, *game.fighters) if f] if isinstance(game, Game) else []
 
 
 class Crew:
@@ -341,7 +341,8 @@ def _help(line, folder: Path, workers: int, minutes: float, name: str) -> None:
             else:
                 key, task, game = more
                 if _files(game):
-                    game = replace(game, **{side: replace(p, file=files.get(p.file, "")) for side, p in (("red", game.red), ("blue", game.blue))})
+                    game = replace(game, **{side: replace(p, file=files.get(p.file, "")) for side, p in (("red", game.red), ("blue", game.blue))},
+                                   fighters=tuple(files.get(f, "") for f in game.fighters))
                 pool.give(key, task, game)
     except (EOFError, OSError):
         print("The crew has stopped", flush=True)

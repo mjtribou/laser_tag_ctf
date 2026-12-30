@@ -300,3 +300,28 @@ def test_a_league_for_rounds(tmp_path):
     assert all(load(x.file)[1]["version"] == 2 for x in again.state.learners)
     scripted = {p.name for g in crew.games for p in (g.red, g.blue) if not p.file}
     assert scripted <= set(POINT_PERSONALITIES)
+
+
+def test_robots_learn_where_to_look_alongside(tmp_path):
+    from game.fighter import load
+    from training.crew import _files
+
+    league = League(tmp_path / "run", Plan(matches=6, fighters=1.0), Recipe(rounds=1, size=64), seed=1, kind="rounds")
+    league.begin(None)
+    crew = HereAndNow(8.0, "crossroads")
+    league.round(crew)
+    league.round(crew)  # and learn from the first
+    assert league.state.fighter_updates == 1 and league.state.fighter.endswith("fighter-0001.npz")
+    log = [json.loads(line) for line in (league.folder / "fighter.jsonl").read_text().splitlines()]
+    assert len(log) == 1 and log[0]["choices"] > 100 and log[0]["looks"]["usual"] > 0.7
+    used = [g.fighters for g in crew.games]
+    assert all(any(f) for f in used) and {all(f) for f in used} == {True, False}
+    assert all(set(filter(None, g.fighters)) <= set(_files(g)) for g in crew.games)  # helpers need them
+    entry = next(e for e in journal.read(league.folder / "matches.jsonl") if "fighters" in e)
+    assert journal.game_of(entry).fighters == tuple(entry["fighters"])
+
+    before, league.lessons = league.fighter.weights(), None
+    league.save()
+    again = League(league.folder, league.plan, league.recipe, seed=1)
+    assert all((again.fighter.weights()[k] == v).all() for k, v in before.items()) and set(load(again.state.fighter)) == set(before)
+    assert League(league.folder, Plan(matches=6), league.recipe, seed=1).draw()[0].fighters == ("", "")

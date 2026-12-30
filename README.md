@@ -142,6 +142,8 @@ Every bot has its own wits (how soon it reacts), aim and eyes (how wide it sees)
 
 Bots hear, too (`game/hearing.py`, by the same rules as the sounds that players hear in `game/noise.py`): motors, shots, landings and so on, muffled by walls and drowned by their own motor. They only learn roughly where it came from, and turn that way if they see nobody. A running robot is heard up to 29 m away, a walking one hardly at all. `"hearing": false` under `server.bot` makes them deaf.
 
+Where a robot looks while it has nobody in view, and whether it walks, can be learned as well (`game/fighter.py`). One agent for all of them picks from a short list a few times a second: what the plain rules say, the way ahead, where enemies were seen or heard, corners that someone may come round, and so on. It learns in the same matches as the commanders, with `--fighters 0.5` for `training.league` in half of them, and `fighter.jsonl` in the folder of the run says how teams that have it do against teams that do not. `"fighters": {"red": "learned", "blue": "learned"}` under `bot` in the settings puts one from `configs/fighters` to use.
+
 ### Training commanders
 Commanders can also be learned. Training needs PyTorch; the game itself does not. Everything goes to `training/runs/`.
 

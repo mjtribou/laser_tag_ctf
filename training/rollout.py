@@ -12,8 +12,10 @@ from game.commander.point_features import POINTS
 from game.commander.policy import PolicyCommander, command, layout_of, load
 from game.commander.spot_features import SpotView
 from game.constants import TEAM_BLUE, TEAM_RED
+from game.fighter import load as load_fighter
 
 from .drills import Watcher
+from .fights import Record
 from .maps import pack_maps
 from .match import Match, Result, Setup
 from .plan import KINDS
@@ -70,6 +72,7 @@ class Game:
     red: Player
     blue: Player
     keep: Tuple[int, ...] = ()  # teams whose decisions to record
+    fighters: Tuple[str, str] = ("", "")  # files with what red's and blue's robots have learned about looking around; all of it is recorded
 
 
 @dataclass
@@ -80,6 +83,7 @@ class Played:
     decisions: Dict[int, int]
     traces: Dict[int, Trace]
     moments: List[Dict[str, Any]] = field(default_factory=list)  # to begin drills from
+    fights: List[Dict[str, np.ndarray]] = field(default_factory=list)  # what robots chose to look at, see training.fights
 
 
 _LOADED: Dict[str, Any] = {}
@@ -94,10 +98,17 @@ def _network(file: str):
     return _LOADED[file]
 
 
+def _fighter(file: str):
+    if file not in _LOADED:
+        _LOADED[file] = load_fighter(file)
+    return _LOADED[file]
+
+
 def as_setup(game: Game) -> Setup:
     """Return the match to play, with its commanders ready. The same game always gives the same match."""
     seed, rounds = game.setup.seed, game.setup.arena in KINDS["rounds"].arenas
-    return replace(game.setup, red=game.red.commander(2 * seed, rounds), blue=game.blue.commander(2 * seed + 1, rounds))
+    fighters = {side: _fighter(file) for side, file in zip(("red", "blue"), game.fighters) if file}
+    return replace(game.setup, red=game.red.commander(2 * seed, rounds), blue=game.blue.commander(2 * seed + 1, rounds), fighters=fighters or None)
 
 
 def play(game: Game) -> Played:
@@ -136,7 +147,10 @@ def play(game: Game) -> Played:
 
     desk.watchers.append(note)
     watcher = Watcher(match) if kind == "rounds" and not game.setup.drill else None
-    result = match.run(watcher.look if watcher else None)
+    fighting = [team for team, file in zip(SIDES, game.fighters) if file]
+    record = Record(match, fighting) if fighting else None
+    lookers = [x.look for x in (watcher, record) if x]
+    result = match.run((lambda: [look() for look in lookers]) if lookers else None)
     for team, trace in traces.items():
         # How a round begins is not the doing of whoever gave the last orders of the one before.
         same = [a == b for a, b in zip(trace.rounds, trace.rounds[1:])]
@@ -147,7 +161,8 @@ def play(game: Game) -> Played:
         trace.style = np.array([style.reward(h, span) if style else 0.0 for h, span in zip(styled[team], spans)], np.float32)
     means = {t: {h: round(float(np.mean([s[h] for s in styled[t]])), 3) if styled[t] else 0.0 for h in HABITS} for t in SIDES}
     result.seconds = round(result.seconds, 2)
-    return Played(game, result, means, {t: len(stood[t]) for t in SIDES}, traces, watcher.moments if watcher else [])
+    return Played(game, result, means, {t: len(stood[t]) for t in SIDES}, traces, watcher.moments if watcher else [],
+                  [record.pack(team, np.random.default_rng(game.setup.seed)) for team in fighting])
 
 
 def _record(commander, trace: Trace) -> None:
