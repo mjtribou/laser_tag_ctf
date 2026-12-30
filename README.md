@@ -47,7 +47,7 @@ python client.py --spectator
 Additional preferences (FOV, HUD scale, audio, keybinds, etc.) can be set in `configs/client_settings.json`. If the game runs slowly, set `video.shadows` to `false` there. The client will remember the last server in `configs/client_state.json`.
 
 ## Controls (default)
-- `WASD` move, `Space` jump, `Shift` or `Ctrl` walk, which is quieter, `E` interact
+- `WASD` move, `Space` jump, `Shift` or `Ctrl` walk, which is nearly silent, `E` interact
 - `Mouse` to aim, `LMB` fire, hold for continuous shots
 - `Tab` toggles the scoreboard, `M` turns the sound off and on
 
@@ -114,7 +114,7 @@ Both take a `type` and a `skin`, and `any` leaves the choice to the game. Shapes
 The grenade's shape and paint come from `tools/make_grenade.py`. `render/grenades.py` gives it its light.
 
 ### Sounds
-You hear where things happen, best with headphones: to your left or right, in front or behind (duller), near or far, and behind a wall (much duller and quieter). Motors give away how fast someone moves. Running carries about 30 m, walking 15 m, and crouching next to nothing.
+You hear where things happen, best with headphones: to your left or right, in front or behind (duller), near or far, and behind a wall (much duller and quieter). Motors give away how fast someone moves. Running carries about 30 m, and walking next to nothing.
 
 There is music in the menu, between rounds and in the last ten seconds of one, but none while there is something to listen for.
 
@@ -140,7 +140,7 @@ Choose them with `server.bot.commanders` in `configs/defaults.json`: a name, `ra
 ### Bot skills
 Every bot has its own wits (how soon it reacts), aim and eyes (how wide it sees). `server.bot.skill` in `configs/defaults.json` sets the average `level` and the `spread`, from 0 to 1. Give the teams different ones with `"skill": {"red": {...}, "blue": {...}}`. Commanders know how good their own bots are, but not the enemy's.
 
-Bots hear, too (`game/hearing.py`, by the same rules as the sounds that players hear in `game/noise.py`): motors, shots, landings and so on, muffled by walls and drowned by their own motor. They only learn roughly where it came from, and turn that way if they see nobody. A running robot is heard up to 29 m away, a walking one 15 m. `"hearing": false` under `server.bot` makes them deaf.
+Bots hear, too (`game/hearing.py`, by the same rules as the sounds that players hear in `game/noise.py`): motors, shots, landings and so on, muffled by walls and drowned by their own motor. They only learn roughly where it came from, and turn that way if they see nobody. A running robot is heard up to 29 m away, a walking one hardly at all. `"hearing": false` under `server.bot` makes them deaf.
 
 ### Training commanders
 Commanders can also be learned. Training needs PyTorch; the game itself does not. Everything goes to `training/runs/`.

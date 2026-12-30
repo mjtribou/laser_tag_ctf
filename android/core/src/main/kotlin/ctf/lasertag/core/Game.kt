@@ -146,7 +146,7 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
         if (jump && moves.isEmpty() && predictor.active) controls.pressAgain()
 
         findMe(dt)
-        hearYourself()
+        hearYourself(walk)
         val state = view.after.player(pid) ?: newest.player(pid) ?: return
         if (newest.rounds != null) for (tap in taps) watching.next(now, state, view.after.players)
         watching.update(now, state, view.after.players, firing && newest.rounds != null)
@@ -248,10 +248,10 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
     }
 
     /** Your own noises come at once, and are left out when the server tells of them. */
-    private fun hearYourself() {
+    private fun hearYourself(quiet: Boolean) {
         val at = me
         if (at == null || !predictor.active) return ownNoises.stop()
-        for (n in ownNoises.move(at, predictor.velocity(), false)) {
+        for (n in ownNoises.move(at, predictor.velocity(), quiet)) {
             // Coming out of a portal, the other end is already far away.
             noises.add(if ((n.at!! - at).length() < 1.0) n.copy(pid = pid) else n)
             if (n.kind != "landing") finder.already(n.kind, n.at)

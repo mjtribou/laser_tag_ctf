@@ -36,7 +36,7 @@ class Hall:
 
 
 def _robot(pid, x, y=0.0, team=TEAM_BLUE, vx=0.0, vy=0.0, crouching=False):
-    return SimpleNamespace(pid=pid, team=team, x=x, y=y, z=FLOOR, vx=vx, vy=vy, alive=True, crouching=crouching, reload_end=0.0)
+    return SimpleNamespace(pid=pid, team=team, x=x, y=y, z=FLOOR, vx=vx, vy=vy, alive=True, crouching=crouching, walking=False, reload_end=0.0)
 
 
 def _heard(*robots, seconds=1.0, walls=()):
@@ -49,6 +49,21 @@ def test_who_runs_is_heard_and_who_creeps_is_not():
     assert _heard(me, _robot(2, 12.0, vy=2.5, crouching=True)) == set()
     assert _heard(me, _robot(2, 12.0)) == set()
     assert _heard(me, _robot(2, 45.0, vy=7.0)) == set()
+
+
+def test_walking_is_next_to_silent_in_the_real_rules(make_server, run_ticks, place):
+    from game.noise_finder import NoiseFinder
+
+    def loud(keys):
+        server = make_server()
+        pid = server.add_player("A")
+        place(server, pid, -60.0, 0.0, settle=0.3)
+        finder = NoiseFinder(server.nav.solid, server.nav.cube, (), 7.0)
+        server.inputs[pid] = {"yaw": 0.0, "mx": 1.0, **keys}
+        run_ticks(server, 0.6, lambda: finder.hear(server.build_snapshot()))
+        return finder.motors[pid][1]
+
+    assert loud({}) > 0.9 and loud({"walk": True}) < 0.04 and loud({"crouch": True}) < 0.04
 
 
 def test_robots_know_what_their_own_team_sounds_like():

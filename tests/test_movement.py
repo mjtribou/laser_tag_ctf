@@ -14,7 +14,7 @@ def mover(make_server, place):
 
 @pytest.mark.parametrize(
     "keys, speed",
-    [({}, 7.0), ({"walk": True}, 4.5), ({"crouch": True}, 4.5)],
+    [({}, 7.0), ({"walk": True}, 2.5), ({"crouch": True}, 2.5)],
 )
 def test_top_speeds(mover, run_ticks, keys, speed):
     server, pid, player = mover

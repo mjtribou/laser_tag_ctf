@@ -71,7 +71,7 @@ class Hearing:
         shots, effects, self._shots, self._effects = self._shots, self._effects, [], []
         noises = self._finder.hear({
             "time": now, "beams": shots, "effects": effects,
-            "players": [{"pid": p.pid, "x": p.x, "y": p.y, "z": p.z, "crouching": p.crouching, "reload": max(0.0, p.reload_end - now)} for p in players],
+            "players": [{"pid": p.pid, "x": p.x, "y": p.y, "z": p.z, "crouching": p.crouching or p.walking, "reload": max(0.0, p.reload_end - now)} for p in players],
             "grenades": [{"id": g.gid, "x": g.spot[0], "y": g.spot[1], "z": g.spot[2]} for g in server.thrown()],
         })
         made = [(whose, n) for n in noises if n.kind in GIVE_AWAY and (whose := self._whose(n, players)) is not None]

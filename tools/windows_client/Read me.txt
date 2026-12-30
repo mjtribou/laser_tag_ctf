@@ -14,7 +14,7 @@ When a match is over the game goes on to the next arena by itself. The window cl
 Keys
 Move: W A S D           Jump: Space          Fire: left mouse button
 Grenade: hold and let go of the right mouse button. The longer, the further.
-Walk, quietly: Shift    Scores: Tab          Sound off and on: M          Quit: Esc
+Walk silently: Shift    Scores: Tab          Sound off and on: M          Quit: Esc
 
 If something is wrong
 - No picture, or words about OpenGL: install the free Microsoft Store app

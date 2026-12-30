@@ -29,7 +29,7 @@ The menu lists the servers on your local network by themselves, with the arena a
 | Look | Drag anywhere on the right, also from a button | Right stick |
 | Fire | Tap anywhere, or hold one of the two fire buttons | Right trigger or R1 |
 | Jump | Arrows up | A |
-| Walk, which is quieter | Walk, once to walk and again to run | B |
+| Walk, which is nearly silent | Walk, once to walk and again to run | B |
 | Grenade | Hold to throw further | Left trigger or L1 |
 | Scoreboard | Top right | Y or Select |
 | Menu | Top left, or go back | Start |
@@ -45,7 +45,7 @@ If you leave the app for more than a few seconds it leaves the match, and joins 
 **Share log** in the menu passes on the app's notes about its connection and its pictures, for example to find out why you were pulled back. They do not say where the server is.
 
 ## Sound
-You hear where things happen, and headphones make that a lot clearer: with them each ear hears a sound as it would round a head. What is behind you is duller, and what is behind a wall much duller and quieter. The app finds out whether you wear any. If it guesses wrong, set **Made for** in the settings. Running gives you away from about 30 m, and crouching hardly at all.
+You hear where things happen, and headphones make that a lot clearer: with them each ear hears a sound as it would round a head. What is behind you is duller, and what is behind a wall much duller and quieter. The app finds out whether you wear any. If it guesses wrong, set **Made for** in the settings. Running gives you away from about 30 m, and walking hardly at all.
 
 **Effects** and **Music** have their own volumes, and **Sound** turns everything off. There is no music while there is something to listen for, and none at all if you were already playing your own.
 

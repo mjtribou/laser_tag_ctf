@@ -2623,7 +2623,7 @@ class GameApp(ShowBase):
         if self.match_sounds is not None:
             me = None
             if self.predictor is not None and self.predictor.active:
-                me = (self.predictor.position(), self.predictor.velocity(), self.role.wanted_movement()[3])
+                me = (self.predictor.position(), self.predictor.velocity(), self.role.wanted_movement()[4])
             places = {pid: tuple(node.getPos()) for pid, node in self.player_nodes.items()}
             ear = Ear(tuple(self.camera.getPos(self.render)), math.radians(self.yaw), math.radians(self.pitch))
             self.match_sounds.frame(dt, self.render_time, ear, places, me)
