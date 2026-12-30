@@ -73,6 +73,7 @@ class Game:
     blue: Player
     keep: Tuple[int, ...] = ()  # teams whose decisions to record
     fighters: Tuple[str, str] = ("", "")  # files with what red's and blue's robots have learned about looking around; all of it is recorded
+    sure: bool = False  # whether those robots always choose what they think best, which nobody can learn from
 
 
 @dataclass
@@ -108,7 +109,7 @@ def as_setup(game: Game) -> Setup:
     """Return the match to play, with its commanders ready. The same game always gives the same match."""
     seed, rounds = game.setup.seed, game.setup.arena in KINDS["rounds"].arenas
     fighters = {side: _fighter(file) for side, file in zip(("red", "blue"), game.fighters) if file}
-    return replace(game.setup, red=game.red.commander(2 * seed, rounds), blue=game.blue.commander(2 * seed + 1, rounds), fighters=fighters or None)
+    return replace(game.setup, red=game.red.commander(2 * seed, rounds), blue=game.blue.commander(2 * seed + 1, rounds), fighters={**fighters, "warmth": 0.0 if game.sure else 1.0} if fighters else None)
 
 
 def play(game: Game) -> Played:
