@@ -1,11 +1,10 @@
-"""What a robot's arm looks like with each blaster. The usual one is part of the robot itself."""
+"""What a robot's arm looks like with each blaster."""
 from __future__ import annotations
 
 from typing import Any, Sequence
 
 from panda3d.core import NodePath
 
-from game.blasters import USUAL
 from render.robot_skin import RobotSkin
 
 
@@ -15,11 +14,11 @@ class BlasterModels:
         self.skin = RobotSkin("models/textures/blasters")
 
     def fit(self, tip: NodePath, blaster: str, color: Sequence[float]) -> NodePath:
-        """Put a blaster on an arm in place of the one that it has. ``tip`` is the robot's Blaster node. Returns where shots come out."""
+        """Put a blaster on an arm in place of the last one. ``tip`` is the robot's Blaster node. Returns where shots come out."""
         for old in tip.findAllMatches("fitted"):
             old.removeNode()
         shape = self._models.find(f"**/{blaster}")
-        if blaster == USUAL or shape.isEmpty():
+        if shape.isEmpty():
             return tip
         fitted = tip.attachNewNode("fitted")
         shape.copyTo(fitted)

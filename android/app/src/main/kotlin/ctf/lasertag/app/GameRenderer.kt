@@ -61,7 +61,7 @@ class GameRenderer(
     private lateinit var flag: ModelShapes
     private lateinit var grenade: ModelShapes
     private lateinit var blasters: ModelShapes
-    private val muzzles = HashMap<Blaster, Vec>()  // where shots come out, from the end of the usual blaster
+    private val muzzles = HashMap<Blaster, Vec>()  // where shots come out, from the end of the arm
     private lateinit var arm: Arm
     private val flagSkin get() = skin("flag")
     private lateinit var cloth: List<Int>  // the strips of a flag
@@ -401,10 +401,10 @@ class GameRenderer(
         }
         val blasterSkin = skin("blasters"); val tip = robot.model.find("Blaster")
         fun hold(blaster: Blaster, place: FloatArray, wires: Boolean = false) {
-            val shape = blasters.model.find(blaster.key)  // the usual one is part of the robot
+            val shape = blasters.model.find(blaster.key)
             if (shape >= 0) blasters.draw(modelProgram, shape, Mat4.times(place, blasters.model.nodes[shape].local), wires)
         }
-        for (p in seen) if (p.state.blaster != Blaster.PULSE) {
+        for (p in seen) {
             wear(blasterSkin, color(p.state.team))
             hold(p.state.blaster, robots[p.state.pid]!![tip], wires = !p.state.alive)
         }

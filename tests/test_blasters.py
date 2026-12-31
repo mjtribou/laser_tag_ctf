@@ -240,6 +240,16 @@ def test_every_arena_has_an_open_way_and_a_tight_one(name):
             assert open_between(nav.solid, nav.cube, (x, 6.0 * way, 1.5), (x, 30.0 * way, 1.5))
 
 
+def test_each_blaster_has_a_look_of_its_own():
+    raw = (ROOT / "models" / "blasters.glb").read_bytes()
+    model = json.loads(raw[20:20 + int.from_bytes(raw[12:16], "little")])
+    nodes = {n["name"]: n for n in model["nodes"]}
+    assert set(nodes) == {*BLASTERS, *(f"{b}-muzzle" for b in BLASTERS)} and len({nodes[b]["mesh"] for b in BLASTERS}) == 3
+    for blaster in BLASTERS:  # shots come out at its front, which is where z is least in this format
+        front = min(model["accessors"][p["attributes"]["POSITION"]]["min"][2] for p in model["meshes"][nodes[blaster]["mesh"]]["primitives"])
+        assert abs(front - nodes[f"{blaster}-muzzle"]["translation"][2]) < 0.03
+
+
 # ---------- For training ----------
 def test_matches_count_who_had_what_and_which_blaster_won():
     result = Match(Setup("longreach", "Vulture", "Shade", seed=4, seconds=60.0, per_team=5, to_win=9, pauses=False)).run()
