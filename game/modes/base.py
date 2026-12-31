@@ -365,8 +365,8 @@ class GameMode:
 
         return False
 
-    def flag_return_seconds(self) -> Optional[float]:
-        """Return how long a dropped flag lies about before it goes home, or None if it stays."""
+    def flag_return_seconds(self) -> float:
+        """Return how long a dropped flag lies about before it goes home. 0 for not at all."""
 
         return float(self.server.cfg["server"]["flag_return_seconds"])
 

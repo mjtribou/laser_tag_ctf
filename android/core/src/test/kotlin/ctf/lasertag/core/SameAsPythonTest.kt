@@ -103,6 +103,21 @@ class SameAsPythonTest {
             paint.tintAt(row[0]).forEachIndexed { i, c -> assertEquals(row[i + 1], c.toDouble(), 1e-5) }
     }
 
+    @Test fun flagsWaveTheSame() {
+        var turned = 0.0; var banner = Banner()
+        for (row in load("banner").asList().map { numbers(it) }) {
+            if (row[0] != turned) { turned = row[0]; banner = Banner(turned) }
+            banner.update(row[1], row[2], row[3])
+            for ((want, have) in row.drop(4).zip(listOf(banner.heading) + banner.bends())) assertEquals(want, have, 1e-6)
+        }
+    }
+
+    @Test fun aFlagHasAllItsCloth() {
+        val flag = Model(game.resolve("models/flag.glb").readBytes())
+        val strips = List(Banner.STRIPS) { flag.find("Cloth$it") }
+        assertTrue(strips.all { it >= 0 } && strips.zipWithNext().all { (a, b) -> flag.nodes[b].parent == a })
+    }
+
     @Test fun theRobotBendsTheSame() {
         val model = Model(game.resolve("models/robot_textured.glb").readBytes())
         for (pose in load("robot").asMap()["poses"].asList().map { it.asMap() }) {

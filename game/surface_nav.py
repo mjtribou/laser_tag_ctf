@@ -121,6 +121,7 @@ class SurfaceNav:
                     todo.append(cell)
         self._reachable = seen
         self._prepare()
+        self._moves.clear()  # searches use the links made from them, and hardly anything else asks
         self._find_ways_home(homes)
 
     @property
@@ -335,10 +336,11 @@ class SurfaceNav:
 
     def _find_ways_home(self, homes: Iterable[Cell]) -> None:
         """Search backwards from each base, once, to know the best move from every place."""
-        into: List[List[Tuple[int, float, str]]] = [[] for _ in self._ids]
+        into: List[List[Tuple[int, float, Tuple[int, str]]]] = [[] for _ in self._ids]
+        moves: Dict[Tuple[int, str], Tuple[int, str]] = {}  # each only once, as all the ways home are made of the same ones
         for here, links in enumerate(self._links):
             for after, cost, kind in links:
-                into[after].append((here, cost, kind))
+                into[after].append((here, cost, moves.setdefault((after, kind), (after, kind))))
         for home in homes:
             for wishes, dearer in self._costs.items():
                 best = [math.inf] * len(into)
@@ -350,11 +352,11 @@ class SurfaceNav:
                     left, here = heapq.heappop(queue)
                     if left > best[here]:
                         continue
-                    for before, cost, kind in into[here]:
+                    for before, cost, move in into[here]:
                         total = left + cost * dearer[before]
                         if total < best[before]:
                             best[before] = total
-                            onward[before] = (here, kind)
+                            onward[before] = move
                             heapq.heappush(queue, (total, before))
                 self._ways_home[(home, *wishes)] = onward
 

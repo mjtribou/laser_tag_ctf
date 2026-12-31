@@ -82,7 +82,7 @@ drawn, decided = [], {}
 draw = app.tracers.fire
 
 
-def note(team, start, end, hit, age=0.0):
+def note(team, start, end, hit, age=0.0, blaster=None):
     muzzle = app.blaster_view.muzzle(app.render)
     out.setdefault("drawn_before_server_knew", me()["shots"] == shots)
     drawn.append((tuple(end), (muzzle - Point3(*start)).length()))

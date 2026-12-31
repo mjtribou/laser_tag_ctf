@@ -3,6 +3,11 @@
 Both teams share them, so the arena is a mirror image. Each commander sees it as
 if its own base were on the left: x runs from our side to theirs, and y from
 point B in the south (low) to point A in the north (high).
+
+In most, there is a flag at each end. In some there is one beside each base
+instead. Then a robot told to get a flag gets the nearest, the end in its order
+is only where to bring it, and the places named after flags are where those
+would be otherwise.
 """
 from __future__ import annotations
 
@@ -67,6 +72,7 @@ class Route(IntEnum):
 
 
 FRONT, SIDE, BACK = 0.35, 11.0, 8.0  # share of the way to the middle, metres to a side, metres behind
+WAY_OUT = 0.35  # share of the way from the middle to a point, where flags usually are
 FAR = 16.0  # metres
 STRETCH = 20  # steps of 2 m before a flag or a point to keep an eye on
 LOOK_AT = 1.2  # metres above the floor, where most of a robot is
@@ -91,6 +97,8 @@ class PointGround:
         self.nav, self.path, self.name = nav, nav.path, name
         self.base = tuple(float(v) for v in mapdata.red_base)
         self.flags, self.points = ([tuple(float(v) for v in p) for p in places] for places in (mapdata.flag_stands, mapdata.capture_points))
+        self.flags_at_home = mapdata.flags_at_home
+        self._posts = [(0.0, p[1] * WAY_OUT, p[2]) for p in self.points] if self.flags_at_home else self.flags
         self.length = 2.0 * abs(self.base[0])  # from base to base
         self.half_width = 0.5 * abs(self.points[End.A][1] - self.points[End.B][1])
         cover = [tuple(p) for p in cover]
@@ -104,8 +112,9 @@ class PointGround:
         theirs = (-self.base[0], *self.base[1:])
         ways = {}
         for end in End:
-            ways["FLAG", end] = self._ways(theirs, self.flags[end])
-            ways["POINT", end] = self._ways(self.flags[end.other], self.points[end])  # the direct one is past the flag at this end
+            ways["FLAG", end] = self._ways(theirs, self._on_floor(self._posts[end]))
+            # The direct one is past the flag at this end.
+            ways["POINT", end] = self._ways(self.flags[1] if self.flags_at_home else self.flags[end.other], self.points[end])
         self._ways_in = [[p for p, _ in self._outlooks(self.points[end], ways["POINT", end])] for end in End]
         self._holding = [self._sheltered(self.points[end]) for end in End]
         for place, (x, y) in self._targets().items():
@@ -123,6 +132,10 @@ class PointGround:
             self._worth.append(worth)
             self._watch.append([self._outlooks(p, worth) for p in spots])
             self._centres.append((x, y, spots[0][2]))
+
+    def _on_floor(self, p: Point) -> Point:
+        cell = self.nav.nearest(p, reach=20) if self.flags_at_home else None
+        return self.nav.point(cell) if cell is not None else p
 
     def _ways(self, start: Point, goal: Point) -> List[List[Point]]:
         """Return the last stretch of each way to somewhere, in steps, from the goal back."""
@@ -199,7 +212,10 @@ class PointGround:
         return min(on, key=lambda p: (*seen(p), p)) if on else point
 
     def traits(self, end: End) -> Tuple[float, float, float, float]:
-        """Return what sets a capture point apart: how far it is from a base, its flag and the other flag, and how open it is."""
+        """Return what sets a capture point apart: how far it is from a base, its flag and the other flag, and how open it is.
+
+        Where the flags belong to the bases, that is our flag and theirs.
+        """
         if end not in self._traits:
             def way(a: Point, b: Point) -> float:
                 return self.nav.route_length(a, self.nav.route(a, b)) / self.length
@@ -207,7 +223,8 @@ class PointGround:
             x, y, z = self._holding[end]
             near = [p for p in self._all if math.dist(p[:2], (x, y)) < 25.0]
             seen = sum(open_between(self.nav.solid, self.nav.cube, (p[0], p[1], p[2] + 1.5), (x, y, z + 0.9)) for p in near)
-            traits = (way(self.base, self.points[end]), way(self.flags[end], self.points[end]), way(self.flags[end.other], self.points[end]), seen / max(1, len(near)))
+            one, other = self.flags if self.flags_at_home else (self.flags[end], self.flags[end.other])
+            traits = (way(self.base, self.points[end]), way(one, self.points[end]), way(other, self.points[end]), seen / max(1, len(near)))
             self._traits = {**self._traits, end: traits}  # a new one, as copies share the old
         return self._traits[end]
 
@@ -245,7 +262,7 @@ class PointGround:
         out = {Place["OUR_BASE"]: (bx, by), Place["OUR_STREET"]: (0.5 * bx, by), Place["CENTRE"]: (0.0, by),
                Place["THEIR_STREET"]: (-0.5 * bx, by), Place["THEIR_BASE"]: (-bx, by)}
         for end in End:
-            (fx, fy, _), (px, py, _) = self.flags[end], self.points[end]
+            (fx, fy, _), (px, py, _) = self._posts[end], self.points[end]
             up = 1.0 if py >= by else -1.0
             wx, wy = half_way(self.points[end], self.side(TEAM_RED))
             for name, spot in (

@@ -91,6 +91,7 @@ def test_falling_counts_as_out_and_returns_the_flag(arena, run_ticks):
 
 def test_dropped_flag_settles_on_the_floor_below(arena):
     server = arena()
+    server.cfg["server"]["flag_return_seconds"] = 5
     flag = server.gs.flags[TEAM_NEUTRAL]
     server._drop_flag(TEAM_NEUTRAL, 1.0, 1.0, 6.5)
     assert flag.z == 4.0

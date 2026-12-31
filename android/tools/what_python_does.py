@@ -25,6 +25,7 @@ from game.noise_finder import NoiseFinder, OwnNoises
 from game.player_movement import PlayerMover
 from game.prediction import Move, MoverState, carry_out
 from game.shooting import shot_chance, shot_direction, spread_degrees, trace
+from render.flag import Wave
 
 GAMEPLAY = json.loads(Path("configs/defaults.json").read_text())["gameplay"]
 EVERY = 5  # moves between the places written down
@@ -198,6 +199,16 @@ names = ["Player", "BotR1", "BotB5", "Zoë", "某人", "🤖", ""] + [f"n{i}" fo
 save("hats", {name: "-".join(choose_hat(name, {})) for name in names})
 moving = ((0.0, True, 0.0), (3.5, True, 1.0), (7.0, True, 0.4), (1.0, False, 0.0), (12.0, True, 0.0))
 save("spread", [[blaster, *how, spread_degrees(rules_for(GAMEPLAY, blaster), *how)] for how in moving for blaster in BLASTERS])
+
+waves = []
+for turned in (25.0, 155.0):
+    wave = Wave(turned)
+    for i in range(300):
+        dt, going = rng.choice((0.008, 0.016, 0.033)), 0.0 if i < 60 else 7.0
+        vx, vy = going * math.cos(i / 30), going * math.sin(i / 30)
+        wave.update(dt, vx, vy)
+        waves.append([turned, dt, vx, vy, wave.heading, *wave.bends()])
+save("banner", waves)
 
 try:
     from gltf import load_model

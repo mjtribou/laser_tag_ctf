@@ -96,14 +96,14 @@ def best_outlook(eye: Point, toward: Sequence[float], clear: Clear) -> Point:
 
 
 def lookout_spots(
-    spots: Mapping[Hashable, Point], flag: Point, home: Point, away: Point, clear: Clear, count: int = 4
+    spots: Mapping[Hashable, Point], flag: Point, home: Point, away: Point, clear: Clear, count: int = 4, mirrored: bool = False,
 ) -> List[Hashable]:
     """Choose places on our side of the flag from which most of its surroundings can be seen.
 
     ``spots`` are positions at floor height. The best comes first, and they are kept apart.
     """
     around = [(flag[0] + dx, flag[1] + dy, flag[2] + 1.0) for dx in (-4, 0, 4) for dy in (-4, 0, 4)]
-    side = 1.0 if home[0] < away[0] else -1.0  # so that both teams choose matching places
+    side = 1.0 if mirrored or home[0] < away[0] else -1.0  # so that both teams choose matching places, also if one half is the mirror image of the other
     ranked = []
     for name, spot in spots.items():
         far = math.dist(spot[:2], flag[:2])

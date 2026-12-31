@@ -100,6 +100,8 @@ def go(depth: int, lane: int, stance: Stance = Stance.STEADY, by: Optional[int] 
 class Ground:
     """Turns places into real spots on an arena, the same ones for both teams but half way round."""
 
+    flags_at_home = False
+
     def __init__(self, nav, red_base: Sequence[float], blue_base: Sequence[float], flag: Sequence[float], cover: Iterable[Sequence[float]]) -> None:
         self.nav = nav
         width = max((abs(y + 0.5) for _, y, _ in nav.reachable), default=10.0) * nav.cube

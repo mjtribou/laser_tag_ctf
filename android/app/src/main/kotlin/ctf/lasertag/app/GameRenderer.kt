@@ -63,7 +63,9 @@ class GameRenderer(
     private lateinit var blasters: ModelShapes
     private val muzzles = HashMap<Blaster, Vec>()  // where shots come out, from the end of the usual blaster
     private lateinit var arm: Arm
-    private lateinit var flagSkin: Skin
+    private val flagSkin get() = skin("flag")
+    private lateinit var cloth: List<Int>  // the strips of a flag
+    private val banners = HashMap<Int, Banner>()
     private lateinit var lights: GlowShapes
     private lateinit var marks: Marks
     private var emptyArray = 0
@@ -85,7 +87,7 @@ class GameRenderer(
         for (b in Blaster.entries) muzzles[b] = blasters.model.find("${b.key}-muzzle").let { if (it < 0) Vec.ZERO else blasters.model.nodes[it].move }
         robotMiddle = robot.model.heights().let { (it.first + it.second) / 2 }
         arm = Arm(robot.model)
-        flagSkin = Skin(plainTexture(255, 255, 255, 255), plainTexture(128, 128, 150, 0), plainTexture(150, 0, 0, 0))
+        cloth = List(Banner.STRIPS) { flag.model.find("Cloth$it") }
         lights = GlowShapes()
         marks = Marks()
         emptyArray = newVertexArray()
@@ -160,7 +162,7 @@ class GameRenderer(
         if (joined !== session) {
             session = joined
             game = joined?.let { if (watch != null) Spectator(it, controls, watch) else Game(it, controls) }
-            tracers.clear(); grenades.clear(); flashes.clear(); blasts.clear(); bearings.clear(); robots.clear()
+            tracers.clear(); grenades.clear(); flashes.clear(); blasts.clear(); bearings.clear(); robots.clear(); banners.clear()
             hits = 0; hurt = 0; wasAlive = false
             arm.hide()
             speaker.listening?.stop()
@@ -249,7 +251,7 @@ class GameRenderer(
         glDepthFunc(GL_LEQUAL)
         glDisable(GL_BLEND)
         drawBlocks(scene, camera, eye)
-        drawModels(scene, g, camera, eye)
+        drawModels(scene, g, camera, eye, dt)
         drawLights(scene, g, camera, eye, right, up, now)
         if (above != null) drawMarks(g, camera, above, right, up, now) else drawSigns(scene, g, camera, eye, right, up)
         if (above == null && g.guide.marked) drawHint(g.guide, camera, from, now, dt, aspect)
@@ -376,7 +378,7 @@ class GameRenderer(
 
     private fun skin(name: String) = Skin(textures["$name.base"]!!, textures["$name.detail"]!!, textures["$name.glow"]!!)
 
-    private fun drawModels(scene: SceneShapes, g: Match, camera: FloatArray, eye: Vec) {
+    private fun drawModels(scene: SceneShapes, g: Match, camera: FloatArray, eye: Vec, dt: Double) {
         light(modelProgram, scene, camera, eye)
         modelProgram.set("uBase", 0); modelProgram.set("uDetail", 1); modelProgram.set("uGlow", 2)
         modelProgram.set("uAlpha", 1f)
@@ -425,10 +427,10 @@ class GameRenderer(
             glDepthRangef(0f, 1f)
             modelProgram.set("uFlash", 0f)
         }
-        drawFlags(g)
+        drawFlags(g, dt)
     }
 
-    private fun drawFlags(g: Match) {
+    private fun drawFlags(g: Match, dt: Double) {
         val view = g.view!!
         val carried = view.after.flags.any { it.carriedBy != null }
         wear(flagSkin, look.neutral)
@@ -448,7 +450,10 @@ class GameRenderer(
                 glDepthMask(false)
             }
             modelProgram.set("uAlpha", if (faint) 0.18f else 1f)
-            flag.draw(modelProgram, flag.model.pose(Mat4.times(Mat4.move(at), Mat4.scale(1.2f))))
+            val banner = banners.getOrPut(f.key) { Banner(25.0 + 130.0 * banners.size) }
+            banner.moveTo(at, dt)
+            val turns = cloth.zip(banner.bends()).withIndex().associate { (i, it) -> it.first to Mat4.turn(it.second + if (i == 0) banner.heading else 0.0, 0.0, 0.0) }
+            flag.draw(modelProgram, flag.model.pose(Mat4.times(Mat4.move(at), Mat4.scale(1.2f)), turns))
             glDisable(GL_BLEND)
             glDepthMask(true)
         }

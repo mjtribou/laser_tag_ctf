@@ -222,15 +222,17 @@ def test_robots_can_go_by_ways_that_suit_them(crossroads):
     assert max(long.values()) < 1.15 * min(long.values())
 
 
-@pytest.mark.parametrize("name", ["crossroads", "carousel", "bearpit", "stockyard", "wormhole", "longreach"])
+@pytest.mark.parametrize("name", ["crossroads", "carousel", "bearpit", "stockyard", "wormhole", "longreach", "homestretch"])
 def test_every_arena_has_an_open_way_and_a_tight_one(name):
     m = load_from_file(str(ROOT / f"configs/maps/{name}.json"))
     nav = SurfaceNav({tuple(round(v - 0.5) for v in b.pos) for b in m.blocks}, 1.0, m.pads, m.portals, path=m.path)
     nav.limit_to(m.places())
     views = np.array([v for cell, v in zip(nav._ids, nav._views()) if cell in nav.reachable])
-    assert np.mean(views < 5.0) > 0.03  # metres that one sees around, in the alleys
-    for x, way in ((-31.5, -1), (-31.5, 1), (31.5, -1), (31.5, 1)):  # and one sees far along the avenues
-        assert open_between(nav.solid, nav.cube, (x, 6.0 * way, 1.5), (x, 30.0 * way, 1.5))
+    assert np.sum(views < 5.0) > 200  # places from where one sees no further than this many metres, in the alleys
+    # And one sees far along the avenues. The larger arena has them only in the south.
+    avenues = [(-62.5, -28.0, -66.0), (62.5, -28.0, -66.0)] if m.flags_at_home else [(x, 6.0 * way, 30.0 * way) for x in (-31.5, 31.5) for way in (-1, 1)]
+    for x, y0, y1 in avenues:
+        assert open_between(nav.solid, nav.cube, (x, y0, 1.5), (x, y1, 1.5))
 
 
 # ---------- For training ----------

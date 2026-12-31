@@ -26,7 +26,11 @@ def _in_places(match):
     carrier, end = server.gs.players[flag.carried_by], list(server.gs.flags).index(key)
     assert carrier.team == drills.attackers(match) and carrier.carrying_flag == key and carrier.alive
     alive = {t: [p for p in server.gs.players.values() if p.team == t and p.alive] for t in (TEAM_RED, TEAM_BLUE)}
-    spots, point = ground.spots, ground.spots.nearest(ground.points[end])
+    spots = ground.spots
+    if ground.flags_at_home:
+        assert end == carrier.team, "it is their own flag"
+        end = int(alive[1 - carrier.team][0].y < 0.0)  # they bring it to either point
+    point = spots.nearest(ground.points[end])
     for p in alive[1 - carrier.team]:
         x = p.x if p.team == TEAM_RED else -p.x
         assert spots.walk[point, spots.nearest((x, p.y, p.z - drills.STAND))] <= drills.AROUND
@@ -138,6 +142,19 @@ def test_a_round_goes_on_from_a_moment(moments):
                     assert server.game_mode.ends_at - match.clock <= before["left"] + 0.1
 
 
+def test_each_team_keeps_its_own_flag_when_a_moment_is_turned_round():
+    match = Match(_setup("homestretch"))
+    with match.world():
+        while match.server.game_mode.phase != "live":
+            match.tick()
+        m = drills.note(match)
+    t = drills.turned(m)
+    assert m["home"] and {f[3] for f in m["flags"]} != {-2} and drills.turned(t) == m
+    for moment in (m, t):  # whoever has a flag has their own, and the other is on the side where it belongs
+        for team, (x, _, _, who) in enumerate(moment["flags"]):
+            assert moment["robots"][who][0] == team if who >= 0 else (x > 0) == bool(team)
+
+
 def test_a_moment_can_be_turned_round(moments):
     for m in moments:
         t = drills.turned(m)
@@ -149,7 +166,7 @@ def test_a_moment_can_be_turned_round(moments):
 
 
 def test_a_league_drills_with_moments_of_its_own(tmp_path, moments):
-    league = League(tmp_path, Plan(matches=60, drills=0.5), Recipe(), kind="plans")
+    league = League(tmp_path, Plan(matches=60, drills=0.5, arenas=("wormhole", "bearpit")), Recipe(), kind="plans")
     league.begin(None)
     assert not any(g.setup.drill for g in league.draw()), "there is nothing to begin from yet"
     league.moments.add([m for m in moments for _ in range(30)])
