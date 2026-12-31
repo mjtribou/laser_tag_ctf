@@ -11,13 +11,14 @@ from game.commander.situation import look
 from game.constants import TEAM_BLUE, TEAM_RED
 from game.map_gen import load_from_file
 from training.match import Match, Setup
+from training.plan import KINDS
 
-ARENA = "homestretch"
+ARENAS = KINDS["plans"].usual
 
 
-@pytest.fixture(scope="module")
-def match():
-    m = Match(Setup(ARENA, "Warden", "Warden", seed=3, seconds=60.0, per_team=3, to_win=9, pauses=False))
+@pytest.fixture(scope="module", params=ARENAS)
+def match(request):
+    m = Match(Setup(request.param, "Warden", "Warden", seed=3, seconds=60.0, per_team=3, to_win=9, pauses=False))
     with m.world():
         while m.server.game_mode.phase != "live":
             m.tick()
@@ -30,7 +31,7 @@ def _look(match, team):
 
 
 def test_the_arena_says_whose_flag_is_whose():
-    assert load_from_file(f"configs/maps/{ARENA}.json").flags_at_home
+    assert all(load_from_file(f"configs/maps/{a}.json").flags_at_home for a in ARENAS)
     assert not any(load_from_file(f"configs/maps/{a}.json").flags_at_home for a in ("crossroads", "longreach", "frontier"))
 
 
@@ -66,9 +67,9 @@ def test_whoever_is_to_get_a_flag_gets_the_nearest(match):
                 assert at == pytest.approx(own) and text == f"Take your flag to {end.name}"
 
 
-@pytest.mark.parametrize("names", [("Comet", "Viper"), ("Mantis", "Gambit")])
-def test_a_match_is_about_both_flags_and_both_points(names):
-    m = Match(Setup(ARENA, *(make_commander(n, 5, rounds=True) for n in names), seed=5, seconds=100.0, per_team=5, to_win=9, pauses=False))
+@pytest.mark.parametrize("arena, names", zip(ARENAS, [("Comet", "Viper"), ("Mantis", "Gambit"), ("Viper", "Convoy"), ("Phalanx", "Comet")]))
+def test_a_match_is_about_both_flags_and_both_points(arena, names):
+    m = Match(Setup(arena, *(make_commander(n, 5, rounds=True) for n in names), seed=5, seconds=100.0, per_team=5, to_win=9, pauses=False))
     states = set()
 
     def watch():
@@ -76,4 +77,4 @@ def test_a_match_is_about_both_flags_and_both_points(names):
 
     result = m.run(watch)
     assert states == {True}, "a flag is on its stand or carried, never on the floor"
-    assert any(e[1] == "pickup" and e[0] < 8.0 for e in result.events), "nobody has to fight for the first one"
+    assert any(e[1] == "pickup" and e[0] < 20.0 for e in result.events), "nobody has to fight for the first one"

@@ -24,7 +24,7 @@ class Kind:
 
     layout: Layout
     scripted: Mapping[str, Any]
-    arenas: Mapping[str, int]  # how often each comes up
+    arenas: Mapping[str, int]  # how often each comes up; 0 for those only played when asked for
     held_back: Tuple[str, ...] = ()  # never trained on, to see how well it carries over
     lengthy: Tuple[str, ...] = ()  # play these first, so that nobody waits for them
     seconds: float = SECONDS
@@ -32,12 +32,20 @@ class Kind:
     pauses: bool = True
     spots: bool = False  # whether commanders have a map
 
+    @property
+    def usual(self) -> Tuple[str, ...]:
+        """The arenas that come up by themselves."""
+        return tuple(a for a, often in self.arenas.items() if often)
+
 
 KINDS: Dict[str, Kind] = {
     # The long arenas are where commanders matter most.
     "classic": Kind(CLASSIC, PERSONALITIES, {"frontier": 3, "switchback": 3, "canyon": 3, "trench": 1, "reactor": 1, "skyline": 1, "pinball": 1},
                     ("dockyard", "ziggurat", "warp_works"), ("canyon", "frontier", "switchback")),
-    "rounds": Kind(POINTS, POINT_PERSONALITIES, {"crossroads": 1, "carousel": 1, "bearpit": 1, "stockyard": 1, "wormhole": 1, "longreach": 1, "homestretch": 1}, seconds=120.0, to_win=5, pauses=False),
+    "rounds": Kind(POINTS, POINT_PERSONALITIES, {
+        "homestretch": 1, "orbit": 1, "undertow": 1, "backstreets": 1,
+        "crossroads": 0, "carousel": 0, "bearpit": 0, "stockyard": 0, "wormhole": 0, "longreach": 0,
+    }, seconds=120.0, to_win=5, pauses=False),
 }
 KINDS["spots"] = replace(KINDS["rounds"], layout=SPOTS, spots=True)  # the same game, for commanders with a map
 KINDS["plans"] = replace(KINDS["spots"], layout=LAYOUT)  # and for those that make plans as well
@@ -58,7 +66,7 @@ def setup(dice: random.Random, seconds: float = 0.0, kind: str = "classic", aren
     from ``moments`` of other matches, if there are enough of them, or around a point if there are no ``moments`` at all.
     """
     k = KINDS[kind]
-    k = replace(k, arenas={a: k.arenas[a] for a in arenas}) if arenas else k
+    k = replace(k, arenas={a: k.arenas[a] or 1 for a in arenas}) if arenas else k
     made = Setup(
         dice.choices(list(k.arenas), list(k.arenas.values()))[0], seed=dice.randrange(1, 2**31), seconds=seconds or k.seconds,
         per_team=dice.choice((4, 5, 5, 5, 6)), to_win=k.to_win, skill=skills(dice), pauses=k.pauses,

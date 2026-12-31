@@ -79,8 +79,9 @@ def test_the_table_adds_up():
 def test_training_matches_vary_and_leave_arenas_for_testing():
     dice, kind = random.Random(1), KINDS["classic"]
     setups = [setup(dice) for _ in range(300)]
-    assert {s.arena for s in setups} == set(kind.arenas) and not set(kind.arenas) & set(kind.held_back)
-    assert {setup(dice, kind="rounds").arena for _ in range(60)} == set(KINDS["rounds"].arenas)
+    assert {s.arena for s in setups} == set(kind.usual) and not set(kind.arenas) & set(kind.held_back)
+    assert {setup(dice, kind="rounds").arena for _ in range(60)} == set(KINDS["rounds"].usual) == {"homestretch", "orbit", "undertow", "backstreets"}
+    assert {setup(dice, kind="rounds", arenas=("wormhole",)).arena for _ in range(5)} == {"wormhole"}, "others only if asked for"
     assert {s.per_team for s in setups} == {4, 5, 6} and len({s.seed for s in setups}) == 300
     levels = [(s.skill["red"]["level"], s.skill["blue"]["level"]) for s in setups]
     assert min(r for r, _ in levels) < 0.4 < 0.8 < max(r for r, _ in levels)

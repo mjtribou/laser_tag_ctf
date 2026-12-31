@@ -135,6 +135,29 @@ class Arena:
                 for z in range(height):
                     self._put(x, y, z, look)
 
+    def ground(self, height: Callable[[float, float], Optional[int]], wall: int = 6) -> None:
+        """Build the ground from how high it is at each place, or None where there is none, and a wall round it all."""
+        levels = {}
+        for x in range(-self.reach, 0):
+            for y in range(-self.across, self.across):
+                h = height(-x - 0.5, y + 0.5)  # metres from the line between the halves, which are alike
+                if h is not None:
+                    levels[x, y] = h
+
+        def around(x: int, y: int) -> List[int]:
+            near = (levels.get((x + dx if x + dx < 0 else -1 - x - dx, y + dy)) for dx in (-1, 0, 1) for dy in (-1, 0, 1))
+            return [h for h in near if h is not None]
+
+        for x in range(-self.reach - 1, 0):
+            for y in range(-self.across - 1, self.across + 1):
+                near = around(x, y)
+                if (x, y) in levels:
+                    h = levels[x, y]
+                    self.box(x, x + 1, y, y + 1, min(near) - 2, h - 1, PANEL)
+                    self.box(x, x + 1, y, y + 1, h - 1, h, FLOOR)
+                elif near:
+                    self.box(x, x + 1, y, y + 1, min(near) - 2, max(near) + wall, PANEL)
+
     # ---------- Features ----------
     def pad(self, x: int, y: int, z: int, speed: float) -> None:
         y = y if self.up > 0 else -1 - y
@@ -931,6 +954,13 @@ def longreach() -> Arena:
                        square_plaza, cellar, expanse)
 
 
+def _front(a: Arena) -> None:
+    """The wall with three doors between a base and its flag, in the larger arenas."""
+    a.box(-70, -69, -11, 11, 0, 4, TECH)
+    for y0, y1 in ((-9, -6), (-1, 1), (6, 9)):
+        a.box(-70, -69, y0, y1, 0, 3, None)
+
+
 def _warren(a: Arena) -> None:
     """Small rooms with doors that never line up, and the point in the one in the middle. Nobody sees further than across a room."""
     for x in (-20, -10):  # walls that go north, and their doors
@@ -979,10 +1009,7 @@ def homestretch() -> Arena:
                 (-62, -48, -45, -37),  # and between the two
             ])
     a.walls(6)
-    # In front of the base
-    a.box(-70, -69, -11, 11, 0, 4, TECH)
-    for y0, y1 in ((-9, -6), (-1, 1), (6, 9)):
-        a.box(-70, -69, y0, y1, 0, 3, None)
+    _front(a)
     a.disc(-61, 0, 0, 2.5, 0, 1, TECH)
     a.box(-46, -45, -8, -1, 0, 4, PANEL)
     a.box(-38, -37, 1, 8, 0, 4, PANEL)
@@ -1024,9 +1051,244 @@ def homestretch() -> Arena:
     return a
 
 
+def orbit() -> Arena:
+    a = Arena("Orbit", "Everything goes round here. Follow the ring, cut through the middle, or let a portal change your mind for you about where you were going.",
+              base=(-77, 0, 0), flags=[(-65, 0, 1), (65, 0, 1)], points=[(0, 54, 1), (0, -52, 1)], reach=86, nav_nodes=400, path_width=52)
+    a.across = 86
+
+    def height(x, y):
+        r, u = math.hypot(x, y), math.degrees(math.atan2(abs(y), x))  # u is 0 towards a base and 90 towards a point
+        if 68 <= x < 84 and abs(y) < 11 or 10 <= r < 21 or 29 <= r < 39 or 60 <= r < 73 and u < 60:
+            return 0
+        if 21 <= r < 29 and (abs(u - 45) < 7 or u > 82):
+            return 0
+        if 38 <= r < 61 and (r < 50 and 32 <= u < 41 or 47 <= r < 53 and 14 <= u < 41 or r >= 50 and 14 <= u < 22):  # an alley with corners
+            return 0
+        if y > 0 and u >= 56 and 38 <= r < 75:
+            return 0
+        if y < 0 and u >= 54 and 38 <= r < 74:
+            return max(0, min(3, int((r - 60) // 3)))  # rows of seats
+        return None
+    a.ground(height)
+    _front(a)
+    a.disc(0, 0, 0, 10.5, -2, 7, TECH)
+    a.disc(-65, 0, 0, 2.5, 0, 1, TECH)
+    def polar(r0, r1, u0, u1, z0, z1, look=PANEL, south=False):
+        def inside(x, y):
+            r, u = math.hypot(x, y), math.degrees(math.atan2(abs(y), -x))
+            return x < 0 and (y < 0) == south and r0 <= r < r1 and u0 <= u < u1
+        a.where(inside, z0, z1, look)
+    for south in (False, True):
+        for r0, r1, u in ((60, 67, 16), (66, 73, 27), (60, 66, 40), (67, 73, 52)):  # the ring road
+            polar(r0, r1, u, u + 1.6, 0, 6 if u in (27, 52) else 3, south=south)
+        for r0, r1, u in ((29, 34, 8), (34, 39, 34), (29, 34, 62)):  # the inner ring
+            polar(r0, r1, u, u + 3, 0, 4, TECH, south)
+        for r0, r1, u in ((10, 16, 20), (15, 21, 66)):
+            polar(r0, r1, u, u + 6, 0, 3, CRATE, south)
+        for u, r0, r1 in ((23, 47, 50.5), (28, 49.5, 53), (33, 47, 50.5)):  # the alley
+            polar(r0, r1, u, u + 1.8, 0, 5, south=south)
+    # Rooms like a honeycomb in the north
+    for r in (45, 61, 68):
+        polar(r, r + 1.5, 56, 90.1, 0, 5)
+    for u, doors in ((62, (50, 63, 70)), (69, (40, 56, 70)), (76, (46.5, 63)), (83, (39, 53, 69))):
+        polar(38, 75, u, u + 1.5, 0, 5)
+        for r in doors:
+            polar(r, r + 3.2, u - 1, u + 2.6, 0, 4, None)
+    for r, doors in ((45, (58, 71.5, 86)), (61, (64.5, 78, 86)), (68, (58, 72, 79))):
+        for u in doors:
+            polar(r - 0.5, r + 2, u, u + 190 / r, 0, 4, None)
+    a.disc(0, 54, 0, 3.1, 0, 1, TECH)
+    for x, y in ((-5, 49), (-5, 58), (-27, 48)):
+        a.box(x - 1, x + 1, y - 1, y + 1, 0, 2, CRATE)
+    # The south is a theatre, with the point on its stage
+    a.disc(0, -52, 0, 3.6, 0, 1, TECH)
+    for turn in (100, 180, 260):
+        a.disc(5.4 * math.cos(math.radians(turn)), -52 + 5.4 * math.sin(math.radians(turn)), 0, 1.3, 0, 2, CRATE)
+    for r, u0, u1, h in ((44, 58, 66, 3), (43, 78, 86, 3), (50, 70, 75, 3), (56, 60, 66, 2), (57, 80, 85, 2), (63, 70, 76, 3), (69, 60, 65, 4), (72, 80, 85, 4)):
+        polar(r, r + 1.4, u0, u1, 0, h, south=True)
+    a.box(-7, 0, -60, -59, 0, 5, PANEL)  # what is behind the actors
+    a.box(-10, -9, -57, -50, 0, 4, PANEL)
+    a.box(-4, 0, -44, -43, 0, 4, PANEL)
+    a.portal((-46, 42, 0), (-46, -43, 0))
+    return a
+
+
+def undertow() -> Arena:
+    a = Arena("Undertow", "A canyon runs between the two of you, with one point in the caves at its end and the other on a rock at the far side. Going down is easy.",
+              base=(-77, 0, 0), flags=[(-62, 0, 1), (62, 0, 1)], points=[(0, 60, -5), (0, -62, 4)], reach=86, nav_nodes=400, path_width=52)
+    a.across = 88
+
+    def height(x, y):
+        if 70 <= x < 84 and abs(y) < 11 or 50 <= x < 72 and abs(y) < 18 or 14 <= x < 52 and abs(y) < 32:
+            return 0
+        if 62 <= x < 72 and 18 <= y < 72:  # the avenue in the north
+            return 0
+        if 28 <= x < 62 and 62 <= y < 72:
+            return -max(0, min(5, int((60 - x) // 4)))
+        if 38 <= x < 48 and 18 <= y < 54 or 28 <= x < 48 and 46 <= y < 54:  # the alley, and the window at its end
+            return 0
+        if x < 28 and 40 <= y < 82:
+            return -5
+        if 10 <= x < 14 and 18 <= y < 32:  # steps out of the canyon
+            return min(0, -5 + int((y - 18) // 2))
+        if x < 14 and -38 <= y < 40:
+            return max(-5, min(0, -5 + int((-20 - y) // 3)))
+        if y < -36 and x < 44 and y >= -84:
+            far = math.hypot(x, y + 62)
+            if far < 8:
+                return 4
+            if abs(y + 62) < 2.6 and x < 15:
+                return 4 - int((x - 7) // 2)
+            if x < 2.6 and -55 < y < -46:
+                return 4 - int((y + 55) // 2)
+            if x >= 36 and y < -76:
+                return 3
+            if x >= 30 and y < -80:
+                return 1 + int((x - 30) // 2) if x < 36 else 3
+            return 0
+        if 62 <= x < 72 and -72 <= y < -18 or 44 <= x < 62 and -72 <= y < -63:  # the avenue in the south
+            return 0
+        if 46 <= x < 55 and -54 <= y < -18 or 44 <= x < 55 and -54 <= y < -46:
+            return 0
+        return None
+    a.ground(height)
+    _front(a)
+    a.disc(-62, 0, 0, 2.5, 0, 1, TECH)
+    a.box(-7, 0, -11, 11, -5, 7, TECH)  # a tower in the canyon, and a bridge on either side of it
+    for y in (12, -16):
+        a.box(-14, 0, y, y + 4, -1, 0, TECH)
+    a.box(-1, 0, 12, 14, 0, 2, CRATE)
+    a.box(-1, 0, -14, -12, 0, 2, CRATE)
+    for y0, y1 in ((-31, -23), (-21, -17), (-10, -3), (3, 11), (17, 24)):  # few places to look across from
+        a.box(-16, -15, y0, y1, 0, 5, PANEL)
+    # The banks
+    for side in (1, -1):
+        with a.drawn(side):
+            a.box(-26, -18, 5, 13, 0, 6, PANEL)
+            a.box(-38, -31, 9, 19, 0, 6, TECH)
+            a.box(-27, -20, 20, 28, 0, 6, PANEL)
+            a.box(-40, -35, 24, 25, 0, 6, PANEL)
+            a.box(-49, -45, 13, 18, 0, 6, PANEL)
+            a.box(-52, -51, 6, 12, 0, 4, PANEL)
+            a.box(-31, -29, 4, 6, 0, 2, CRATE)
+            a.box(-17, -15, 17, 19, 0, 1, CRATE)
+            a.box(-56, -54, -14, -12, 0, 2, CRATE)
+    a.box(-46, -45, -6, 6, 0, 4, PANEL)
+    a.box(-40, -38, -2, 2, 0, 2, CRATE)
+    a.box(-24, -23, -4, 4, 0, 4, PANEL)
+    # The alleys
+    for i, y in enumerate((21, 26, 31, 36, 41)):
+        a.box(*((-49, -42) if i % 2 else (-45, -38)), y, y + 1, 0, 6, PANEL)
+    a.box(-37, -36, 46, 51, 0, 5, PANEL)
+    for i, y in enumerate((-22, -27, -32, -37, -42)):
+        a.box(*((-55, -49) if i % 2 else (-52, -46)), y, y + 1, 0, 6, PANEL)
+    # The avenues
+    for i, y in enumerate((28, 40, 52)):
+        a.box(*((-68, -64) if i % 2 else (-71, -67)), y, y + 1, 0, 4, PANEL)
+    a.box(-66, -62, -20, -19, 0, 6, PANEL)
+    a.box(-72, -67, -25, -24, 0, 6, PANEL)
+    a.box(-66, -62, -39, -38, 0, 6, PANEL)
+    a.box(-72, -67, -50, -49, 0, 6, PANEL)
+    a.box(-54, -53, -69, -63, 0, 6, PANEL)
+    a.box(-46, -45, -72, -67, 0, 6, PANEL)
+    for x, y in ((-70, -34), (-65, -44), (-69, -56)):
+        a.box(x, x + 2, y, y + 1, 0, 1, CRATE)
+    # In the canyon
+    for x0, x1, y in ((-9, 0, 20), (-14, -5, 34), (-14, -6, -19), (-7, 0, -27)):  # nobody sees from one end to the other
+        a.box(x0, x1, y, y + 1, -5, 2, PANEL)
+    for x, y in ((-12, -2), (-4, 26)):
+        a.box(x, x + 2, y, y + 2, -5, -3, CRATE)
+    # Caves
+    for i, y in enumerate((46, 52, 67, 73, 78)):
+        for x in range(-33 + 5 * (i % 2), 0, 10):
+            a.box(max(x, -28), min(0, x + 7), y, y + 1, -5, 1, PANEL)
+    for x, y0, y1 in ((-21, 40, 46), (-13, 47, 52), (-21, 53, 58), (-11, 55, 63), (-20, 61, 67), (-14, 68, 73), (-22, 74, 78), (-9, 78, 82)):
+        a.box(x, x + 1, y0, y1, -5, 1, PANEL)
+    a.disc(0, 60, 0, 3.1, -6, -5, TECH)
+    a.box(-6, -4, 62, 64, -5, -3, CRATE)
+    a.box(-5, -3, 54, 56, -5, -3, CRATE)
+    # The rock, and the field around it
+    a.box(-6, -4, -66, -65, 4, 6, CRATE)
+    a.box(-5, -4, -59, -57, 4, 6, CRATE)
+    a.box(-2, 0, -69, -68, 4, 6, CRATE)
+    for x0, x1, y0, y1, up in ((-22, -20, -58, -52, 3), (-28, -22, -45, -44, 3), (-27, -25, -70, -65, 3), (-14, -12, -46, -43, 2), (-36, -34, -60, -56, 2), (-3, 0, -80, -79, 3), (-20, -18, -80, -78, 2)):
+        a.box(x0, x1, y0, y1, 0, up, PANEL if up == 3 else CRATE)
+    for x0, x1, y0, y1 in ((-19, -18, -50, -42), (-33, -32, -56, -47), (-31, -30, -76, -68), (-21, -20, -73, -66), (-12, -5, -42, -41), (-10, -3, -76, -75)):  # rocks too high to look over, or to get onto from the pad
+        a.box(x0, x1, y0, y1, 0, 8, TECH)
+    a.pad(-10, -72, 0, 11.5)
+    a.pad(-13, -9, -5, 11.5)
+    return a
+
+
+def backstreets() -> Arena:
+    a = Arena("Backstreets", "No street here goes where you want it to. There is a market in the north where nobody sees past the next stall, a park in the south, and roofs for those who like to watch.",
+              base=(-77, 0, 0), flags=[(-61, 0, 1), (61, 0, 1)], points=[(0, 58, 1), (0, -58, 1)], reach=86, nav_nodes=400, path_width=54)
+    a.across = 84
+    R = math.sqrt(0.5)
+    def height(x, y):
+        if 68 <= x < 84 and abs(y) < 11:
+            return 0
+        if x >= 70 or abs(y) >= 80 or x + abs(y) >= 108:
+            return None
+        if x < 8 and abs(y) < 13:
+            return None
+        if 50 <= x < 70 and abs(y) < 14 or math.hypot(x, abs(y) - 58) < 10:
+            return 0
+        if y > 38 and x + y > 52 or y < -36 and x - y > 50:
+            return 0
+        p, q = (x + y) * R + 200 * 19 - 3, (x - y) * R + 200 * 19 - 3
+        if p % 19 >= 7 and q % 19 >= 7:
+            i, j = int(p // 19) - 200, int(q // 19) - 200
+            return 4 if (i, j) in ROOFS else None
+        return 0
+    ROOFS = {(0, 2), (2, 0), (1, 1), (0, -1), (1, -1), (-1, 1)}
+    a.ground(height, 7)
+    _front(a)
+    a.disc(-61, 0, 0, 2.5, 0, 1, TECH)
+    def corner(x, y):  # walls half way across a street, on one side and then on the other
+        if x > 0 or abs(y) > 40 or -x > 50 and abs(y) < 15 or height(-x, y) != 0:
+            return False
+        p, q = (y - x) * R + 200 * 19 - 3, (-x - y) * R + 200 * 19 - 3
+        for along, over in ((p, q), (q, p)):
+            if over % 19 < 7 and 12 <= along % 19 < 13.5:
+                return over % 19 < 4 if int(along // 19) % 2 else over % 19 >= 3
+        return False
+    a.where(corner, 0, 5, TECH)
+    def clear(x, y, r=5.5):
+        return math.hypot(x, abs(y) - 58) > r
+    # The market: rows of stalls
+    for i, y in enumerate(range(40, 78, 6)):
+        for k, x in enumerate(range(-68 + 4 * (i % 2), 0, 9)):
+            x1 = min(0, x + 6)
+            if height(-x, y + 1) == 0 and height(-x1 + 1, y + 1) == 0 and clear(x1, y + 1, 11 if y == 52 else 5.5) and clear((x + x1) / 2, y + 1):
+                a.box(x, x1, y, y + 2, 0, 5 if (i + k) % 3 else 3, PANEL if (i + k) % 3 else CRATE)
+                if (i + 2 * k) % 5 in (0, 2) and clear(x1, y + 4, 11):  # and boards between them, so that nobody sees along
+                    a.box(x1 - 1, x1, y + 2, min(79, y + 6), 0, 5, PANEL)
+    a.disc(0, 58, 0, 3.1, 0, 1, TECH)
+    a.box(-6, -4, 60, 62, 0, 2, CRATE)
+    a.box(-6, -4, 53, 55, 0, 2, CRATE)
+    # The park: trees and hedges
+    a.disc(0, -58, 0, 3.6, 0, 1, TECH)
+    for turn in (112, 180, 248):
+        a.disc(5.4 * math.cos(math.radians(turn)), -58 + 5.4 * math.sin(math.radians(turn)), 0, 1.3, 0, 2, CRATE)
+    for x, y in ((-14, -47), (-24, -56), (-16, -68), (-35, -48), (-34, -66), (-46, -56), (-6, -76), (-7, -43)):
+        a.disc(x, y, 0, 1.7, 0, 7, TECH)
+    for x0, x1, y0, y1 in ((-22, -16, -61, -60), (-29, -28, -52, -46), (-30, -23, -72, -71), (-42, -36, -58, -57), (-13, -12, -75, -70), (-20, -13, -53, -52), (-52, -47, -48, -47)):
+        a.box(x0, x1, y0, y1, 0, 3, PANEL)
+    # The roofs, each with something to hide behind and a pad to get up there
+    side, up = 5.7, 2.8  # metres across a street from the middle of a house, and along it
+    for x, y in ((-49, 26), (-49, -27), (-23, 26), (-23, -27)):
+        a.disc(x, y, 0, 1.6, 4, 6, CRATE)
+        spots = [(x + side * i + up * j * k, y - side * i * j + up * k) for i in (1, -1) for j in (1, -1) for k in (1, -1)]
+        free = [(round(px), round(py)) for px, py in spots
+                if all((round(px) + dx, round(py) + dy, z) not in a.cells for dx in (-1, 0, 1) for dy in (-1, 0, 1) for z in range(7))]
+        a.pad(*free[0], 0, 11.5)
+    return a
+
+
 ARENAS = {f.__name__: f for f in (
     reactor, skyline, ziggurat, pinball, trench, warp_works, frontier, switchback, canyon, dockyard,
-    crossroads, carousel, bearpit, stockyard, wormhole, longreach, homestretch,
+    crossroads, carousel, bearpit, stockyard, wormhole, longreach, homestretch, orbit, undertow, backstreets,
 )}
 
 

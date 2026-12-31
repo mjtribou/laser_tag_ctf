@@ -119,7 +119,7 @@ def test_a_team_knows_whom_a_person_sees_but_not_through_walls_or_behind():
 
 
 @pytest.mark.parametrize("name", ["Warden", "Viper", "Drifter", "Comet", "Phalanx"])
-@pytest.mark.parametrize("arena", ["wormhole", "bearpit", "homestretch"])
+@pytest.mark.parametrize("arena", ["wormhole", "bearpit", "homestretch", "undertow"])
 def test_those_who_watch_see_what_everyone_is_to_do(name, arena):
     match = Match(Setup(arena=arena, red=name, blue="Mirage", seconds=30.0, seed=4))
     server, told, moves = match.server, [], {}

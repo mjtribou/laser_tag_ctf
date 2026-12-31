@@ -36,7 +36,8 @@ def test_bots_play_without_errors(make_server, run_ticks, capsys, path):
     assert "error" not in capsys.readouterr().out.lower()
     assert len(players) == 8
     assert min(travelled.values()) > 50.0
-    assert sum(p.tags for p in players) > (3 if server.mapdata.capture_points else 5)  # nobody comes back within a round
+    # Nobody comes back within a round, and it takes them longer to meet where the flags are beside the bases.
+    assert sum(p.tags for p in players) > (1 if server.mapdata.flags_at_home else 3 if server.mapdata.capture_points else 5)
     falls = sum(1 for event in server.killfeed if event["cause"] == "fall")
     assert falls <= 2, "bots keep falling off"
 

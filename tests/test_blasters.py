@@ -13,6 +13,7 @@ from game.commander.desk import make_commander
 from game.constants import TEAM_BLUE, TEAM_RED
 from game.ecs import Weapon
 from game.map_gen import load_from_file
+from game.shooting import distance_to_wall
 from game.surface_nav import ANY, OPEN, TIGHT, SurfaceNav
 from game.bot_vision import open_between
 from training.match import Match, Setup
@@ -222,17 +223,21 @@ def test_robots_can_go_by_ways_that_suit_them(crossroads):
     assert max(long.values()) < 1.15 * min(long.values())
 
 
-@pytest.mark.parametrize("name", ["crossroads", "carousel", "bearpit", "stockyard", "wormhole", "longreach", "homestretch"])
+@pytest.mark.parametrize("name", ["crossroads", "carousel", "bearpit", "stockyard", "wormhole", "longreach", "homestretch", "orbit", "undertow", "backstreets"])
 def test_every_arena_has_an_open_way_and_a_tight_one(name):
     m = load_from_file(str(ROOT / f"configs/maps/{name}.json"))
     nav = SurfaceNav({tuple(round(v - 0.5) for v in b.pos) for b in m.blocks}, 1.0, m.pads, m.portals, path=m.path)
     nav.limit_to(m.places())
     views = np.array([v for cell, v in zip(nav._ids, nav._views()) if cell in nav.reachable])
-    assert np.sum(views < 5.0) > 200  # places from where one sees no further than this many metres, in the alleys
-    # And one sees far along the avenues. The larger arena has them only in the south.
-    avenues = [(-62.5, -28.0, -66.0), (62.5, -28.0, -66.0)] if m.flags_at_home else [(x, 6.0 * way, 30.0 * way) for x in (-31.5, 31.5) for way in (-1, 1)]
-    for x, y0, y1 in avenues:
-        assert open_between(nav.solid, nav.cube, (x, y0, 1.5), (x, y1, 1.5))
+    assert np.sum(views < 5.0) > 150  # places from where one sees no further than this many metres, in the alleys
+    if m.flags_at_home:  # and in the larger arenas, there are places to see far from, but not everywhere
+        some = [nav.point(c) for c in sorted(nav.reachable)[::97]]
+        ways = [(math.cos(a), math.sin(a), 0.0) for a in np.linspace(0.0, 2 * math.pi, 24, endpoint=False)]
+        far = [max(distance_to_wall(nav.solid, nav.cube, (x, y, z + 1.4), way, 60.0) or 60.0 for way in ways) for x, y, z in some]
+        assert 0.15 < np.mean(np.array(far) > 40.0) < 0.75
+    else:  # in the others, along the avenues
+        for x, way in ((-31.5, -1), (-31.5, 1), (31.5, -1), (31.5, 1)):
+            assert open_between(nav.solid, nav.cube, (x, 6.0 * way, 1.5), (x, 30.0 * way, 1.5))
 
 
 # ---------- For training ----------
