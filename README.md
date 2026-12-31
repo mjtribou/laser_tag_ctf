@@ -82,7 +82,7 @@ Start the server with `python server.py --map skyline` to choose one. Players' g
 | `canyon` | The flag stands on a rock in a canyon. The bridge to it is short and very public |
 | `dockyard` | Rows of containers, with more ways through than anyone can watch |
 
-Seven arenas have two flags and two capture points, and are played in rounds. Either team can take either flag, and wins the round by holding it at point A or B for five seconds, or by tagging everyone on the other team. Only one flag can be carried at a time: the other is locked meanwhile. When its carrier is tagged out, a flag goes back to its stand at once, so either team has to start from there. `server.flag_return_seconds` lets it lie for a while instead. Nobody comes back before the next round, and the first team to win five has won. `server.rounds` in `configs/defaults.json` has the numbers.
+Ten arenas have two flags and two capture points, and are played in rounds. Either team can take either flag, and wins the round by holding it at point A or B for five seconds, or by tagging everyone on the other team. Only one flag can be carried at a time: the other is locked meanwhile. When its carrier is tagged out, a flag goes back to its stand at once, so either team has to start from there. `server.flag_return_seconds` lets it lie for a while instead. Nobody comes back before the next round, and the first team to win five has won. `server.rounds` in `configs/defaults.json` has the numbers.
 
 | Arena | Point A | Point B |
 |---|---|---|
@@ -93,8 +93,11 @@ Seven arenas have two flags and two capture points, and are played in rounds. Ei
 | `wormhole` | A ring of columns, with a stage on either side | The hall with a gallery |
 | `longreach` | A great open hall, with stands to shoot from | A cellar full of small rooms |
 | `homestretch` | Small rooms with doors that never line up | A great open hall, with stands to shoot from |
+| `orbit` | In a honeycomb of rooms | On the stage of a theatre, below rows of seats |
+| `undertow` | In caves at the end of a canyon | On a rock in the middle of a field |
+| `backstreets` | Among the stalls of a market | In a park, with roofs to watch it from |
 
-`homestretch` is larger than the others, and has a flag right outside each base instead of one near each point. Nobody can stop a team from taking its own, but only one can be carried at a time, and it is 100 metres to either point. The north is for scatters, the hall in the south for longshots, and in the square between them nobody is far from cover, nor from an enemy.
+The last four are larger than the others, and have a flag right outside each base instead of one near each point. Nobody can stop a team from taking its own, but only one can be carried at a time, and it is about 100 metres to either point. The north is for scatters, the south for longshots, and between them nobody is far from cover, nor from an enemy. Portals in `orbit` lead from the way to one point to the way to the other. Launch pads help out of the canyon and onto the rock in `undertow`, and onto the roofs in `backstreets`. These four are what the league trains on; `--arenas` chooses others.
 
 In the others, two ways lead to each point: a straight avenue along the outside, where one sees far, and a crooked alley beside it, where nobody does.
 
