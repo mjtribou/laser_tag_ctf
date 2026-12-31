@@ -3035,7 +3035,7 @@ class GameApp(ShowBase):
                 node.setHpr(yaw, pitch, roll)
 
             has = known((p1 or p0).get("blaster"))
-            if parts and parts.get("blaster") is not None and parts.get("has", USUAL) != has and self.blaster_models is not None:
+            if parts and parts.get("blaster") is not None and parts.get("has") != has and self.blaster_models is not None:
                 parts["has"], parts["muzzle"] = has, self.blaster_models.fit(parts["blaster"], has, self._get_flag_color((p1 or p0)["team"]))
 
             alive_state = bool(((p1 or p0) or {}).get("alive", True))
