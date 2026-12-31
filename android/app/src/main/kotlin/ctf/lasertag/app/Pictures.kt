@@ -42,13 +42,14 @@ class PictureLoader(private val assets: AssetManager) {
         blocks("base", 1, GL_SRGB8_ALPHA8, "blocks_base", "blocks_rough")
         blocks("normal", 2, GL_RGBA8, "blocks_normal", null)
         blocks("glow", 2, GL_SRGB8_ALPHA8, "blocks_glow", null)
-        for (model in listOf("robot", "hats", "grenade", "blasters")) {
-            pack("$model.base", GL_SRGB8_ALPHA8, read("${model}_base", 2), read("${model}_team", 2)) { base, team -> (base and 0xffffff) or (team shl 16 and 0xff.shl(24)) }
+        for (model in listOf("robot", "hats", "grenade", "blasters", "flag")) {
+            val shrink = if (model == "flag") 1 else 2  // its sheet is half as wide as those of the others
+            pack("$model.base", GL_SRGB8_ALPHA8, read("${model}_base", shrink), read("${model}_team", shrink)) { base, team -> (base and 0xffffff) or (team shl 16 and 0xff.shl(24)) }
             // Roughness is in the green of its image, and metal in the blue.
-            pack("$model.detail", GL_RGBA8, read("${model}_normal", 2), read("${model}_rough", 2)) { normal, rough ->
+            pack("$model.detail", GL_RGBA8, read("${model}_normal", shrink), read("${model}_rough", shrink)) { normal, rough ->
                 (normal and 0xffff00) or (rough shr 8 and 0xff) or (rough and 0xff shl 24)
             }
-            glow("$model.glow", read("${model}_glow", 2))
+            glow("$model.glow", read("${model}_glow", shrink))
         }
     }
 
@@ -106,7 +107,7 @@ class PictureLoader(private val assets: AssetManager) {
         give(Pixels(name, size, 1, GL_R8, out))
     }
 
-    companion object { const val COUNT = 15 }
+    companion object { const val COUNT = 18 }
 }
 
 private fun smooth(target: Int, repeat: Boolean, mipmaps: Boolean) {

@@ -82,7 +82,7 @@ Start the server with `python server.py --map skyline` to choose one. Players' g
 | `canyon` | The flag stands on a rock in a canyon. The bridge to it is short and very public |
 | `dockyard` | Rows of containers, with more ways through than anyone can watch |
 
-Five arenas have two flags and two capture points, and are played in rounds. Either team can take either flag, and wins the round by holding it at point A or B for five seconds, or by tagging everyone on the other team. Only one flag can be carried at a time: the other is locked until it is dropped, and a dropped one stays where it fell. Nobody comes back before the next round, and the first team to win five has won. `server.rounds` in `configs/defaults.json` has the numbers.
+Seven arenas have two flags and two capture points, and are played in rounds. Either team can take either flag, and wins the round by holding it at point A or B for five seconds, or by tagging everyone on the other team. Only one flag can be carried at a time: the other is locked meanwhile. When its carrier is tagged out, a flag goes back to its stand at once, so either team has to start from there. `server.flag_return_seconds` lets it lie for a while instead. Nobody comes back before the next round, and the first team to win five has won. `server.rounds` in `configs/defaults.json` has the numbers.
 
 | Arena | Point A | Point B |
 |---|---|---|
@@ -92,8 +92,11 @@ Five arenas have two flags and two capture points, and are played in rounds. Eit
 | `stockyard` | The yard | The pit |
 | `wormhole` | A ring of columns, with a stage on either side | The hall with a gallery |
 | `longreach` | A great open hall, with stands to shoot from | A cellar full of small rooms |
+| `homestretch` | Small rooms with doors that never line up | A great open hall, with stands to shoot from |
 
-On the way to each point there is a straight avenue along the outside, where one sees far, and a crooked alley beside it, where nobody does.
+`homestretch` is larger than the others, and has a flag right outside each base instead of one near each point. Nobody can stop a team from taking its own, but only one can be carried at a time, and it is 100 metres to either point. The north is for scatters, the hall in the south for longshots, and in the square between them nobody is far from cover, nor from an enemy.
+
+In the others, two ways lead to each point: a straight avenue along the outside, where one sees far, and a crooked alley beside it, where nobody does.
 
 Beside each flag in `wormhole` is a portal to the hall at the other end. It saves a third of the way, but it is no secret where you come out.
 
@@ -129,7 +132,7 @@ Every player gets a hat in their team's colours: `ballcap`, `top_hat`, `headband
 
 Both take a `type` and a `skin`, and `any` leaves the choice to the game. Shapes and skins are made by `tools/make_hat_textures.py`; run it again after editing (it takes about 20 seconds).
 
-The grenade's shape and paint come from `tools/make_grenade.py`. `render/grenades.py` gives it its light.
+The flag comes from `tools/make_flag.py`, and `render/flag.py` makes it wave. The grenade's shape and paint come from `tools/make_grenade.py`. `render/grenades.py` gives it its light.
 
 ### Sounds
 You hear where things happen, best with headphones: to your left or right, in front or behind (duller), near or far, and behind a wall (much duller and quieter). Motors give away how fast someone moves. Running carries about 30 m, and walking next to nothing.

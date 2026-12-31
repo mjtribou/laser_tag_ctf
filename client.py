@@ -102,6 +102,7 @@ from render.arena_props import ArenaProps
 from render.arena_theme import apply_lighting, load_theme, make_glow, make_sky, make_trim
 from render.blast import Blast
 from render.block_textures import load_block_textures
+from render.flag import Flags
 from render.grenades import Grenades
 from render.hats import HatRack
 from render.blaster_model import BlasterModels
@@ -1339,17 +1340,8 @@ class GameApp(ShowBase):
         self.blasts = []
 
         # flag visuals
-        self.flag_template = None
         self.flag_nodes: Dict[int, NodePath] = {}  # key: team id (TEAM_NEUTRAL or team flag id) -> NodePath
-        self._flag_bounds = None  # (min_v, max_v) if loaded
-        try:
-            self.flag_template = self.loader.loadModel("models/flag.glb")
-            b = self.flag_template.getTightBounds()
-            if b is not None:
-                self._flag_bounds = (b[0], b[1])
-        except Exception as e:
-            print(f"[init] Could not load models/flag.glb: {e}. Using box fallback.")
-            self.flag_template = self.loader.loadModel("models/box")
+        self.flags = Flags(self.loader, float(self.cfg.get("flag", {}).get("scale", 1.2)))
         # determine neutral color (distinct from teams)
         try:
             col = self.cfg.get("colors", {}).get("neutral_flag")
@@ -2783,16 +2775,11 @@ class GameApp(ShowBase):
             root = self.flag_nodes.get(team)
             if root is None:
                 root = self.render.attachNewNode(f"flag-{team}")
-                try:
-                    scale = float(self.cfg.get("flag", {}).get("scale", 1.2))
-                except Exception:
-                    scale = 1.2
-                root.setScale(scale)
-                model_np = self.flag_template.copyTo(root)
-                model_np.setColorScale(self._get_flag_color(team))
+                self.flags.put_up(root, team, self._get_flag_color(team))
                 self.flag_nodes[team] = root
 
             root.setPos(x, y, z)
+            self.flags.wave(team, (x, y, z), ClockObject.getGlobalClock().getDt())
             # After a capture it is away for a while, and while another is carried it is locked. Then it shows as a ghost.
             away = float((a1 or a0).get("back_in", 0.0)) > 0.0 or (bool(carried) and team not in carried)
             root.setTransparency(TransparencyAttrib.MAlpha if away else TransparencyAttrib.MNone)
