@@ -62,7 +62,7 @@ const clock = s => new Date(1000 * s).toLocaleTimeString([], {hour:'numeric', mi
 function chart(series, {format = pct, mark = null, W = 340, H = 170, ends = false, low = null, high = null, unit = '', from = 0} = {}) {
   series = series.filter(([n, p]) => p.length && !hidden.has(n)); if (!series.length) return el('p', {textContent:'Nothing yet.'});
   const vals = series.flatMap(([, p]) => p.map(q => q[1])); if (mark != null) vals.push(mark);
-  const L = 40, B = 22, R = ends ? 98 : 10, end = Math.max(0.1, D.hours);
+  const L = 40, B = 22, R = ends ? 112 : 10, end = Math.max(0.1, D.hours);
   let lo = Math.min(...vals), hi = Math.max(...vals); const pad = (hi - lo || 0.1) * 0.08; lo = low ?? lo - pad; hi = high ?? hi + pad;
   const span = end - from, x = h => L + (h - from) / span * (W - L - R), y = v => (H - B) - (v - lo) / (hi - lo) * (H - B - 8), s = svg('svg', {viewBox:`0 0 ${W} ${H}`, role:'img', 'aria-label':series.map(([n, p]) => `${n} ${format(p[p.length - 1][1])}`).join(', ')});
   const steps = [.01, .02, .05, .1, .2, .25, .5, 1, 2, 5, 10, 20, 25, 50, 100, 200], step = steps.find(q => (hi - lo) / q <= (H > 220 ? 6 : 4)) || 500;
@@ -112,11 +112,12 @@ const split = v => v == null ? '' : `color-mix(in srgb, rgb(var(${v < .5 ? '--lo
 const ABOUT = {rush:'orders to keep moving', ambush:'orders to lie in wait', together:'how close together they are', apart:'robots on different sides', sides:'orders to use a side lane', forward:'robots past the middle', guard:'orders to guard', escort:'orders to escort', hunt:'orders to hunt', steadfast:'orders that stay the same'};
 
 // ---------- Attack and defend ----------
+const PAIR = () => innerWidth > 720 ? {W:500, H:215} : {};  // two charts beside each other are wider than usual
 function balance() {
   const NAMES = {learned:'anyone who has learned', rush:'Comet, who only rushes'}, {lines, arenas} = D.balance, places = [...new Set(Object.values(arenas).flatMap(Object.keys))];
   const told = k => { const s = arenas[k]?.all; return s ? `${pct(s[0])} ± ${Math.round(100 * s[1])}` : 'not known yet'; };
   card('Who wins: attackers or defenders?', `Rounds won by the attackers, against defenders who learn. Lately ${told('learned')} for attackers who learn, and ${told('rush')} for Comet, who only rushes and should never win more than half.`,
-    small(...Object.entries(NAMES).map(([k, n]) => [n[0].toUpperCase() + n.slice(1), 'Rounds won attacking.', chart([[n, lines[k] ?? []]], {mark:.5, low:.2, high:.8, unit:'rounds'})])),
+    small(...Object.entries(NAMES).map(([k, n]) => [n[0].toUpperCase() + n.slice(1), 'Rounds won attacking.', chart([[n, lines[k] ?? []]], {...PAIR(), mark:.5, low:.2, high:.8, unit:'rounds'})])),
     heat(Object.keys(NAMES).filter(k => arenas[k]?.all), places, (k, a) => { const s = arenas[k]?.[a]; return s && {text:Math.round(100 * s[0]), value:s[0], tip:`${pct(s[0])} ± ${Math.round(100 * s[1])}\n${NAMES[k]} on ${a}\n${s[2]} matches`}; }, split));
 }
 
@@ -137,7 +138,7 @@ function draw() {
 
   const W = Math.max(330, main.clientWidth - (innerWidth > 600 ? 64 : 44));
   card('Matches won against the scripted commanders', 'Averaged over all of them. 50% is even. Tap a name to show or hide it everywhere.', legend(),
-    ...(sides.length ? [small(...sides.map(([side, names]) => [side, `Against ${side === 'Attackers' ? 'defenders' : 'attackers'} with a script.`, chart(names.map(n => [n, smooth(of(n, 'scripted'))]), {mark:.5})]))]
+    ...(sides.length ? [small(...sides.map(([side, names]) => [side, `Against ${side === 'Attackers' ? 'defenders' : 'attackers'} with a script.`, chart(names.map(n => [n, smooth(of(n, 'scripted'))]), {...PAIR(), mark:.5})]))]
       : [el('div', {className:'plot'}, chart(learners().map(n => [n, smooth(of(n, 'scripted'))]), {W, H:W > 600 ? 320 : 260, mark:.5, ends:true}))]));
   if (D.balance?.lines) balance();
   reflexes(D.agents?.reflex);
@@ -221,7 +222,7 @@ function before(a, what) {  // agents from before there was one for everything
 }
 function ratings() {
   const rows = D.ratings.filter(r => r.kind !== 'past').concat(D.ratings.filter(r => r.kind === 'past').slice(0, 4)).sort((a, b) => b.rating - a.rating);
-  const narrow = innerWidth < 600, H = 24, W = narrow ? 420 : 860, L = 96, R = 46, lo = Math.min(-50, ...rows.map(r => r.rating - r.unsure)), hi = Math.max(50, ...rows.map(r => r.rating + r.unsure));
+  const narrow = innerWidth < 600, H = 24, W = narrow ? 420 : 860, L = Math.max(96, 18 + 7.6 * Math.max(0, ...rows.map(r => r.name.length))), R = 46, lo = Math.min(-50, ...rows.map(r => r.rating - r.unsure)), hi = Math.max(50, ...rows.map(r => r.rating + r.unsure));
   const x = v => L + (v - lo) / (hi - lo) * (W - L - R), s = svg('svg', {viewBox:`0 0 ${W} ${rows.length * H + 26}`, role:'img', 'aria-label':'Ratings'});
   const step = [50, 100, 200, 400].find(t => (hi - lo) / t < (narrow ? 6 : 9)) || 800;
   for (let t = Math.ceil(lo / step) * step; t <= hi; t += step) s.append(svg('line', {x1:x(t), x2:x(t), y1:0, y2:rows.length * H, stroke:'var(--grid)'}), svg('text', {x:x(t), y:rows.length * H + 18, 'text-anchor':'middle'}, sign(t)));
