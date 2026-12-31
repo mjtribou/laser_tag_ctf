@@ -129,7 +129,8 @@ function draw() {
   const point = ROUNDS ? 'rounds' : 'captures', scripted = Object.keys(D.scripted).filter(n => learners().some(l => D.won[l]?.[n]));
   const at = scrollY; drawn = D.matches; main.replaceChildren(); hush();
   main.append(el('header', {}, el('div', {className:'head'}, el('h1', {textContent:'Commander training'}), state, more),
-    el('p', {textContent:sides.length ? 'One flag, two capture points, no respawns. One team attacks and the other defends, and each side has commanders of its own. They learn by playing the latest and the older ones of the other side, and the scripted commanders.' : ROUNDS ? 'Two flags, two capture points, no respawns. The commanders learn by playing each other, their own older copies and the scripted commanders.' : 'Capture the flag with respawns. The commanders learn by playing each other, their own older copies and the scripted commanders.'})));
+    el('p', {textContent:sides.length ? 'One flag, two capture points, no respawns. One team attacks and the other defends, and each side has commanders of its own. They learn by playing the latest and the older ones of the other side, and the scripted commanders.' : ROUNDS ? 'Two flags, two capture points, no respawns. The commanders learn by playing each other, their own older copies and the scripted commanders.' : 'Capture the flag with respawns. The commanders learn by playing each other, their own older copies and the scripted commanders.'}),
+    ...(D.marks ?? []).map(([h, text]) => el('p', {textContent:`Changed after ${h.toFixed(1)} hours: ${text}. The upright line in the charts shows when.`}))));
   tell();
   const best = learners().filter(n => D.styles[n] && of(n, 'scripted').length).map(n => [n, smooth(of(n, 'scripted')).pop()[1]]).sort((a, b) => b[1] - a[1])[0], speed = D.speed.slice(-5).map(p => p[1]);
   const tiles = el('div', {className:'tiles'}); main.append(tiles);

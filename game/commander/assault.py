@@ -194,6 +194,16 @@ STYLES: Mapping[str, Tuple[Mapping[str, float], Mapping[str, float]]] = {  # how
     "Jester": ({"feint": 1.0}, {"retake": 0.6, "even": 0.4}),
     "Drifter": ({name: 1.0 for name in ATTACKS}, {name: 1.0 for name in DEFENCES}),
 }
+ABOUT: Mapping[str, Tuple[str, str]] = {  # what they are like when they attack, and when they defend
+    "Comet": ("Straight to a point with the flag, and shoots whatever is in between.", "Runs out to see which way you are going."),
+    "Warden": ("In no hurry. Its robots arrive together, and all at the same point.", "Lets you do the work. Both points are already full of its robots."),
+    "Shade": ("Has a look at both points, and takes the one you left.", "Waits between the points until you have made up your mind."),
+    "Convoy": ("Everyone together, one street at a time.", "Bets on one point, and puts nearly everyone there."),
+    "Vulture": ("Comes in from two sides at once.", "Guesses which point it will be, and is often waiting there."),
+    "Gambit": ("Rushes one round, and comes from two sides in the next.", "Risks leaving a point nearly empty, and comes to take it back."),
+    "Jester": ("All that noise at one point? The flag is at the other.", "Lets you think that a point is free."),
+    "Drifter": ("Another plan every round, and none of them yours.", "Never waits in the same place twice."),
+}
 # How well each blaster suits a part, in the order of BLASTERS
 SUITS = {RUN: (2.0, 1.5, 0.2), COVER: (2.0, 1.0, 0.6), AHEAD: (1.5, 2.0, 0.4), FEINT: (1.0, 0.5, 2.0), "guard": (1.5, 1.5, 1.2), "between": (2.0, 1.0, 1.0)}
 LATEST = 0.45  # share of the round that is left when attackers go in, whatever the plan was

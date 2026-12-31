@@ -38,6 +38,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from game.commander.assault import ABOUT, AssaultCommander
 from game.constants import TEAM_BLUE, TEAM_RED
 
 TICK_HZ = 60
@@ -99,7 +100,9 @@ def _set_up(server, scenario: Dict[str, Any], heights: Dict[str, Any]) -> None:
             server._drop_flag(team, x, y, _height_at(heights, x, y))
 
 
-def _about(commander) -> str:
+def _about(commander, team: int) -> str:
+    if isinstance(commander, AssaultCommander):
+        return ABOUT[commander.name][team == TEAM_BLUE]
     return getattr(getattr(commander, "personality", None), "about", "") or getattr(commander, "about", "")
 
 
@@ -148,16 +151,16 @@ class Recorder:
             told[m.pid] = [o.job.name.lower(), None if end is None else int(end), words(o, s.flag is FlagState.OURS), manner(o, s.now), to,
                            [round(float(v), 1) for v in ground.look_out(team, o, 0)[:2]] if o.job is Job.GO and o.watch >= 0 else None]
         known = [[e.pid, *(round(float(v), 1) for v in ground.seen_by(team, *e.spot)[:2]), round(e.seen_ago, 1)] for e in s.known_enemies(12.0)]
-        self.commanders.setdefault(team, self._introduce(commander))["decisions"].append({
+        self.commanders.setdefault(team, self._introduce(commander, team))["decisions"].append({
             "f": self.frames, "fresh": d.fresh, "why": list(self.server.commander_desk.why[team]), "orders": told, "changed": list(d.changed), "known": known,
             "facts": [[f.group, f.text, round(f.weight, 2)] for f in d.facts],
             **({"value": round(d.value, 2)} if d.value is not None and told else {}), **({"weights": d.weights} if d.weights else {}),
         })
 
     @staticmethod
-    def _introduce(commander) -> Dict[str, Any]:
+    def _introduce(commander, team: int) -> Dict[str, Any]:
         layout = getattr(commander, "layout", None)
-        return {"name": commander.name, "about": _about(commander), "plans": [], "version": layout.version if layout else 0, "decisions": []}
+        return {"name": commander.name, "about": _about(commander, team), "plans": [], "version": layout.version if layout else 0, "decisions": []}
 
     def after_tick(self, t: float) -> None:
         """Collect everything that happens between frames."""
@@ -235,7 +238,7 @@ class Recorder:
             self.grenades[g.gid][3].append([round(g.spot[0], 1), round(g.spot[1], 1)])
         for team, commander in self.server.commander_desk.commanders.items():
             if commander is not None:
-                told = self.commanders.setdefault(team, self._introduce(commander))
+                told = self.commanders.setdefault(team, self._introduce(commander, team))
                 if not told["plans"] or told["plans"][-1][1] != commander.plan:
                     told["plans"].append([self.frames, commander.plan])
         self.frames += 1

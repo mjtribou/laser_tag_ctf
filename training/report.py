@@ -21,6 +21,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 import numpy as np
 
 from game.blasters import BLASTERS
+from game.commander.assault import ABOUT
 from game.commander.point_scripted import POINT_PERSONALITIES
 from game.commander.scripted import PERSONALITIES
 
@@ -95,7 +96,7 @@ def _speed(matches: List[Dict[str, Any]], hours: Dict[int, float]) -> List[List[
 RUSHER = "Comet attacks"
 
 
-def _balance(matches: List[Dict[str, Any]], hours: Dict[int, float]) -> Dict[str, Any]:
+def _balance(matches: List[Dict[str, Any]], hours: Dict[int, float], since: int = 0) -> Dict[str, Any]:
     """Return what share of the rounds attackers win, and who only rushes, by round of training and by arena, all against commanders who learn."""
     kinds = {"learned": lambda e: e["red"].get("file") and "-" not in e["red"]["name"], "rush": lambda e: e["red"]["name"] == RUSHER}
     found = {k: [e for e in matches if test(e) and e["blue"].get("file") and "-" not in e["blue"]["name"]] for k, test in kinds.items()}
@@ -110,7 +111,7 @@ def _balance(matches: List[Dict[str, Any]], hours: Dict[int, float]) -> Dict[str
             won, total = sum(c[0] for c in pairs), sum(map(sum, pairs))
             if total >= ENOUGH and r in hours:
                 out["lines"][kind].append([hours[r], round(won / total, 3), total])
-        late = [e for e in some if e["round"] > max(hours, default=0) - LATELY]
+        late = [e for e in some if e["round"] >= max(since, max(hours, default=0) - LATELY + 1)]
         out["arenas"][kind] = {a: _share([e["captures"] for e in late if e["arena"] == a]) for a in sorted({e["arena"] for e in late})}
         out["arenas"][kind]["all"] = _share([e["captures"] for e in late])
     return out
@@ -174,7 +175,7 @@ def _tendencies(folder: Path, file: Path) -> Optional[Dict[str, Any]]:
     return _TENDENCIES[key]
 
 
-def _agent(folder: Path, name: str, matches: List[Dict[str, Any]], hours: Dict[int, float]) -> Optional[Dict[str, Any]]:
+def _agent(folder: Path, name: str, matches: List[Dict[str, Any]], hours: Dict[int, float], since: int = 0) -> Optional[Dict[str, Any]]:
     """Return how teams with an agent do against teams without it, and what it chooses."""
     side, steps = AGENTS[name], list(journal.read(folder / f"{name}.jsonl"))
     if not steps:
@@ -188,7 +189,7 @@ def _agent(folder: Path, name: str, matches: List[Dict[str, Any]], hours: Dict[i
         has = e.get(side, ("", ""))
         if any(has) and not all(has):
             alone[e["round"]].append(e)
-        elif e["round"] > last - 2 * LATELY:  # nobody or everyone has it: does that make rushing pay?
+        elif e["round"] >= max(since, last - 2 * LATELY + 1):  # nobody or everyone has it: does that make rushing pay?
             for i, (me, you) in enumerate((("red", "blue"), ("blue", "red"))):
                 if e[me]["name"] in ("Comet", RUSHER) and e[you].get("file"):
                     rush["with" if all(has) else "without"].append([e["captures"][i], e["captures"][1 - i]])
@@ -204,7 +205,8 @@ def _agent(folder: Path, name: str, matches: List[Dict[str, Any]], hours: Dict[i
                 out.append([hours[r], found[0], found[2]])
         return out
 
-    late = [e for r in range(last - LATELY + 1, last + 1) for e in alone[r]]
+    now = max(first, last - LATELY + 1, since)
+    late = [e for r in range(now, last + 1) for e in alone[r]]
     picks: Dict[str, List[List[float]]] = defaultdict(list)
     for s in steps:
         looks = {"as usual" if what == "usual" and "moves" in s else what: share for what, share in s.get("looks", {}).items()}  # moves have a usual, too
@@ -213,27 +215,29 @@ def _agent(folder: Path, name: str, matches: List[Dict[str, Any]], hours: Dict[i
     file = folder / "weights" / f"{name}-{steps[-1]['update']:04d}.npz"
     return {
         "updates": steps[-1]["update"], "choices": sum(s.get("choices", 0) for s in steps), "began": steps[0]["hours"], "ended": steps[-1]["hours"],
-        "active": last >= max(hours, default=last) - 3, "won": line("captures"), "out": line("tags"), "lately": min(LATELY, last - first + 1),
+        "active": last >= max(hours, default=last) - 3, "won": line("captures"), "out": line("tags"), "lately": max(1, last - now + 1),
         "now": {"won": _share(ours(late, "captures")), "out": _share(ours(late, "tags"))},
         "arenas": {a: _share(ours((e for e in late if e["arena"] == a), "captures")) for a in sorted({e["arena"] for e in late})},
         "rush": {k: _share(v) for k, v in rush.items()}, "picks": picks, "situations": _tendencies(folder, file) if name == "reflex" else None,
     }
 
 
-def collect(folder: Path, recent: int = RECENT) -> Dict[str, Any]:
+def collect(folder: Path, recent: int = RECENT, since: int = 0) -> Dict[str, Any]:
+    """Return the numbers for the page. If the rules changed, only what was played ``since`` that round says how everyone does now."""
     played = list(journal.read(folder / "matches.jsonl"))
     towns = any(e["arena"] in KINDS["assault"].arenas for e in played[:1])
     matches = journal.sided(journal.whole(played)) if towns else journal.whole(played)
     updates = list(journal.read(folder / "updates.jsonl"))
-    late = matches[-recent:]
+    late = [e for e in matches[-recent:] if e["round"] >= since] or matches[-recent:]
     hours = {u["round"]: u["hours"] for u in updates}
     school = [e["round"] for e in matches if e.get("stage") == "school"]
     names = {e[side]["name"] for e in late for side in ("red", "blue")}
     rounds = len(names & set(POINT_PERSONALITIES)) > len(names & set(PERSONALITIES))
-    scripted, likes = (POINT_PERSONALITIES, ROUND_STYLES) if rounds else (PERSONALITIES, STYLES)
+    people, likes = (POINT_PERSONALITIES, ROUND_STYLES) if rounds else (PERSONALITIES, STYLES)
+    scripted = {n: p.about for n, p in people.items()}
     if towns:  # everyone does one of two things, and those with a script are listed for each
-        scripted, likes = {f"{n} {does}": p for does in journal.DOES.values() for n, p in POINT_PERSONALITIES.items()}, ASSAULT_STYLES
-    ratings = _rated(matches, recent, scripted)
+        scripted, likes = {f"{n} {does}": ABOUT[n][i] for i, does in enumerate(journal.DOES.values()) for n in POINT_PERSONALITIES}, ASSAULT_STYLES
+    ratings = _rated([e for e in matches if e["round"] >= since] or matches, recent, scripted)
     scores = table(journal.results(late))
     habits: Dict[str, List[Dict[str, float]]] = defaultdict(list)
     for e in late:
@@ -258,7 +262,7 @@ def collect(folder: Path, recent: int = RECENT) -> Dict[str, Any]:
     for u in updates:
         lines[u["learner"]].append({k: u.get(k) for k in ("hours", "update", "scripted", "last_copy", "reward", "style", "openness", "change", "explained", "new_orders", "habits")})
     return {
-        "name": folder.name, "made": time.time(), "kind": "assault" if towns else "rounds" if rounds else "classic", "scripted": {n: p.about for n, p in scripted.items()},
+        "name": folder.name, "made": time.time(), "kind": "assault" if towns else "rounds" if rounds else "classic", "scripted": scripted,
         "played": (folder / "updates.jsonl").stat().st_mtime if updates else time.time(), "school": hours.get(max(school) + 1) if school else None,
         "won": _won(matches, hours), "speed": _speed(played, hours), "matches": len(played), "recent": len(late),
         "rounds": max((u["round"] for u in updates), default=0), "hours": max((u["hours"] for u in updates), default=0.0),
@@ -270,9 +274,9 @@ def collect(folder: Path, recent: int = RECENT) -> Dict[str, Any]:
         "duels": {a: {b: [round(duels[f"{a}>{b}"] / n, 3), n] for b in BLASTERS if a != b and (n := duels[f"{a}>{b}"] + duels[f"{b}>{a}"])} for a in BLASTERS} if duels else {},
         "reach": _by_reach(late),
         "arenas": {n: {a: [round(float(np.mean(v)), 3), len(v)] for a, v in row.items()} for n, row in arenas.items()},
-        "agents": {name: agent for name in AGENTS if (agent := _agent(folder, name, matches, hours))},
+        "agents": {name: agent for name in AGENTS if (agent := _agent(folder, name, matches, hours, since))},
         "sides": {what: [s.name for s in likes.values() if s.side == team] for team, what in enumerate(("Attackers", "Defenders"))} if towns else {},
-        "balance": _balance(matches, hours) if towns else {}, "lines": lines, "styles": {s.name: s.about for s in likes.values()},
+        "balance": _balance(matches, hours, since) if towns else {}, "lines": lines, "styles": {s.name: s.about for s in likes.values()},
         "captures": round(float(np.mean([sum(e["captures"]) for e in late])), 2) if late else 0,
     }
 
@@ -284,10 +288,10 @@ def _put(file: Path, text: str) -> None:
     partial.replace(file)
 
 
-def write(folder: Path, out: Path, recent: int = RECENT, live: Optional[Dict[str, Any]] = None, marks: Sequence[Tuple[Any, str]] = ()) -> Path:
+def write(folder: Path, out: Path, recent: int = RECENT, live: Optional[Dict[str, Any]] = None, marks: Sequence[Tuple[Any, str]] = (), since: int = 0) -> Path:
     """Make the page. If it is ``live``, its numbers also go into a file beside it, with what else is known."""
     page = (Path(__file__).with_name("report.html")).read_text(encoding="utf-8")
-    numbers = collect(folder, recent)
+    numbers = collect(folder, recent, since)
     if live is not None:
         numbers["live"] = {**live, "file": out.with_suffix(".json").name}
     numbers["marks"] = [[float(hours), text] for hours, text in marks]
@@ -308,6 +312,7 @@ def main() -> None:
     parser.add_argument("--before", help="a command to run each time first, for example to fetch the run from another computer")
     parser.add_argument("--ends", help="when the run should be over, for the page to show, as in 2026-05-31T18:30")
     parser.add_argument("--mark", nargs=2, action="append", default=[], metavar=("HOURS", "TEXT"), help="something that changed during the run, for the page to show")
+    parser.add_argument("--since", type=int, default=0, metavar="ROUND", help="only what was played from this round of training on says how everyone does now, as the rules were others before")
     args = parser.parse_args()
     folder = Path(args.run) if Path(args.run).is_dir() else journal.RUNS / args.run
     out = args.out or folder / "report.html"
@@ -316,7 +321,7 @@ def main() -> None:
         if args.before:
             subprocess.run(args.before, shell=True, timeout=300)
         try:
-            print(write(folder, out, args.recent, live, args.mark), flush=True)
+            print(write(folder, out, args.recent, live, args.mark, args.since), flush=True)
         except Exception as error:
             if not args.every:
                 raise

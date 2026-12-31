@@ -389,7 +389,24 @@ def test_one_side_learns_to_attack_and_the_other_to_defend(tmp_path):
     again.learn()
     data = report.collect(league.folder)
     assert data["kind"] == "assault" and data["sides"]["Attackers"] == ["Raider", "Legion", "Phantom"] and set(data["balance"]["lines"]) == {"learned", "rush"}
-    assert all(n.split()[-1] in ("attacks", "defends") for n in data["scripted"]) and load(league.state.learners[0].file)[1]["name"] == "Raider"
+    assert all(n.split()[-1] in ("attacks", "defends") for n in data["scripted"]) and "both flags" not in " ".join(data["scripted"].values()) and load(league.state.learners[0].file)[1]["name"] == "Raider"
+
+
+def test_a_page_can_leave_out_what_was_played_under_other_rules(tmp_path):
+    from training import report
+
+    def match(number, captures):
+        return {"round": number, "arena": "quayside", "red": {"name": "Comet"}, "blue": {"name": "Hawk", "file": "h.npz"}, "captures": captures,
+                "tags": [1, 1], "habits": [{}, {}], "decisions": [1, 1], "ranges": {}, "stage": "league"}
+
+    for number in (1, 2, 3, 4):
+        journal.add(tmp_path / "updates.jsonl", {"round": number, "hours": number / 10, "learner": "Hawk"})
+        for _ in range(5):
+            journal.add(tmp_path / "matches.jsonl", match(number, [4, 0] if number < 3 else [1, 3]))
+    assert report.collect(tmp_path)["balance"]["arenas"]["rush"]["all"][0] == 0.625
+    data = report.collect(tmp_path, since=3)
+    assert data["balance"]["arenas"]["rush"]["all"][0] == 0.25 and data["recent"] == 10 and data["matches"] == 20
+    assert [r["name"] for r in data["ratings"]][0] == "Hawk"
 
 
 def test_students_copy_only_rounds_that_were_won():
