@@ -10,14 +10,15 @@ from typing import Any, Dict, Tuple, List, Optional, NamedTuple, Iterable, Seque
 
 from .constants import TEAM_RED, TEAM_BLUE, TEAM_NEUTRAL, PLAYER_HEIGHT, PLAYER_RADIUS
 from .bot_coordination import SquadRole
-from .bot_grenades import SAME_TIME, STANDING, WARM, Hands, forget_grenades
+from .bot_grenades import NEAREST as THROW_NEAREST, SAME_TIME, STANDING, WARM, Hands, forget_grenades
+from .gadgets import SENSOR, SMOKE
 from .bot_movement import RouteFollower
 from .bot_skill import PERFECT, BotSkill
 from .blasters import LONGSHOT, PULSE, SCATTER, USUAL
 from .hearing import Rumour
 from .reflexes import Look, Reflex
 from .commander.orders import Fire, Ground, Job, Order, Stance
-from .bot_vision import Clear, best_outlook, eye_of, open_between, visible_part
+from .bot_vision import Clear, best_outlook, eye_of, in_view, open_between, visible_part
 from .surface_nav import ANY, OPEN, RUN_SPEED, TIGHT, SurfaceNav
 from world.map_adapter import TacticalGraph, TacticalNode, TacticalLink
 
@@ -323,6 +324,10 @@ POINT_BLANK = 6.0  # metres; closer than this, holding fire is no use
 COVER_LEAVES = 0.4  # of a magazine
 SET_PACE = 0.85  # of running speed, that bots keep up along a way
 PATIENCE = 6.0  # seconds that they wait, for each place they go to
+SMOKE_FROM, SMOKE_FRESH = 18.0, 6.0  # metres to an enemy who may be watching, and seconds since they were seen, for smoke to be worth it
+SMOKE_AHEAD = 13.0  # metres in front of the thrower, or half way if that is nearer
+SENSORS_APART = 10.0  # metres
+PEST_WITHIN = 15.0  # metres at which a robot shoots a sensor it sees
 ESCORT_PLACES = ((-3.0, 0.0), (5.0, 1.5), (0.0, -4.0), (0.0, 4.0))  # ahead and to the left of the carrier, on the way home
 ALARM_SECONDS = 3.0  # how long defenders react to an enemy nobody sees any more
 
@@ -575,6 +580,7 @@ class AStarBotBrain:
         self._order_turn = 0  # among bots with the same order
         self._ground: Optional[Ground] = None
         self.hands = Hands(skill, gameplay) if gameplay is not None else None  # for grenades, if it may use them
+        self._field: Any = None  # the smoke and the sensors in the arena
         self.reflex: Optional[Reflex] = None  # to choose where to look and what to do in a fight, if it has learned to
         self._waited = (None, 0.0)  # for which goal, and how long, for others to catch up
         self._last_wait = 0.0
@@ -707,7 +713,12 @@ class AStarBotBrain:
         return hit_t
 
     def _clear_view(self, mapdata) -> Clear:
-        """Return a function telling whether nothing is between two points."""
+        """Return a function telling whether nothing is between two points, be it blocks or smoke."""
+        clear = self._no_walls(mapdata)
+        return self._field.through(clear) if self._field is not None else clear
+
+    def _no_walls(self, mapdata) -> Clear:
+        """The same for blocks alone."""
         self._ensure_los_blocks(mapdata)
         if self._voxel_lookup is not None:
             return partial(open_between, self._voxel_lookup.solid, self._voxel_lookup.cube)
@@ -961,7 +972,7 @@ class AStarBotBrain:
         """Return what to watch from a place: the flag's stand if it is in sight, or else the best view that way."""
         if spot not in self._outlooks:
             eye = eye_of(SimpleNamespace(x=spot[0], y=spot[1], z=ctx.me.z))
-            clear = self._clear_view(ctx.mapdata)
+            clear = self._no_walls(ctx.mapdata)
             stands = getattr(ctx.mapdata, "flag_stands", None) or [getattr(ctx.mapdata, "neutral_flag_stand", None) or ctx.enemy_base]
             x, y, z = min(stands, key=lambda s: math.dist(s, spot))
             flag = (x, y, z + 1.0)
@@ -1399,6 +1410,7 @@ class AStarBotBrain:
     def decide(self, me, gs, mapdata) -> Dict:
         if not me.alive:
             return self._out_of_it(me)
+        self._field = getattr(gs, "field", None)
         self.mover.nav = getattr(mapdata, "surface_nav", None)
         self.mover.prefer(likes=handling(me).likes if getattr(me, "carrying_flag", None) is None else ANY)
         now = time.time()
@@ -1476,6 +1488,8 @@ class AStarBotBrain:
             self._aim_point, self._aim_rate = self.hit_from[0], self._turn_rate_engaged
         elif (lead := self._lead(me, now)) is not None:
             self._aim_point = lead
+        elif (pest := self._sensor_in_sight(me, mapdata)) is not None and (self.order is None or self.order.fire is Fire.FREE):
+            self._aim_point, self._aim_rate, self._may_fire = pest, self._turn_rate_engaged, True
         elif decision.focus is not None:
             self._aim_point = tuple(decision.focus)
             self._may_fire = self._covers(me, decision)
@@ -1541,16 +1555,20 @@ class AStarBotBrain:
         if ctx.visible_enemies or decision.name == "dodge" or me.grenades <= 0:
             hands.drop_it()  # shooting is quicker
             return
+        hands.take(getattr(me, "gadget", hands.gadget))
         if hands.throw is not None or not getattr(me, "on_ground", True) or not hands.ready_to_think(ctx.now):
             return
         if me.carrying_flag is not None and decision.name != "hold_point":
             return
-        for target in self._worth_a_grenade(ctx):
+        for target in self._worth_a_grenade(ctx, decision):
             if hands.prepare(me, self.team, target, nav, ctx.now):
                 return
 
-    def _worth_a_grenade(self, ctx: BotContext) -> Iterable[Tuple[float, float, float]]:
+    def _worth_a_grenade(self, ctx: BotContext, decision: BotDecision) -> Iterable[Tuple[float, float, float]]:
         """Yield where to throw one, the best first, as places on the floor."""
+        if self.hands.gadget in (SMOKE, SENSOR):
+            yield from self._worth_smoke(ctx) if self.hands.gadget == SMOKE else self._worth_a_sensor(ctx, decision)
+            return
         fuse, low = self.hands.arm.fuse, 0.5 * PLAYER_HEIGHT
         capture = ctx.gs.capture
         if capture is not None and capture[0] != self.team and capture[2] > fuse + 0.3:
@@ -1564,6 +1582,65 @@ class AStarBotBrain:
         for pid, (spot, seen_at) in sorted(self._enemy_memory_bucket().items(), key=lambda e: -e[1][1]):
             if WARM[0] <= ctx.now - seen_at <= WARM[1] and _PACE.get((self.team, pid), 9.9) < STANDING:
                 yield (spot[0], spot[1], spot[2] - low)
+
+    def _floor_at(self, x: float, y: float, z: float) -> Optional[Tuple[float, float, float]]:
+        floor = self.mover.nav.floor_below(x, y, z)
+        return (x, y, floor) if floor is not None else None
+
+    def _worth_smoke(self, ctx: BotContext) -> Iterable[Tuple[float, float, float]]:
+        """Yield where smoke would keep an enemy from seeing this team, the best first."""
+        me = ctx.me
+        known = [spot for spot, seen_at in self._enemy_memory_bucket().values() if ctx.now - seen_at < SMOKE_FRESH]
+        capture = ctx.gs.capture
+        if capture is not None and capture[0] == self.team:
+            # Between whoever is capturing and the enemies nearest to them.
+            holds = self._ground_at_point(ctx, capture[1], self.team)
+            for spot in sorted(known, key=lambda s: math.dist(s, holds))[:2]:
+                far = math.dist(spot[:2], holds[:2])
+                if far > 8.0:
+                    share = 6.0 / far
+                    yield self._floor_at(holds[0] + (spot[0] - holds[0]) * share, holds[1] + (spot[1] - holds[1]) * share, holds[2] + 1.0) or holds
+        if self._steady:
+            return  # those who wait want to see, too
+        for spot in sorted(known, key=lambda s: math.dist(s, (me.x, me.y, me.z))):
+            far = math.dist(spot[:2], (me.x, me.y))
+            share = min(SMOKE_AHEAD, 0.5 * far) / max(far, 1.0)
+            place = self._floor_at(me.x + (spot[0] - me.x) * share, me.y + (spot[1] - me.y) * share, me.z + (spot[2] - me.z) * share + 0.5) if far >= SMOKE_FROM else None
+            if place is not None:
+                yield place
+        if self.order is not None and self.order.grenade:
+            ahead = self._ahead(ctx, self.order, self.hands.arm.fuse)
+            if ahead is not None:
+                yield ahead
+
+    def _worth_a_sensor(self, ctx: BotContext, decision: BotDecision) -> Iterable[Tuple[float, float, float]]:
+        """Yield where a sensor would watch a way that this robot does not, once it has got to where it stays."""
+        if decision.name not in ("hold_place", "hold_point") or self._ground is None or self._field is None:
+            return
+        points = getattr(ctx.mapdata, "capture_points", None)
+        if not points or not hasattr(self._ground, "ways_in"):
+            return
+        me = ctx.me
+        end = min(range(len(points)), key=lambda i: math.dist(points[i][:2], (me.x, me.y)))
+        ours = [s.at for s in self._field.sensors if s.team == self.team]
+        ways = [w for w in self._ground.ways_in(self.team, end) if all(math.dist(w[:2], s[:2]) > SENSORS_APART for s in ours)]
+        if decision.focus is not None:
+            ways.sort(key=lambda w: -math.dist(w[:2], decision.focus[:2]))
+        for x, y, z in ways:
+            far = math.dist((x, y), (me.x, me.y))
+            if far >= THROW_NEAREST:
+                share = min(1.0, 16.0 / far)
+                place = self._floor_at(me.x + (x - me.x) * share, me.y + (y - me.y) * share, me.z + (z - me.z) * share + 0.5)
+                if place is not None:
+                    yield place
+
+    def _sensor_in_sight(self, me: Any, mapdata: Any) -> Optional[Tuple[float, float, float]]:
+        """Return an enemy sensor that is near and in view, to be shot."""
+        if self._field is None or not self._field.sensors:
+            return None
+        eye, clear = eye_of(me), self._clear_view(mapdata)
+        near = (s.at for s in self._field.sensors if s.team != self.team and math.dist(s.at, eye) < PEST_WITHIN)
+        return next((at for at in near if in_view(eye, me.yaw_rad, me.pitch_rad, at, self._fov) and clear(eye, at)), None)
 
     def _ground_at_point(self, ctx: BotContext, end: int, team: int) -> Tuple[float, float, float]:
         """Return where someone from a team would stand to capture, or the middle of the point if there is no telling."""

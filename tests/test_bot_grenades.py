@@ -134,7 +134,7 @@ def test_a_bot_throws_as_ordered_and_only_once(arena, run_ticks):
     _told(server, red, replace(go(at(End.A, "POINT_FRONT"), Stance.RUSH), grenade=True))
     thrown = []
     server_spawn = server._spawn_grenade
-    server._spawn_grenade = lambda owner, power: (thrown.append(owner.pid), server_spawn(owner, power))
+    server._spawn_grenade = lambda owner, power, *kind: (thrown.append(owner.pid), server_spawn(owner, power, *kind))
     ends = None
     for _ in range(int(6.0 * 60)):
         run_ticks(server, 1 / 60)

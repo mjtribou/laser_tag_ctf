@@ -194,6 +194,10 @@ class PlayerView:
         return self._weapon.blaster
 
     @property
+    def gadget(self) -> str:
+        return self._weapon.gadget
+
+    @property
     def spread_deg(self) -> float:
         return self._weapon.spread_deg
 
@@ -427,6 +431,11 @@ class GameStateView:
     def grenades(self):
         """Every grenade that has not gone off yet."""
         return self._server.thrown()
+
+    @property
+    def field(self):
+        """The smoke and the sensors in the arena."""
+        return self._server.field
 
     @property
     def capture(self) -> Optional[Tuple[int, int, float]]:

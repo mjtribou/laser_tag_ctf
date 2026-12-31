@@ -8,6 +8,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from game.arena_features import ArenaFeatures
 from game.blasters import rules_for
+from game.gadgets import USUAL as USUAL_GADGET, rules_for as rules_for_gadget
 from game.player_movement import PlayerMover
 from game.prediction import carry_out
 from game.rewind import SentUpdates
@@ -51,6 +52,7 @@ class GrenadeRequest:
     entity: int
     owner_pid: int
     power: float
+    gadget: str = USUAL_GADGET
 
 
 def whole(hits: float) -> float:
@@ -130,7 +132,6 @@ class CombatSystem(System):
         self.sent_updates = sent_updates
         self.respawn_seconds = float(server_cfg.get("respawn_seconds", 5.0))
         self.grenade_supply = int(gameplay_cfg.get("grenade_supply", 1))
-        self.grenade_wait = float(gameplay_cfg.get("grenade_wait_seconds", 15.0))
         self.beam_events: List[Dict[str, float]] = []
         self.hit_events: List[HitEvent] = []
         self.grenade_requests: List[GrenadeRequest] = []
@@ -165,12 +166,12 @@ class CombatSystem(System):
 
             if weapon.next_grenade_at and now_t >= weapon.next_grenade_at:
                 weapon.grenades += 1
-                weapon.next_grenade_at = now_t + self.grenade_wait if weapon.grenades < self.grenade_supply else 0.0
+                weapon.next_grenade_at = now_t + self.wait_for(weapon.gadget) if weapon.grenades < self.grenade_supply else 0.0
             if inputs.grenade_charge and inputs.grenade_charge > 0.0:
                 if weapon.grenades > 0:
-                    self.grenade_requests.append(GrenadeRequest(entity, info.pid, float(inputs.grenade_charge)))
+                    self.grenade_requests.append(GrenadeRequest(entity, info.pid, float(inputs.grenade_charge), weapon.gadget))
                     weapon.grenades -= 1
-                    weapon.next_grenade_at = weapon.next_grenade_at or now_t + self.grenade_wait
+                    weapon.next_grenade_at = weapon.next_grenade_at or now_t + self.wait_for(weapon.gadget)
                 inputs.grenade_charge = 0.0
 
             spread_deg = spread_degrees(rules, math.hypot(phys.vx, phys.vy), phys.on_ground, weapon.recoil_accum)
@@ -237,6 +238,10 @@ class CombatSystem(System):
         for _, weapon in self.world.components_of_type(Weapon).items():
             if weapon.shots_remaining <= 0 and now_t >= weapon.reload_end:
                 weapon.shots_remaining = weapon.shots_per_mag
+
+    def wait_for(self, gadget: str) -> float:
+        """Return the seconds until there is another gadget after one was thrown."""
+        return float(rules_for_gadget(self.gameplay_cfg, gadget).get("grenade_wait_seconds", 15.0))
 
     def rules(self, blaster: str) -> Dict[str, Any]:
         """Return the rules for a blaster."""

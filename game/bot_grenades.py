@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from .bot_skill import BotSkill
 from .bot_vision import open_between
 from .constants import PLAYER_HEIGHT
+from .gadgets import BLAST, GADGETS, SENSOR, SMOKE, rules_for
 from .surface_nav import SurfaceNav
 from .throwing import Arm, Throw, aim, flight
 
@@ -17,6 +18,7 @@ Point = Tuple[float, float, float]
 
 NEAREST, FARTHEST = 8.0, 28.0  # metres to a target worth a grenade
 CLOSE_ENOUGH = 0.45  # of the blast's radius: how far off the target one may go off
+SMOKE_WITHIN, SENSOR_WITHIN = 2.0, 3.0  # metres from where they should be that are good enough
 THINK_AGAIN = 0.5  # seconds between looking for something to throw at
 WARM = (0.4, 3.0)  # seconds since an enemy was last seen: long enough to have lost them, not so long that they are gone
 STANDING = 2.5  # metres a second; faster ones will be elsewhere when it goes off
@@ -38,9 +40,9 @@ def forget_grenades() -> None:
 class Grenade:
     """One that has been thrown. Everyone who notices it expects it to end up in the same place."""
 
-    def __init__(self, gid: int, team: int, owner: int, spot: Point, speed: Point, goes_off_at: float) -> None:
+    def __init__(self, gid: int, team: int, owner: int, spot: Point, speed: Point, goes_off_at: float, gadget: str = BLAST) -> None:
         self.gid, self.team, self.owner, self.goes_off_at = gid, team, owner, goes_off_at
-        self.spot, self.speed = spot, speed
+        self.spot, self.speed, self.gadget = spot, speed, gadget
         self._guess: Optional[Point] = None
         self._guessed_at = -math.inf
 
@@ -97,7 +99,9 @@ class Hands:
     """One bot's grenades: what it is about to throw, and those it has noticed."""
 
     def __init__(self, skill: BotSkill, gameplay: Mapping[str, Any]) -> None:
-        self.skill, self.arm = skill, Arm(gameplay)
+        self.skill = skill
+        self._arms = {gadget: Arm(rules_for(gameplay, gadget)) for gadget in GADGETS}
+        self.arm, self.gadget = self._arms[BLAST], BLAST
         self.radius = float(gameplay.get("grenade_radius", 5.0))
         self.throw: Optional[Throw] = None
         self._plan: Tuple[Point, Point, Tuple[float, float, float]] = ((0.0, 0.0, 0.0),) * 3  # from where, at what, and how far off
@@ -111,7 +115,7 @@ class Hands:
         """Return the grenade that will tag this bot if it does nothing, and where that goes off."""
         self._noticed = {g.gid: self._noticed[g.gid] for g in grenades if g.gid in self._noticed}
         for g in grenades:
-            if g.owner == me.pid or (g.team == team and not friendly_fire):
+            if g.gadget != BLAST or g.owner == me.pid or (g.team == team and not friendly_fire):
                 continue
             if g.gid not in self._noticed:
                 eye = (me.x, me.y, me.z + 0.3 * PLAYER_HEIGHT)
@@ -142,6 +146,11 @@ class Hands:
         return place
 
     # ---------- Throwing ----------
+    def take(self, gadget: str) -> None:
+        """Have another gadget to throw."""
+        if gadget != self.gadget:
+            self.gadget, self.arm, self.throw = gadget, self._arms[gadget], None
+
     def ready_to_think(self, now: float) -> bool:
         if now < self._think_at:
             return False
@@ -164,8 +173,8 @@ class Hands:
 
     def _aim(self, me: Any, target: Point, off: Tuple[float, float, float], nav: SurfaceNav) -> bool:
         here = (me.x, me.y, me.z)
-        t = self.throw = aim(self.arm, nav.solid, nav.cube, here, target, CLOSE_ENOUGH * self.radius,
-                             lambda end: blast_reaches(nav, end, target, self.radius))
+        near = {SMOKE: SMOKE_WITHIN, SENSOR: SENSOR_WITHIN}.get(self.gadget, CLOSE_ENOUGH * self.radius)
+        t = self.throw = aim(self.arm, nav.solid, nav.cube, here, target, near, lambda end: blast_reaches(nav, end, target, self.radius))
         if t is None:
             return False
         self._plan = here, target, off

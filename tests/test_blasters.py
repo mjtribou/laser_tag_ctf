@@ -170,7 +170,7 @@ def test_people_choose_before_each_round_and_not_during_it(rounds, run_ticks):
 
 @pytest.mark.parametrize("names", [("Comet", "Vulture"), ("Viper", "Drifter")])
 def test_commanders_hand_them_out_every_round(names):
-    match, seen = Match(Setup("longreach", *names, seed=4, seconds=60.0, per_team=5, to_win=9, pauses=False)), {}
+    match, seen = Match(Setup("longreach", *names, seed=4, seconds=100.0, per_team=5, to_win=9, pauses=False)), {}
 
     def look():
         mode = match.server.game_mode

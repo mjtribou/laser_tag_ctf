@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Set
 
 from game.constants import TEAM_BLUE, TEAM_RED
+from game.gadgets import GADGETS
 
 from .assault import AssaultCommander, AssaultGround
 from .hints import Adviser
@@ -24,6 +25,8 @@ SOONEST = 0.5  # seconds between decisions, however much happens
 SIDES = {TEAM_RED: "red", TEAM_BLUE: "blue"}
 PARTS = {TEAM_RED: "attack", TEAM_BLUE: "defend"}  # where one team attacks
 NOBODY = ("", "none", None)  # every bot for itself
+LIKED = {"attack": (0.4, 0.45, 0.15), "defend": (0.45, 0.15, 0.4)}  # gadgets, in the order of GADGETS
+HABITS = {"Comet": (1.0, 0.0, 0.0)}  # commanders that have their own
 
 Watcher = Callable[[Situation, Commander, Mapping[int, Order]], None]
 
@@ -71,6 +74,7 @@ class CommanderDesk:
         self._seen: Dict[int, Dict[int, float]] = {team: {} for team in SIDES}  # when each enemy last was, in this round
         self._news: Dict[int, List[str]] = {team: [] for team in SIDES}  # what has happened since it last decided
         self.why: Dict[int, List[str]] = {team: [] for team in SIDES}  # what the last decision was for; nothing if it was just time
+        self._gadgets: Dict[int, str] = {}  # for bots whose commander does not choose any, in this round
         self.new_match()
 
     def new_match(self) -> None:
@@ -95,6 +99,16 @@ class CommanderDesk:
         for team in SIDES:
             self.orders[team], self._next[team], self._last[team], self._seen[team] = {}, 0.0, -1e9, {}
             self._news[team] = []
+        self._gadgets.clear()
+
+    def _give_gadgets(self, team: int, situation: Situation, commander: Commander) -> None:
+        """Have bots take the gadgets that their commander chose, or some that suit the team if it does not choose any."""
+        chosen = getattr(commander, "gadgets", None) or {}
+        for m in situation.bots:
+            if m.pid not in chosen and m.pid not in self._gadgets:
+                likes = HABITS.get(commander.name) or (LIKED[PARTS[team]] if self._server.mapdata.assault else (1.0, 0.0, 0.0))
+                self._gadgets[m.pid] = self._dice.choices(GADGETS, likes)[0]
+            self._server.want_gadget(m.pid, chosen.get(m.pid, self._gadgets.get(m.pid, GADGETS[0])))
 
     @property
     def ground(self) -> Ground:
@@ -176,6 +190,8 @@ class CommanderDesk:
         for pid, blaster in getattr(commander, "arms", {}).items() if situation.arming else ():
             if pid in mine:
                 self._server.want_blaster(pid, blaster)
+        if situation.arming:
+            self._give_gadgets(team, situation, commander)
         for pid, turn in turns(orders).items():
             self._server.bot_brains[pid].follow(orders[pid], turn, self.ground)
         for watcher in self.watchers:

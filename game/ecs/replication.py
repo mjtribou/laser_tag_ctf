@@ -109,6 +109,7 @@ class SnapshotBuilder:
                 "landed": stats.landed,
                 "shots": weapon.shots_remaining,
                 "blaster": weapon.blaster,
+                "gadget": weapon.gadget,
                 "reload": max(0.0, weapon.reload_end - now_t),
                 "grenades": weapon.grenades,
                 "grenade_in": max(0.0, weapon.next_grenade_at - now_t),

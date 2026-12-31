@@ -24,6 +24,7 @@ from game.rewind import SentUpdates
 from game.surface_nav import SurfaceNav
 from game.transform import wrap_pi, deg_to_rad, rad_to_deg, forward_vector, heading_forward_xy
 from game.blasters import BLASTERS
+from game.gadgets import BLAST, SENSOR, SMOKE, STANDS, Field, allowed as allowed_gadgets, rules_for as rules_for_gadget
 from game.bot_names import BotNames
 from game.bot_ai import Lookout, SimpleBotBrain, forget_all_enemies, report_enemy, sightings
 from game.bot_coordination import SquadCoordinator
@@ -230,6 +231,7 @@ class LaserTagServer:
         self._last_hitinfo: Dict[int, Tuple[Tuple[float,float,float], Tuple[float,float,float]]] = {}
 
         # Grenade state
+        self.field = Field(now)  # smoke, and sensors
         self._grenades: Dict[int, Dict[str, Any]] = {}  # gid -> {owner, np, node, explode_at}
         self._next_gid: int = 1
         self._recent_explosions: List[Tuple[float, int, float, float, float]] = []  # when, which grenade, and where
@@ -682,7 +684,9 @@ class LaserTagServer:
     def _check_captures(self):
         self.game_mode.check_objectives()
 
-    def _spawn_grenade(self, owner: PlayerView, power: float):
+    def _spawn_grenade(self, owner: PlayerView, power: float, gadget: str = BLAST):
+        """Throw a gadget. All of them fly like a grenade, and differ in what comes of it."""
+        rules = rules_for_gadget(self.cfg["gameplay"], gadget)
         gid = self._next_gid
         self._next_gid += 1
         radius = 0.2
@@ -712,7 +716,7 @@ class LaserTagServer:
         speed = base * min(1.0, power / max_charge)
         owner_vel = Vec3(owner.vx, owner.vy, owner.vz)
         node.setLinearVelocity(Vec3(fx*speed, fy*speed, fz*speed + float(self.cfg["gameplay"].get("grenade_lob_speed", 5.0))) + owner_vel)
-        fuse = float(self.cfg["gameplay"].get("grenade_fuse", 3.0))
+        fuse = float(rules.get("grenade_fuse", 3.0))
         entity = self.ecs.create_entity()
         self.ecs.add_component(entity, Position(x=spawn_x, y=spawn_y, z=spawn_z))
         self.ecs.add_component(
@@ -725,8 +729,8 @@ class LaserTagServer:
                 spawn_time=now(),
             ),
         )
-        self._grenades[gid] = {"owner": owner.pid, "np": np, "node": node, "explode_at": now() + fuse, "entity": entity}
-        print(f'[grenade] spawn gid={gid} owner={owner.pid} power={power:.2f}')
+        self._grenades[gid] = {"owner": owner.pid, "np": np, "node": node, "explode_at": now() + fuse, "entity": entity, "gadget": gadget}
+        print(f'[grenade] spawn gid={gid} owner={owner.pid} power={power:.2f} {gadget}')
 
     def _blast_reaches(self, origin: Tuple[float, float, float], player: PlayerView) -> bool:
         """Return True if the player's head, body or feet are not behind a wall."""
@@ -750,6 +754,7 @@ class LaserTagServer:
             g["np"].removeNode()
             self.ecs.remove_entity(g["entity"])
         self._grenades.clear()
+        self.field.clear()
 
     def thrown(self) -> List[Grenade]:
         """Return the grenades in the air or on the floor, for bots."""
@@ -759,7 +764,7 @@ class LaserTagServer:
             if owner is not None:
                 seen = g.get("seen")
                 if seen is None:
-                    seen = g["seen"] = Grenade(gid, owner.team, owner.pid, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), g["explode_at"])
+                    seen = g["seen"] = Grenade(gid, owner.team, owner.pid, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), g["explode_at"], g["gadget"])
                 seen.spot = tuple(float(v) for v in g["np"].getPos())
                 seen.speed = tuple(float(v) for v in g["node"].getLinearVelocity())
                 out.append(seen)
@@ -772,6 +777,12 @@ class LaserTagServer:
         for gid, g in list(self._grenades.items()):
             if tnow >= g["explode_at"]:
                 pos = g["np"].getPos()
+                if g["gadget"] != BLAST:
+                    self._leave(gid, g, (float(pos.x), float(pos.y), float(pos.z)))
+                    remove.append(gid)
+                    continue
+                thrown_by = self.gs.players.get(g["owner"])
+                self.field.blast(thrown_by.team if thrown_by else None, (pos.x, pos.y, pos.z), radius, self._in_sight)
                 for pid, pl in self.gs.players.items():
                     if not pl.alive or pid == g["owner"]:
                         continue
@@ -793,11 +804,28 @@ class LaserTagServer:
                 self.world.removeRigidBody(g["node"])
                 g["np"].removeNode()
                 remove.append(gid)
+        self.field.update(list(self.gs.players.values()), self._in_sight, report_enemy)
         for gid in remove:
             entity = self._grenades[gid].get("entity")
             if entity is not None:
                 self.ecs.remove_entity(entity)
             del self._grenades[gid]
+
+    def _leave(self, gid: int, g: Dict[str, Any], at: Tuple[float, float, float]) -> None:
+        """Turn a gadget that is not for blasting into what it leaves behind."""
+        rules, owner = rules_for_gadget(self.cfg["gameplay"], g["gadget"]), self.gs.players.get(g["owner"])
+        floor = self.nav.floor_below(*at) if self.nav is not None else None
+        floor = at[2] - 0.2 if floor is None else floor
+        if g["gadget"] == SMOKE:
+            self.field.add_smoke(gid, (at[0], at[1], floor + 0.3 * float(rules.get("smoke_radius", 4.5))), rules)
+        elif g["gadget"] == SENSOR and owner is not None:
+            self.field.add_sensor(gid, owner.team, owner.pid, (at[0], at[1], floor + STANDS), rules)
+        self.world.removeRigidBody(g["node"])
+        g["np"].removeNode()
+
+    def _in_sight(self, a: Tuple[float, float, float], b: Tuple[float, float, float]) -> bool:
+        """Return whether no block is between two places."""
+        return self._voxel_query is None or open_between(self._voxel_query.solid, self._voxel_query.cube, a, b)
 
     # ---------- Input & per-tick ----------
     MAX_QUEUED_SHOTS = 4
@@ -810,6 +838,8 @@ class LaserTagServer:
         """
         if isinstance(data, dict) and data.get("blaster") is not None:
             self.want_blaster(pid, data["blaster"])
+        if isinstance(data, dict) and data.get("gadget") is not None:
+            self.want_gadget(pid, data["gadget"])
         current = self.inputs.setdefault(pid, {})
         current.update(sanitize_input(data))
         fire = bool(current.pop("fire", False))
@@ -842,9 +872,20 @@ class LaserTagServer:
         info = self.ecs.get_component(entity, PlayerInfo) if entity is not None else None
         if info is None or blaster not in BLASTERS:
             return
-        info.wants = blaster
-        if self.game_mode.may_change_blaster(pid) and self.ecs.get_component(entity, Weapon).blaster != blaster:
-            self.game_mode.hand_out_blaster(pid)
+        if info.wants != blaster:
+            info.wants, info.asked_at = blaster, now()
+        if self.game_mode.may_change_blaster(pid):
+            self.game_mode.share_out_blasters(info.team)
+
+    def want_gadget(self, pid: int, gadget: Any) -> None:
+        """Note which gadget someone wants. They get it when they could get another blaster."""
+        entity = self.pid_to_entity.get(pid)
+        info = self.ecs.get_component(entity, PlayerInfo) if entity is not None else None
+        if info is None or gadget not in allowed_gadgets(self.cfg["gameplay"]):
+            return
+        info.wants_gadget = gadget
+        if self.game_mode.may_change_blaster(pid):
+            self.ecs.get_component(entity, Weapon).gadget = gadget
 
     def _sync_inputs_to_ecs(self):
         now_t, holds_fire = now(), not self.game_mode.may_shoot()
@@ -879,6 +920,8 @@ class LaserTagServer:
     def _process_system_events(self) -> None:
         if self.combat_system.beam_events:
             self.recent_beams.extend(self.combat_system.beam_events)
+            for b in self.combat_system.beam_events if self.field.sensors else ():
+                self.field.shot(b["team"], (b["sx"], b["sy"], b["sz"]), (b["ex"], b["ey"], b["ez"]))
             if self.hearing is not None:
                 self.hearing.shots(self.combat_system.beam_events)
 
@@ -888,7 +931,7 @@ class LaserTagServer:
                 continue
             if not owner.alive:
                 continue
-            self._spawn_grenade(owner, req.power)
+            self._spawn_grenade(owner, req.power, req.gadget)
 
         for event in self.combat_system.hit_events:
             victim_pid = self.entity_to_pid.get(event.victim_entity)
@@ -1119,6 +1162,7 @@ class LaserTagServer:
                 {
                     "id": gid,
                     "team": team,
+                    "kind": g["gadget"],
                     "x": float(pos.x),
                     "y": float(pos.y),
                     "z": float(pos.z),
@@ -1164,6 +1208,7 @@ class LaserTagServer:
         if self._match_restart_at is not None:
             snapshot["match_restart_in"] = max(0.0, self._match_restart_at - now_t)
         snapshot["effects"] = self.take_effects()
+        snapshot.update(self.field.snapshot())
         leaders = self.commander_desk.commanders if self.commander_desk is not None else {}
         snapshot["commanders"] = {team: getattr(leaders.get(team), "name", None) for team in (TEAM_RED, TEAM_BLUE)}
 
@@ -1362,7 +1407,7 @@ class LaserTagServer:
             eyes = self.lookouts[p.pid]
             if eyes is None or eyes.team != p.team:
                 fov = self.cfg["server"].get("bot", {}).get("fov_deg", (90.0, 60.0))
-                eyes = self.lookouts[p.pid] = Lookout(p.team, partial(open_between, self._voxel_query.solid, self._voxel_query.cube), fov)
+                eyes = self.lookouts[p.pid] = Lookout(p.team, lambda a, b: not self.field.hides(a, b) and self._in_sight(a, b), fov)
             self.people_see[p.pid] = eyes.look(p, self.gs.players.values(), tnow)
 
     def _update_bots(self):

@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from game.blasters import USUAL
+from game.gadgets import USUAL as USUAL_GADGET
 from game.prediction import MoveQueue
 
 
@@ -56,6 +57,7 @@ class Weapon:
     spread_deg: float = 0.0
     recoil_accum: float = 0.0
     blaster: str = USUAL
+    gadget: str = USUAL_GADGET
     grenades: int = 1
     next_grenade_at: float = 0.0  # when the supply grows by one; 0 when it is full
 
@@ -94,6 +96,8 @@ class PlayerInfo:
     team: int
     is_bot: bool = False
     wants: str = USUAL  # the blaster they chose, which they get the next time that one can be changed
+    asked_at: float = 0.0  # when they chose it, as only a few in a team can have the same
+    wants_gadget: str = USUAL_GADGET
     hat: Optional[Dict[str, str]] = None  # the player's own choice, if they made one
 
 

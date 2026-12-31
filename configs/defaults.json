@@ -81,6 +81,12 @@
       "scatter": {"pellets": 8, "hit_cost": 0.5, "rapid_fire_rate_hz": 1.4, "base_spread_deg": 3.5, "spread_move_factor": 0.5, "shots_per_mag": 6, "reload_seconds": 2.0},
       "longshot": {"hit_cost": 2, "rapid_fire_rate_hz": 2.2, "base_spread_deg": 0.03, "spread_move_factor": 5.0, "shots_per_mag": 6, "reload_seconds": 1.8}
     },
+    "same_blaster_limit": 2,
+    "gadgets": {
+      "blast": {},
+      "smoke": {"grenade_fuse": 2.2, "grenade_wait_seconds": 25.0, "smoke_radius": 4.5, "smoke_seconds": 8.0},
+      "sensor": {"grenade_fuse": 2.2, "grenade_wait_seconds": 25.0, "sensor_reach": 9.0, "sensor_seconds": 30.0}
+    },
     "character_collider": "capsule"
   },
   "map": {

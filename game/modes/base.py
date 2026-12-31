@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import math
 import time
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Tuple, TYPE_CHECKING
 
-from game.blasters import rules_for
+from game.blasters import BLASTERS, rules_for
 from game.constants import TEAM_BLUE, TEAM_RED
 from game.ecs import (
     CharacterBody,
@@ -257,13 +258,52 @@ class GameMode:
 
         return False
 
-    def hand_out_blaster(self, pid: int) -> None:
-        """Give a player the blaster they want, fully loaded."""
+    def _same_blaster_limit(self, members: int) -> int:
+        """Return how many in a team may have the same blaster. Big teams need more, or there would not be enough for all."""
 
+        limit = int(self.server.cfg.get("gameplay", {}).get("same_blaster_limit", 0))
+        return max(limit, math.ceil(members / len(BLASTERS))) if limit > 0 else members
+
+    def shares(self, team: int, changing: Optional[int] = None) -> Dict[int, str]:
+        """Return who in a team gets which blaster: what they want, as long as there is one left.
+
+        Those who can not change now keep theirs, except for whoever is ``changing``
+        anyway. Then people come before bots, and among people whoever asked first.
+        """
+
+        def part(pid: int, kind: Any) -> Any:
+            return self.server.ecs.get_component(self.server.pid_to_entity[pid], kind)
+
+        def turn(pid: int) -> Tuple[bool, float, int]:
+            bot = pid in self.server.bot_brains
+            return bot, 0.0 if bot else part(pid, PlayerInfo).asked_at, pid
+
+        members = {pid: p for pid, p in self.server.gs.players.items() if p.team == team}
+        limit = self._same_blaster_limit(len(members))
+        out = {pid: part(pid, Weapon).blaster for pid, p in members.items() if p.alive and pid != changing and not self.may_change_blaster(pid)}
+        for pid in sorted(members.keys() - out.keys(), key=turn):
+            have, wanted = Counter(out.values()), part(pid, PlayerInfo).wants
+            out[pid] = wanted if have[wanted] < limit else min(BLASTERS, key=lambda b: have[b])
+        return out
+
+    def share_out_blasters(self, team: int) -> None:
+        """Give everyone in a team who can change the blaster that is theirs now."""
+
+        for pid, blaster in self.shares(team).items():
+            if self.may_change_blaster(pid) and self.server.ecs.get_component(self.server.pid_to_entity[pid], Weapon).blaster != blaster:
+                self._hand_out(pid, blaster)
+
+    def hand_out_blaster(self, pid: int) -> None:
+        """Give a player the blaster they want, or another if too many in their team have that one."""
+
+        team = self.server.gs.players[pid].team
+        self._hand_out(pid, self.shares(team, pid)[pid])
+
+    def _hand_out(self, pid: int, blaster: str) -> None:
         entity = self.server.pid_to_entity[pid]
         weapon, info = (self.server.ecs.get_component(entity, kind) for kind in (Weapon, PlayerInfo))
-        rules = rules_for(self.server.cfg.get("gameplay", {}), info.wants)
-        weapon.blaster = info.wants
+        rules = rules_for(self.server.cfg.get("gameplay", {}), blaster)
+        weapon.blaster, weapon.gadget = blaster, info.wants_gadget
         weapon.shots_per_mag = weapon.shots_remaining = int(rules.get("shots_per_mag", 20))
         weapon.reload_end = weapon.recoil_accum = weapon.last_fire_time = 0.0
         weapon.spread_deg = float(rules.get("base_spread_deg", 1.0))
