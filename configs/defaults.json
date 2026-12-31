@@ -24,7 +24,6 @@
     "assault": {
       "to_win": 4,
       "ready_seconds": 5.0,
-      "head_start_seconds": 2.0,
       "hold_seconds": 6.0,
       "round_seconds": 75.0
     },

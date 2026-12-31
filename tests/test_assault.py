@@ -105,22 +105,19 @@ def test_the_last_team_standing_wins_and_the_defenders_if_there_is_none(game, ru
     assert server.game_mode.result == {"team": winner, "why": "elimination"}
 
 
-def test_defenders_get_a_short_head_start_but_nobody_can_shoot_yet(make_server, run_ticks):
-    """A longer one lets them get to the attackers' door before anyone comes out."""
-    server = make_server(server={"rounds": ROUNDS, "assault": {**RULES, "ready_seconds": 3.0, "head_start_seconds": 1.5}}, map_file=_town("saltmarket"))
+def test_nobody_can_set_off_before_the_start(make_server, run_ticks):
+    server = make_server(server={"rounds": ROUNDS, "assault": {**RULES, "ready_seconds": 2.0}}, map_file=_town("saltmarket"))
     red, blue = server.add_player("Red"), server.add_player("Blue")
     run_ticks(server, 0.3)
     was = {pid: (server.gs.players[pid].x, server.gs.players[pid].y) for pid in (red, blue)}
+    moved = lambda: {pid: math.dist((server.gs.players[pid].x, server.gs.players[pid].y), was[pid]) for pid in was}
     server.inputs[red] = {"mz": 1.0, "yaw": -90.0, "fire": True}
     server.inputs[blue] = {"mz": 1.0, "yaw": 90.0, "fire": True}
-    moved = lambda: {pid: math.dist((server.gs.players[pid].x, server.gs.players[pid].y), was[pid]) for pid in was}
+    run_ticks(server, 1.5)
+    assert server.game_mode.phase == "ready" and max(moved().values()) < 0.05
+    assert not server.recent_beams and server.own_state(red) is None and server.own_state(blue) is None
     run_ticks(server, 1.0)
-    assert max(moved().values()) < 0.05 and server.own_state(blue) is None
-    run_ticks(server, 1.0)
-    assert server.game_mode.phase == "ready" and moved()[red] < 0.05 and moved()[blue] > 3.0
-    assert not server.recent_beams and server.own_state(red) is None
-    run_ticks(server, 1.0)
-    assert server.game_mode.phase == "live" and server.recent_beams
+    assert server.game_mode.phase == "live" and server.recent_beams and min(moved().values()) > 1.0
 
 
 def test_nobody_changes_sides_and_the_first_to_enough_wins_the_match(game, run_ticks):
@@ -135,7 +132,7 @@ def test_nobody_changes_sides_and_the_first_to_enough_wins_the_match(game, run_t
 
 def test_the_usual_rules_are_for_four_rounds():
     rules = json.loads((ROOT / "configs" / "defaults.json").read_text())["server"]["assault"]
-    assert rules["to_win"] == 4 and rules["round_seconds"] >= 60.0 and rules["head_start_seconds"] <= 2.0
+    assert rules["to_win"] == 4 and rules["round_seconds"] >= 60.0
 
 
 # ---------- Towns ----------
@@ -145,15 +142,16 @@ def test_a_town_gives_both_teams_a_chance(make_server, town):
     m, nav = server.mapdata, server.nav
 
     def seconds(a, b):
-        return nav.route_length(a, nav.route(a, b)) / 7.0
+        return min(nav.route_length(a, nav.route(a, b, lane)) for lane in (-1, 0, 1)) / 7.0
 
     assert m.assault and m.name and m.about
     flag, points = m.flag_stands[0], m.capture_points
     assert seconds(m.red_base, flag) < 2.0, "the flag is right outside the attackers' base"
     ways = [seconds(flag, p) for p in points]
     assert 8.0 < min(ways) and max(ways) < 1.25 * min(ways) < 18.0, "either point is worth it"
-    for point, way in zip(points, ways):  # defenders get there first, but cannot be at both
-        assert 1.5 < way - seconds(m.blue_base, point) < 6.0
+    # Defenders get there first, but cannot be at both, and one is a little further away for them than the other.
+    lead = [seconds(m.red_base, flag) + way - seconds(m.blue_base, point) for way, point in zip(ways, points)]
+    assert 1.5 < min(lead) and max(lead) < 5.5 and 0.5 < abs(lead[0] - lead[1]) < 1.5
     assert seconds(*points) > 7.0
     eyes = [nav.point(c) for c in nav.reachable]
     ours, theirs = ([(x, y, z + 1.5) for x, y, z in eyes if math.dist((x, y), base[:2]) < 6.0][::3] for base in (m.red_base, m.blue_base))

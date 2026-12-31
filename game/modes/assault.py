@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import math
-import time
 from typing import Any, Dict, Optional, TYPE_CHECKING
 
 from game.constants import TEAM_BLUE, TEAM_RED
@@ -23,27 +22,17 @@ class AssaultMode(CapturePointMode):
     touch the flag. It stays where it is dropped, for another attacker to pick
     up. Nobody changes sides during a match.
 
-    Defenders may set off ``head_start_seconds`` before the others. With a longer
-    one, those who had learned to defend used it to wait at the attackers' door.
+    Everyone sets off at the same time. How soon defenders are at a point is up
+    to the arena: a head start had them wait at the attackers' door instead.
     """
 
     wins_ties = DEFENDERS
-
-    def __init__(self, server, cfg: Dict[str, Any]) -> None:
-        super().__init__(server, cfg)
-        self.head_start_seconds = float(self._rules().get("head_start_seconds", 0.0))
 
     def _rules(self) -> Dict[str, Any]:
         return {**super()._rules(), **self.server.cfg.get("server", {}).get("assault", {})}
 
     def handle_flag_touch(self, player: "PlayerView", team_flag: int, flag: "FlagView") -> bool:
         return player.team != ATTACKERS or super().handle_flag_touch(player, team_flag, flag)
-
-    def frozen(self, pid: Optional[int] = None) -> bool:
-        player = self.server.gs.players.get(pid) if pid is not None else None
-        if player is not None and player.team == DEFENDERS and time.time() >= self.ends_at - self.head_start_seconds:
-            return False
-        return super().frozen()
 
     def flag_return_seconds(self) -> float:
         return math.inf

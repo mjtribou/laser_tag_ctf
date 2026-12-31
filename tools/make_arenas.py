@@ -1401,7 +1401,7 @@ class Town(Arena):
 
 def saltmarket() -> Town:
     a = Town("Saltmarket", "Two squares, and three streets to choose from. The market is in the north, the salt yard in the south, and a fountain in between where everybody meets sooner or later.",
-             base=(-47, 0, 0), other=(45, 0, 0), flag=(-41, 0, 1), points=[(15, 31, 1), (14, -31, 1)], middle=(-8, 0), path_width=36)
+             base=(-47, 0, 0), other=(51, 5, 0), flag=(-41, 0, 1), points=[(15, 31, 1), (14, -31, 1)], middle=(-8, 0), path_width=36)
     for rect in ((-46, -40, 9, 27), (-46, -17, 26, 33), (-22, -14, 31, 41), (-15, 5, 35, 41),  # the long way north
                  (-38, -19, -3, 4), (-9, -3, 6, 25), (-9, 5, 20, 26),  # the middle, and the short way from it
                  (-46, -40, -26, -9), (-46, -13, -33, -26), (-15, 4, -37, -30), (-20, -14, -27, -5),  # the south
@@ -1409,7 +1409,7 @@ def saltmarket() -> Town:
                  (6, 20, -3, 4), (19, 27, -16, 17), (26, 37, -3, 4), (19, 26, 16, 21), (19, 26, -20, -15),  # behind the points
                  (40, 46, 8, 35), (26, 46, 29, 35), (40, 46, -36, -8), (25, 46, -36, -30)):
         a.street(*rect)
-    for rect in ((-52, -37, -9, 10), (-20, 7, -7, 8), (4, 27, 20, 42), (3, 26, -42, -19), (36, 51, -9, 10)):
+    for rect in ((-52, -37, -9, 10), (-20, 7, -7, 8), (4, 27, 20, 42), (3, 26, -42, -19), (36, 47, -9, 10), (46, 58, -3, 13)):
         a.street(*rect, look=SQUARE)
     a.build()
     a.plinth(-41, 0, 2.5)
@@ -1457,7 +1457,7 @@ def saltmarket() -> Town:
 
 def terraces() -> Town:
     a = Town("Terraces", "A town on a hill. One point is up on the highest terrace, the other down in the garden. The balcony between them sees a little of both, and there is a quick way up for those who do not mind being heard.",
-             base=(-47, 0, 0), other=(45, 0, 4), flag=(-41, 0, 1), points=[(14, 28, 7), (14, -29, 1)], middle=(-8, 0), path_width=36, houses=5)
+             base=(-47, 0, 0), other=(54, -10, 4), flag=(-41, 0, 1), points=[(14, 28, 7), (14, -29, 1)], middle=(-8, 0), path_width=36, houses=5)
     a.street(-37, -30, -4, 4)
     a.steps(-30, -16, -4, 4, 0, 4, "E")
     a.steps(-12, -6, 9, 14, 4, 6, "N")
@@ -1484,7 +1484,7 @@ def terraces() -> Town:
     a.steps(40, 46, -17, -8, 0, 4, "N")
     a.street(40, 46, -35, -17)
     a.street(25, 46, -35, -29)
-    for x0, x1, y0, y1, z in ((-52, -36, -9, 9, 0), (-16, 0, -9, 9, 4), (2, 27, 16, 41, 6), (3, 26, -41, -18, 0), (38, 51, -8, 8, 4)):
+    for x0, x1, y0, y1, z in ((-52, -36, -9, 9, 0), (-16, 0, -9, 9, 4), (2, 27, 16, 41, 6), (3, 26, -41, -18, 0), (38, 49, -8, 8, 4), (48, 60, -18, -2, 4)):
         a.street(x0, x1, y0, y1, z, SQUARE)
     a.build()
     a.plinth(-41, 0, 2.5)
@@ -1529,7 +1529,7 @@ def terraces() -> Town:
 
 def quayside() -> Town:
     a = Town("Quayside", "They have drained the canal. Cross it by one of three bridges, or go along the bottom and come up where nobody looks. One point is in the boathouse, the other out on the quay.",
-             base=(-50, 0, 0), other=(46, 0, 0), flag=(-44, 0, 1), points=[(19, 29, 1), (19, -30, 1)], middle=(-9, 0), path_width=36)
+             base=(-50, 0, 0), other=(54, -10, 0), flag=(-44, 0, 1), points=[(19, 29, 1), (19, -30, 1)], middle=(-9, 0), path_width=36)
     a.street(-41, -33, -34, 35)
     for y0, y1 in ((24, 31), (-4, 4), (-33, -26)):
         a.street(-34, -20, y0, y1)
@@ -1554,7 +1554,8 @@ def quayside() -> Town:
     a.street(-56, -40, -9, 9, look=SQUARE)
     a.street(8, 31, 18, 41, look=PLANKS)
     a.street(8, 31, -42, -18, look=SQUARE)
-    a.street(36, 51, -9, 9, look=SQUARE)
+    a.street(36, 49, -9, 9, look=SQUARE)
+    a.street(48, 60, -18, -2, look=SQUARE)
     a.build()
     a.plinth(-44, 0, 2.5)
     a.plinth(19, 29, 3.2, STONE)
