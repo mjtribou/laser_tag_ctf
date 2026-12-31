@@ -105,19 +105,21 @@ def test_the_last_team_standing_wins_and_the_defenders_if_there_is_none(game, ru
     assert server.game_mode.result == {"team": winner, "why": "elimination"}
 
 
-def test_defenders_get_a_head_start_but_nobody_can_shoot_yet(make_server, run_ticks):
-    """Or an attack at full speed would find nobody there."""
-    server = make_server(server={"rounds": ROUNDS, "assault": {**RULES, "ready_seconds": 3.0}}, map_file=_town("saltmarket"))
+def test_defenders_get_a_short_head_start_but_nobody_can_shoot_yet(make_server, run_ticks):
+    """A longer one lets them get to the attackers' door before anyone comes out."""
+    server = make_server(server={"rounds": ROUNDS, "assault": {**RULES, "ready_seconds": 3.0, "head_start_seconds": 1.5}}, map_file=_town("saltmarket"))
     red, blue = server.add_player("Red"), server.add_player("Blue")
     run_ticks(server, 0.3)
     was = {pid: (server.gs.players[pid].x, server.gs.players[pid].y) for pid in (red, blue)}
     server.inputs[red] = {"mz": 1.0, "yaw": -90.0, "fire": True}
     server.inputs[blue] = {"mz": 1.0, "yaw": 90.0, "fire": True}
+    moved = lambda: {pid: math.dist((server.gs.players[pid].x, server.gs.players[pid].y), was[pid]) for pid in was}
     run_ticks(server, 1.0)
-    moved = {pid: math.dist((server.gs.players[pid].x, server.gs.players[pid].y), was[pid]) for pid in was}
-    assert server.game_mode.phase == "ready" and moved[red] < 0.05 and moved[blue] > 3.0
+    assert max(moved().values()) < 0.05 and server.own_state(blue) is None
+    run_ticks(server, 1.0)
+    assert server.game_mode.phase == "ready" and moved()[red] < 0.05 and moved()[blue] > 3.0
     assert not server.recent_beams and server.own_state(red) is None
-    run_ticks(server, 2.0)
+    run_ticks(server, 1.0)
     assert server.game_mode.phase == "live" and server.recent_beams
 
 
@@ -133,7 +135,7 @@ def test_nobody_changes_sides_and_the_first_to_enough_wins_the_match(game, run_t
 
 def test_the_usual_rules_are_for_four_rounds():
     rules = json.loads((ROOT / "configs" / "defaults.json").read_text())["server"]["assault"]
-    assert rules["to_win"] == 4 and rules["round_seconds"] >= 60.0
+    assert rules["to_win"] == 4 and rules["round_seconds"] >= 60.0 and rules["head_start_seconds"] <= 2.0
 
 
 # ---------- Towns ----------

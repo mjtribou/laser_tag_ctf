@@ -22,7 +22,7 @@ def test_bots_play_without_errors(make_server, run_ticks, capsys, path):
     random.seed(7)
     server = make_server(bots=4, map_file=str(path), server={"captures_to_win": 100})
     bounds = [0.5 * b + 5.0 for b in server.mapdata.bounds]
-    travelled = {}
+    travelled, free = {}, {}  # metres, and seconds in which they could walk
 
     def check():
         for pid, p in server.gs.players.items():
@@ -30,12 +30,16 @@ def test_bots_play_without_errors(make_server, run_ticks, capsys, path):
             if p.alive:
                 assert abs(p.x) < bounds[0] and abs(p.y) < bounds[1], f"{p.name} left the map"
                 travelled[pid] = travelled.get(pid, 0.0) + math.hypot(p.vx, p.vy) * TICK_DT
+                free[pid] = free.get(pid, 0.0) + (0.0 if server.game_mode.frozen(pid) else TICK_DT)
 
     run_ticks(server, 60.0, check)
     players = list(server.gs.players.values())
     assert "error" not in capsys.readouterr().out.lower()
     assert len(players) == 8
-    assert min(travelled.values()) > 50.0
+    if server.mapdata.capture_points:  # whoever is out stays out for the round, and some wait for the enemy
+        assert all(travelled[pid] > 0.5 * free[pid] for pid in free), (travelled, free)
+    else:
+        assert min(travelled.values()) > 50.0
     # Nobody comes back within a round, and it takes them longer to meet where the flags are beside the bases.
     assert sum(p.tags for p in players) > (1 if server.mapdata.flags_at_home else 3 if server.mapdata.capture_points else 5)
     falls = sum(1 for event in server.killfeed if event["cause"] == "fall")

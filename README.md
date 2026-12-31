@@ -110,7 +110,7 @@ Green rings are launch pads, and columns of light are portals: step in, and you 
 
 After a capture, the flag is away for as long as it takes to run from a base to the middle, so that the team that scored can be there when it returns. `server.flag_rest_seconds` in `configs/defaults.json` sets a fixed time instead.
 
-Three towns are for one team to attack and the other to defend, which is an experiment. Red has the only flag, right outside its base, and wins a round by holding it at point A or B for six seconds, or by tagging everyone in the blue team. Blue wins if that has not happened when time runs out, or if no attacker is left. Defenders cannot touch the flag. It stays where it is dropped, and any attacker can pick it up again. Defenders may walk to their posts during the countdown, but nobody can shoot yet. Teams keep their parts for the whole match, and the first to win four rounds has won. `server.assault` has the numbers.
+Three towns are for one team to attack and the other to defend, which is an experiment. Red has the only flag, right outside its base, and wins a round by holding it at point A or B for six seconds, or by tagging everyone in the blue team. Blue wins if that has not happened when time runs out, or if no attacker is left. Defenders cannot touch the flag. It stays where it is dropped, and any attacker can pick it up again. Defenders may set off two seconds before the others, but nobody can shoot until the round starts. Teams keep their parts for the whole match, and the first to win four rounds has won. `server.assault` has the numbers.
 
 | Arena | Point A | Point B | In between |
 | --- | --- | --- | --- |
