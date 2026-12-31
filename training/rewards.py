@@ -13,7 +13,7 @@ from typing import Dict, Mapping, Optional
 from game.commander.orders import Job, Lane, Order, Stance, depth_of
 from game.commander.situation import Situation, main_flag
 from game.commander.point_ground import End, Place, end_of
-from game.constants import TEAM_RED
+from game.constants import TEAM_BLUE, TEAM_RED
 
 CAPTURE = 1.0  # or a round won
 WIN = 1.0
@@ -74,8 +74,9 @@ HABITS = ("rush", "ambush", "together", "sides", "forward", "guard", "escort", "
 
 def habits(s: Situation, orders: Mapping[int, Order]) -> Dict[str, float]:
     """Return how a team is playing at this moment."""
-    living = {m.pid for m in s.mates if m.alive}
-    orders = {pid: o for pid, o in orders.items() if pid in living} if s.flags and len(s.flags) > 1 else orders
+    living, rounds = {m.pid for m in s.mates if m.alive}, s.round > 0
+    orders = {pid: o for pid, o in orders.items() if pid in living} if rounds else orders
+    ahead = -1.0 if s.team != TEAM_RED and not getattr(s.ground, "alike", True) else 1.0  # which way the enemy is
     n = max(1, len(orders))
     alive = [m.spot for m in s.mates if m.alive]
     pairs = [math.dist(a[:2], b[:2]) for i, a in enumerate(alive) for b in alive[i + 1:]]
@@ -89,13 +90,13 @@ def habits(s: Situation, orders: Mapping[int, Order]) -> Dict[str, float]:
         "ambush": share(lambda o: o.stance is Stance.AMBUSH),
         "together": max(0.0, 1.0 - sum(pairs) / len(pairs) / (0.3 * s.ground.length)) if pairs else 0.0,
         "sides": share(lambda o: o.lane is not Lane.CENTRE),
-        "forward": sum(a[0] > 0 for a in alive) / max(1, len(alive)),
-        "guard": share(lambda o: o.job is Job.GO and (Place(o.place).name.startswith("POINT") if len(s.flags) > 1 else depth_of(o.place) <= 1)),
+        "forward": sum(ahead * a[0] > 0 for a in alive) / max(1, len(alive)),
+        "guard": share(lambda o: o.job is Job.GO and (Place(o.place).name.startswith("POINT") if rounds else depth_of(o.place) <= 1)),
         "escort": share(lambda o: o.job is Job.ESCORT),
         "hunt": share(lambda o: o.job is Job.HUNT),
         "steadfast": sum(orders[pid] == before.get(pid) for pid in orders) / n,
         # In rounds: how evenly they are divided between the two ends
-        "apart": 2.0 * min(share(lambda o: end_of(o.place) is end) for end in End) if len(s.flags) > 1 else 0.0,
+        "apart": 2.0 * min(share(lambda o: end_of(o.place) is end) for end in End) if rounds else 0.0,
     }
 
 
@@ -108,6 +109,7 @@ class Style:
     likes: Mapping[str, float]
     most: float = 0.6
     plenty: float = 0.35  # as training.taste measures it: beyond this, only winning counts
+    side: Optional[int] = None  # the team that it is for, where one attacks and the other defends
 
     def reward(self, now: Mapping[str, float], share_of_match: float) -> float:
         total = sum(abs(v) for v in self.likes.values()) or 1.0
@@ -126,7 +128,15 @@ ROUND_STYLES: Dict[str, Style] = {s.name: s for s in (
     Style("Phalanx", "One team, one flag, one direction", {"together": 1.0, "escort": 0.6, "apart": -0.5}, plenty=0.45),
     Style("Mirage", "Two flags, two points, and you are looking at the wrong ones", {"apart": 1.0, "sides": 0.7, "together": -0.5}, plenty=0.4),
 )}
+ASSAULT_STYLES: Dict[str, Style] = {s.name: s for s in (
+    Style("Raider", "Is through the door before you have found your post", {"rush": 1.0, "together": 0.5}, plenty=0.45, side=TEAM_RED),
+    Style("Legion", "Five robots, one flag, one street", {"together": 1.0, "escort": 0.6, "apart": -0.5}, plenty=0.45, side=TEAM_RED),
+    Style("Phantom", "You heard them at the other point, did you not?", {"apart": 1.0, "sides": 0.7, "together": -0.5}, plenty=0.4, side=TEAM_RED),
+    Style("Bastion", "Is at both points already, and is not leaving", {"guard": 1.0, "steadfast": 0.4, "hunt": -0.3}, plenty=0.4, side=TEAM_BLUE),
+    Style("Spider", "Lets you come all the way in", {"ambush": 1.0, "apart": 0.6, "rush": -0.5}, plenty=0.4, side=TEAM_BLUE),
+    Style("Hawk", "Comes looking for your flag", {"hunt": 1.0, "rush": 0.5, "guard": -0.3}, plenty=0.35, side=TEAM_BLUE),
+)}
 
 
 def styles(kind: str) -> Dict[str, Style]:
-    return STYLES if kind == "classic" else ROUND_STYLES
+    return STYLES if kind == "classic" else ASSAULT_STYLES if kind.startswith("assault") else ROUND_STYLES

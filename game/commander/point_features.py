@@ -34,7 +34,7 @@ def see(s: Situation, mirror: bool = False) -> View:
     ground, flip = s.ground, -1.0 if mirror else 1.0
     half, wide = 0.5 * ground.length, ground.half_width
     ends = [End.B, End.A] if mirror else [End.A, End.B]
-    flags = s.flags if ground.flags_at_home else [s.flags[end] for end in ends]  # those beside the bases are ours and theirs, whichever way one looks
+    flags = s.flags if ground.flags_at_home else [s.flags[min(end, len(s.flags) - 1)] for end in ends]  # those beside the bases are ours and theirs, whichever way one looks
 
     def spot(p: Sequence[float]) -> List[float]:
         return [p[0] / half, flip * p[1] / wide]

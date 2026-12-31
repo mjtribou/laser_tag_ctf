@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from game.commander.desk import make_commander
+from game.commander.desk import PARTS, make_commander
 from game.commander.features import CLASSIC, SKILL, View
 from game.commander.point_features import POINTS
 from game.commander.policy import PolicyCommander, command, layout_of, load
@@ -59,11 +59,13 @@ class Player:
     warmth: float = 1.0
     blind: bool = False  # takes every bot for an average one
 
-    def commander(self, seed: int, rounds: bool = False):
+    def commander(self, seed: int, rounds: bool = False, side: str = ""):
         if not self.file:
-            return make_commander(self.name, seed, rounds)
+            return make_commander(self.name, seed, rounds, side)
         weights, about = _network(self.file)
-        return Blind(self.name, weights, seed, self.warmth, layout=layout_of(about["version"])) if self.blind else command(self.name, weights, about["version"], seed, warmth=self.warmth)
+        more = {"mirror": False} if side else {}  # the ways to the points are not the same seen from the other end
+        return (Blind(self.name, weights, seed, self.warmth, layout=layout_of(about["version"]), **more) if self.blind
+                else command(self.name, weights, about["version"], seed, warmth=self.warmth, **more))
 
 
 @dataclass(frozen=True)
@@ -109,15 +111,17 @@ def _reflexes(files: Tuple[str, str], sure: bool) -> Optional[Dict[str, Any]]:
 
 def as_setup(game: Game) -> Setup:
     """Return the match to play, with its commanders ready. The same game always gives the same match."""
-    seed, rounds = game.setup.seed, game.setup.arena in KINDS["rounds"].arenas
-    return replace(game.setup, red=game.red.commander(2 * seed, rounds), blue=game.blue.commander(2 * seed + 1, rounds),  reflexes=_reflexes(game.reflexes, game.sure))
+    seed, assault = game.setup.seed, game.setup.arena in KINDS["assault"].arenas
+    rounds, parts = assault or game.setup.arena in KINDS["rounds"].arenas, PARTS if assault else dict.fromkeys(PARTS, "")
+    return replace(game.setup, red=game.red.commander(2 * seed, rounds, parts[TEAM_RED]), blue=game.blue.commander(2 * seed + 1, rounds, parts[TEAM_BLUE]), reflexes=_reflexes(game.reflexes, game.sure))
 
 
 def play(game: Game) -> Played:
     match = Match(as_setup(game))
     desk = match.server.commander_desk
-    kind = "rounds" if match.server.mapdata.capture_points else "classic"
-    layout = POINTS if kind == "rounds" else CLASSIC
+    assault = match.server.mapdata.assault
+    kind = "assault" if assault else "rounds" if match.server.mapdata.capture_points else "classic"
+    layout = CLASSIC if kind == "classic" else POINTS
     players = {TEAM_RED: game.red, TEAM_BLUE: game.blue}
     traces = {team: Trace() for team in game.keep}
     stood: Dict[int, List[float]] = {team: [] for team in SIDES}
@@ -141,7 +145,7 @@ def play(game: Game) -> Played:
         trace.sent.append(sum(m.alive and m.order is not None and orders.get(m.pid, m.order) != m.order for m in situation.bots))
         if not isinstance(commander, PolicyCommander):
             # Learn from a scripted commander what its orders would be as actions, seen both ways.
-            mirror = bool((game.setup.seed + team) % 2)
+            mirror = bool((game.setup.seed + team) % 2) and not assault
             view, before = layout.see(situation, mirror), {m.pid: m.order for m in situation.bots}
             trace.views.append(view)
             trace.actions.append(np.array([layout.to_action(orders[pid], before[pid], mirror) for pid in view.pids]))

@@ -196,6 +196,15 @@ python -m training.tournament scripted training/runs/first --arenas held-back
 python -m training.skill_use training/runs/first            # do they allow for good and poor bots?
 ```
 
+Where one team attacks and the other defends, two networks learn: one for each side. Three commanders share each of them and differ in style, and they only ever meet the other side. They begin with lessons from the scripted commanders, of whom they copy the rounds that were won. The towns are the only arenas they train on.
+
+```bash
+python -m training.imitate --kind "assault school" --out training/runs/start --matches 1500 --seconds 180
+python -m training.league --run towns --kind assault --shared --start training/runs/start --hours 8
+```
+
+To put them to use, copy the networks to `configs/commanders/attack` and `configs/commanders/defend`.
+
 - A run can be stopped at any time. The same command goes on with it.
 - Other computers can help. Start the league with `--helpers`, and on each of the others, with the same code: `python -m training.crew HOST:/path/to/training/runs/first/helpers.sock --workers 13`. They connect over ssh, and may come and go at any time.
 - Matches vary in arena, team size and bot skills. Some arenas are held back, to see how well a commander plays where it never trained (`training/plan.py`).

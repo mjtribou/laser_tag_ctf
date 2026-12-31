@@ -18,7 +18,8 @@ import numpy as np
 
 from game.commander.features import Layout
 from game.commander.point_features import POINTS
-from game.commander.plans import LAYOUT, PLAN_LAYERS, leanings
+from game.commander.plans import LAYOUT, PLAN_LAYERS, PLANS, leanings
+from game.commander.point_ground import Place
 from game.commander.policy import layers, read, save
 from game.commander.spot_features import SPOTS
 
@@ -81,6 +82,24 @@ def _with_plans(weights: Mapping[str, np.ndarray], layout: Layout) -> Dict[str, 
 def _with_blasters(weights: Mapping[str, np.ndarray], layout: Layout) -> Dict[str, np.ndarray]:
     """For commanders from before there were several blasters. They pick them at random until they have learned more."""
     return _wider(weights, layout, {"arm": None})
+
+
+def for_side(weights: Mapping[str, np.ndarray], part: str, to: Layout = LAYOUT, plans: float = 0.5) -> Dict[str, np.ndarray]:
+    """Return the network for one who only attacks or only defends, given plans if it had none.
+
+    A team that agrees on one point does better than one where everyone picks
+    for themselves, so ``plans`` makes having none less likely than elsewhere.
+    Defenders wait on their own side, not in front of the other base.
+    """
+    out = upgrade(weights, to=to)
+    out["plan.bias"][0] = plans
+    if part == "defend":
+        says, wait = out["plan_says.weight"], PLANS.index("wait")
+        ours, theirs = (to.slices["place"].start + int(Place[f"{whose}_BASE"]) for whose in ("OUR", "THEIR"))
+        for a, b in ((ours, theirs), *((to.slices["place"].start + int(Place[f"FLAG_OURS_{end}"]), to.slices["place"].start + int(Place[f"POINT_BACK_{end}"])) for end in "AB"),
+                     (to.slices["place"].start + int(Place["OUR_STREET"]), to.slices["place"].start + int(Place["THEIR_STREET"]))):
+            says[[a, b], wait] = says[[b, a], wait]
+    return out
 
 
 def main() -> None:

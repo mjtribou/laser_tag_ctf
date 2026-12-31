@@ -31,6 +31,7 @@ class Kind:
     to_win: int = 3
     pauses: bool = True
     spots: bool = False  # whether commanders have a map
+    sides: bool = False  # whether one team attacks and the other defends, each with commanders of its own
 
     @property
     def usual(self) -> Tuple[str, ...]:
@@ -49,6 +50,9 @@ KINDS: Dict[str, Kind] = {
 }
 KINDS["spots"] = replace(KINDS["rounds"], layout=SPOTS, spots=True)  # the same game, for commanders with a map
 KINDS["plans"] = replace(KINDS["spots"], layout=LAYOUT)  # and for those that make plans as well
+# One team attacks, and the other defends.
+KINDS["assault"] = replace(KINDS["plans"], arenas={"saltmarket": 1, "terraces": 1, "quayside": 1}, seconds=180.0, to_win=4, sides=True)
+KINDS["assault school"] = replace(KINDS["assault"], layout=POINTS, spots=False)  # to learn from the scripted ones, who have no map
 
 
 def skills(dice: random.Random, uneven: float = 0.08) -> Dict[str, Any]:

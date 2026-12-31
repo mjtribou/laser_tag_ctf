@@ -18,11 +18,13 @@ from pathlib import Path
 from typing import List
 
 from game.commander.policy import learned
+from game.constants import TEAM_BLUE, TEAM_RED
 
 from . import journal
 from .plan import KINDS, setup
 from .ratings import print_ratings, rate, table
 from .crew import Crew
+from .rewards import ASSAULT_STYLES
 from .rollout import Game, Player
 
 
@@ -34,7 +36,8 @@ def players(names: List[str], warmth: float = 1.0, kind: str = "classic") -> Lis
         if name == "scripted":
             out += [Player(n) for n in scripted]
         elif name == "learned":
-            out += [Player(n, str(p), warmth=warmth) for n, p in learned(kind != "classic").items()]
+            files = {**learned(side="attack"), **learned(side="defend")} if KINDS[kind].sides else learned(kind != "classic")
+            out += [Player(n, str(p), warmth=warmth) for n, p in files.items()]
         elif name.endswith(".npz"):
             out.append(Player(path.stem, str(path.resolve()), warmth=warmth))
         elif (path / "league.json").exists():
@@ -44,9 +47,20 @@ def players(names: List[str], warmth: float = 1.0, kind: str = "classic") -> Lis
     return list({p.name: p for p in out}.values())
 
 
+def can(player: Player, team: int) -> bool:
+    """Return whether a player can be on a team, where one attacks and the other defends."""
+    style = ASSAULT_STYLES.get(player.name.partition("-")[0])
+    return not player.file or style is None or style.side == team
+
+
 def schedule(who: List[Player], arenas: List[str], each: int, seconds: float, seed: int, only_mixed: bool = False, kind: str = "classic") -> List[Game]:
     """Return the matches. ``only_mixed`` leaves out those between two scripted commanders."""
     dice, games = random.Random(seed), []
+    if KINDS[kind].sides:
+        for a, b in itertools.product(who, who):
+            if can(a, TEAM_RED) and can(b, TEAM_BLUE) and (a.file or b.file or not only_mixed):
+                games += [Game(replace(setup(dice, seconds, kind), arena=arena, per_team=5), a, b) for arena in arenas for _ in range(2 * each)]
+        return games
     for a, b in itertools.combinations(who, 2):
         if only_mixed and not (a.file or b.file):
             continue
@@ -82,8 +96,8 @@ def main() -> None:
         for played in crew.play(games):
             entries.append(journal.match_entry(played, stage="tournament"))
             journal.add(file, entries[-1])
-    results = journal.results(entries)
-    print(print_ratings(rate(results, kind.scripted)))
+    results = journal.results(journal.sided(entries) if kind.sides else entries)
+    print(print_ratings(rate(results, [f"{n} {does}" for n in kind.scripted for does in journal.DOES.values()] if kind.sides else kind.scripted)))
     scores = table(results)
     ranked = sorted(scores, key=lambda n: -sum(s for s, _ in scores[n].values()) / len(scores[n]))
     print("\nScore of each row against each column, in %")

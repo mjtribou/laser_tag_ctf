@@ -199,13 +199,13 @@ def test_every_commander_knows_how_to_attack_and_to_defend():
     assert set(STYLES) == set(POINT_PERSONALITIES)
     for attack, defence in STYLES.values():
         assert set(attack) <= set(ATTACKS) and set(defence) <= set(DEFENCES)
-    assert isinstance(make_commander("learned", assault=True, rounds=True), AssaultCommander)  # nobody has learned it yet
+    assert isinstance(make_commander("scripted", rounds=True, side="attack"), AssaultCommander)
 
 
 @towns
 def test_bots_play_it_out(town):
     """Attackers get the flag and bring it to a point; defenders go to both."""
-    match = Match(Setup(town, make_commander("Convoy", 1, rounds=True, assault=True), make_commander("Warden", 2, rounds=True, assault=True), seed=3, seconds=60.0, pauses=False, to_win=9))
+    match = Match(Setup(town, make_commander("Convoy", 1, rounds=True, side="attack"), make_commander("Warden", 2, rounds=True, side="defend"), seed=3, seconds=60.0, pauses=False, to_win=9))
     server, seen = match.server, {"carried": False, "guards": set(), "ends": 0}
 
     def look():
@@ -222,7 +222,7 @@ def test_bots_play_it_out(town):
 
 def test_defenders_all_go_to_where_the_flag_is_seen():
     """It takes the flag to win at a point, so nobody has to stay at the other one."""
-    commander = make_commander("Warden", 1, rounds=True, assault=True)
+    commander = make_commander("Warden", 1, rounds=True, side="defend")
     match = Match(Setup("saltmarket", "none", commander, seed=5, seconds=30.0, pauses=False))
     server, ground = match.server, match.server.commander_desk.ground
     bots = tuple(Mate(i, True, True, 0.0, ground.points[i % 2], False, 0, 1.0, None) for i in range(5))
@@ -246,3 +246,35 @@ def test_people_are_told_what_to_do(make_server, run_ticks):
     for pid in (red, blue):
         hint = server.commander_desk.adviser.tell(pid, time())
         assert hint and hint["text"] and "our side" not in hint["text"].lower()
+
+
+def test_commanders_with_a_map_see_a_town_as_it_is():
+    """Nothing is turned round for the defenders, and there is one flag for both ends."""
+    import numpy as np
+
+    from game.commander.plans import LAYOUT
+    from game.commander.spots import SPOTS
+    from training.match import CommanderEnv
+
+    seen = {}
+    for team in (TEAM_RED, TEAM_BLUE):
+        s = CommanderEnv(team).reset(Setup("terraces", "Comet", "Warden", seed=3, seconds=30, per_team=3))
+        view, spots = LAYOUT.see(s), s.ground.spots
+        assert len(spots.places) == SPOTS and len(view.flags) == 2 and view.flags[0] == view.flags[1]
+        assert [spots.nearest(m.spot) for m in sorted(s.mates, key=lambda m: m.pid)] == list(view.at)
+        assert all(np.isfinite(x).all() and np.abs(x).max() < 6.0 for x in (view.mates, view.enemies, view.whole, spots.facts))
+        seen[team] = view, spots
+    x, y, z = seen[TEAM_BLUE][1].stand(TEAM_BLUE, 5)
+    assert (x, y, z) == seen[TEAM_BLUE][1].stand(TEAM_RED, 5) == pytest.approx(tuple(seen[TEAM_BLUE][1].places[5]))
+    assert seen[TEAM_RED][0].mates[0, 2] < 0 < seen[TEAM_BLUE][0].mates[0, 2]  # on their own side of the town
+
+
+def test_learned_commanders_do_what_they_have_learned(tmp_path, monkeypatch):
+    from game.commander import policy
+    from game.commander.point_features import POINTS
+
+    monkeypatch.setattr(policy, "FOLDER", tmp_path)
+    weights = {f"{name}.{what}": __import__("numpy").zeros((to, into) if what == "weight" else to) for name, (into, to) in policy.layers(POINTS).items() for what in ("weight", "bias")}
+    policy.save(tmp_path / "attack" / "Raider.npz", weights, {}, POINTS)
+    assert make_commander("learned", 1, rounds=True, side="attack").name == "Raider" and make_commander("Raider", 1, rounds=True, side="attack").mirror is False
+    assert isinstance(make_commander("learned", 1, rounds=True, side="defend"), AssaultCommander)  # nobody has learned that yet

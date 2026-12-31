@@ -15,6 +15,7 @@ from .match import Setup
 from .rollout import Game, Played, Player
 
 ROOT = Path(__file__).resolve().parents[1]
+DOES = {"red": "attacks", "blue": "defends"}
 RUNS = Path(__file__).resolve().parent / "runs"
 
 
@@ -70,6 +71,11 @@ def score_of(entry: Dict[str, Any]) -> float:
     """Return red's score: 1 for a win, a half for a draw."""
     red, blue = entry["captures"]
     return 0.5 if red == blue else float(red > blue)
+
+
+def sided(entries: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Call scripted commanders by what they do where one team attacks and the other defends: that is as good as two different ones."""
+    return [{**e, **{side: {**e[side], "name": f"{e[side]['name']} {does}"} for side, does in DOES.items() if not e[side].get("file")}} for e in entries]
 
 
 def results(entries: List[Dict[str, Any]]) -> List[Tuple[str, str, float]]:

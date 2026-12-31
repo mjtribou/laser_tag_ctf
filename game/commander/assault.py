@@ -12,6 +12,7 @@ from dataclasses import replace
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 from game.blasters import BLASTERS
+from game.bot_vision import open_between
 from game.constants import TEAM_RED
 
 from .orders import SPOTS, Job, Order, Stance
@@ -26,6 +27,7 @@ LANES = {End.A: Route.OURS, End.B: Route.THEIRS}  # the outer way to each point
 
 
 class AssaultGround(PointGround):
+    alike = False
     WORDS = {
         "OUR_BASE": "Stay near their base", "OUR_STREET": "Wait outside the base", "CENTRE": "Hold the middle", "THEIR_STREET": "Stay between the points",
         "THEIR_BASE": "Fall back to the far base", "FLAG_OURS": "Hold the way into {}", "FLAG_THEIRS": "Watch the way into {} from the middle",
@@ -49,6 +51,7 @@ class AssaultGround(PointGround):
         self._holding = [self._sheltered(self.points[end]) for end in End]
         self._spots: List[List[Point]] = []
         self._centres: List[Point] = []
+        self._worth: List[List[List[List[Point]]]] = []  # the ways to keep an eye on, by place and team
         self._views: List[List[List[List[Tuple[Point, Sequence[Point]]]]]] = []  # by place, team and spot
         for place, (x, y, z) in self._targets().items():
             end = end_of(place)
@@ -61,6 +64,7 @@ class AssaultGround(PointGround):
                     spots.append(p)
             spots = spots or [self._floor((x, y, z))]
             self._spots.append(spots)
+            self._worth.append(worth)
             self._views.append([[self._outlooks(p, worth[team]) for p in spots] for team in (0, 1)])
             self._centres.append((x, y, spots[0][2]))
 
@@ -129,20 +133,37 @@ class AssaultGround(PointGround):
     def ways_in(self, team: int, end: int) -> List[Point]:
         return self._enemy_ways[team][end]
 
-    def stand(self, team: int, order: Order, turn: int) -> Point:
-        return self.spot(team, order.place, turn)
-
     def look_out(self, team: int, order: Order, turn: int, coming: Optional[Sequence[float]] = None) -> Optional[Point]:
-        return self.watch(team, order.place, turn, coming)
+        if order.watch >= 0 or order.spot < 0:
+            return super().look_out(team, order, turn, coming)
+        key = order.spot, order.place, team
+        if key not in self._kept:
+            self._kept[key] = self._outlooks(self.spots.stand(team, order.spot), self._worth[order.place][team])
+        return self._pick(team, self._kept[key], order.place + turn, coming)
 
     def watch(self, team: int, number: int, turn: int = 0, coming: Optional[Sequence[float]] = None) -> Optional[Point]:
         views = self._views[number][team]
-        options = views[turn % len(views)]
+        return self._pick(team, views[turn % len(views)], number + turn, coming)
+
+    def _pick(self, team: int, options: Sequence[Tuple[Point, Sequence[Point]]], turn: int, coming: Optional[Sequence[float]]) -> Optional[Point]:
         if not options:
             return None
         if coming is not None and turn % 2 == 0:
             return min(options, key=lambda o: min(math.dist(p[:2], coming[:2]) for p in o[1]))[0]
-        return options[(number + turn) % len(options)][0]
+        return options[turn % len(options)][0]
+
+    def traits(self, end: End) -> Tuple[float, float, float, float]:
+        """Return what sets a point apart: how far it is from each base and from the other point, and how open it is."""
+        if end not in self._traits:
+            def way(a: Point, b: Point) -> float:
+                return self.nav.route_length(a, self.nav.route(a, b)) / self.length
+
+            x, y, z = self._holding[end]
+            near = [p for p in self._all if math.dist(p[:2], (x, y)) < 25.0]
+            seen = sum(open_between(self.nav.solid, self.nav.cube, (p[0], p[1], p[2] + 1.5), (x, y, z + 0.9)) for p in near)
+            traits = (way(self.bases[0], self.points[end]), way(self.bases[1], self.points[end]), way(self.points[end], self.points[end.other]), seen / max(1, len(near)))
+            self._traits = {**self._traits, end: traits}  # a new one, as copies share the old
+        return self._traits[end]
 
 
 # ---------- Commanders ----------

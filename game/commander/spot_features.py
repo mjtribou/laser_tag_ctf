@@ -64,7 +64,7 @@ def see(s: Situation, mirror: bool = False) -> SpotView:
         s.ground.name, mirror, np.array(at, np.int16), np.array(bound, np.int16),
         np.array([spots.nearest(e.spot) if k else NOWHERE for e, k in zip(s.enemies, known)], np.int16),
         np.array([1.0 - e.seen_ago / MEMORY if k else 0.0 for e, k in zip(s.enemies, known)], np.float32),
-        np.array([spots.nearest(p) for _, p in (s.flags[::-1] if mirror and not s.ground.flags_at_home else s.flags)], np.int16),
+        np.array([spots.nearest(p) for _, p in ((s.flags[::-1] if mirror and not s.ground.flags_at_home else s.flags) * 2)[:2]], np.int16),
     )
 
 

@@ -7,9 +7,9 @@
 <title>Commander training</title>
 <style>
 :root { color-scheme:light; --page:#f6f6f5; --card:#fff; --ink:#191919; --soft:#666; --grid:#e4e4e2; --mid:#efefef;
-  --s1:#257de0; --s2:#f47230; --s3:#00b894; --s4:#f2a600; --other:#8a8a8a; --low:236,70,71; --high:37,125,224; }
+  --s1:#257de0; --s2:#f47230; --s3:#00b894; --s4:#f2a600; --s5:#7a4fd0; --s6:#e0559f; --other:#8a8a8a; --low:236,70,71; --high:37,125,224; }
 @media (prefers-color-scheme:dark) { :root { color-scheme:dark; --page:#111; --card:#191919; --ink:#efefef; --soft:#9c9c9c; --grid:#303030; --mid:#383838;
-  --s1:#338ced; --s2:#e76624; --s3:#00a888; --s4:#d28e05; --other:#8a8a8a; --low:235,98,99; --high:51,140,237; } }
+  --s1:#338ced; --s2:#e76624; --s3:#00a888; --s4:#d28e05; --s5:#9069dc; --s6:#d9539a; --other:#8a8a8a; --low:235,98,99; --high:51,140,237; } }
 * { box-sizing:border-box; }
 body { margin:0; background:var(--page); color:var(--ink); font:15px/1.5 system-ui,sans-serif; }
 main { max-width:1080px; margin:0 auto; padding:28px 16px 60px; display:grid; gap:16px; grid-template-columns:minmax(0,1fr); }
@@ -111,14 +111,24 @@ function heat(rows, cols, cell, paint) {
 const split = v => v == null ? '' : `color-mix(in srgb, rgb(var(${v < .5 ? '--low' : '--high'})) ${Math.round(Math.min(1, Math.abs(v - .5) * 2) * 70)}%, var(--mid))`;
 const ABOUT = {rush:'orders to keep moving', ambush:'orders to lie in wait', together:'how close together they are', apart:'robots on different sides', sides:'orders to use a side lane', forward:'robots past the middle', guard:'orders to guard', escort:'orders to escort', hunt:'orders to hunt', steadfast:'orders that stay the same'};
 
+// ---------- Attack and defend ----------
+function balance() {
+  const NAMES = {learned:'anyone who has learned', rush:'Comet, who only rushes'}, {lines, arenas} = D.balance, places = [...new Set(Object.values(arenas).flatMap(Object.keys))];
+  const told = k => { const s = arenas[k]?.all; return s ? `${pct(s[0])} ± ${Math.round(100 * s[1])}` : 'not known yet'; };
+  card('Who wins: attackers or defenders?', `Rounds won by the attackers, against defenders who learn. Lately ${told('learned')} for attackers who learn, and ${told('rush')} for Comet, who only rushes and should never win more than half.`,
+    small(...Object.entries(NAMES).map(([k, n]) => [n[0].toUpperCase() + n.slice(1), 'Rounds won attacking.', chart([[n, lines[k] ?? []]], {mark:.5, low:.2, high:.8, unit:'rounds'})])),
+    heat(Object.keys(NAMES).filter(k => arenas[k]?.all), places, (k, a) => { const s = arenas[k]?.[a]; return s && {text:Math.round(100 * s[0]), value:s[0], tip:`${pct(s[0])} ± ${Math.round(100 * s[1])}\n${NAMES[k]} on ${a}\n${s[2]} matches`}; }, split));
+}
+
 // ---------- The page ----------
 const state = el('span', {className:'state'}), more = el('nav');
 function draw() {
-  SLOT = {}; Object.keys(D.styles).forEach((n, i) => SLOT[n] = `var(--s${i + 1})`); for (const n of ['with it', ...[FIGHT, QUIET].flatMap(Object.values).map(c => c[0].toLowerCase())]) SLOT[n] = 'var(--s1)'; ROUNDS = D.kind === 'rounds';
+  SLOT = {}; Object.keys(D.styles).forEach((n, i) => SLOT[n] = `var(--s${i + 1})`); for (const n of ['with it', ...[FIGHT, QUIET].flatMap(Object.values).map(c => c[0].toLowerCase())]) SLOT[n] = 'var(--s1)'; SLOT['anyone who has learned'] = 'var(--s1)'; SLOT['Comet, who only rushes'] = 'var(--s2)'; ROUNDS = D.kind !== 'classic';
+  const sides = Object.entries(D.sides ?? {}).map(([side, names]) => [side, learners().filter(n => names.includes(n))]);
   const point = ROUNDS ? 'rounds' : 'captures', scripted = Object.keys(D.scripted).filter(n => learners().some(l => D.won[l]?.[n]));
   const at = scrollY; drawn = D.matches; main.replaceChildren(); hush();
   main.append(el('header', {}, el('div', {className:'head'}, el('h1', {textContent:'Commander training'}), state, more),
-    el('p', {textContent:ROUNDS ? 'Two flags, two capture points, no respawns. The commanders learn by playing each other, their own older copies and the scripted commanders.' : 'Capture the flag with respawns. The commanders learn by playing each other, their own older copies and the scripted commanders.'})));
+    el('p', {textContent:sides.length ? 'One flag, two capture points, no respawns. One team attacks and the other defends, and each side has commanders of its own. They learn by playing the latest and the older ones of the other side, and the scripted commanders.' : ROUNDS ? 'Two flags, two capture points, no respawns. The commanders learn by playing each other, their own older copies and the scripted commanders.' : 'Capture the flag with respawns. The commanders learn by playing each other, their own older copies and the scripted commanders.'})));
   tell();
   const best = learners().filter(n => D.styles[n] && of(n, 'scripted').length).map(n => [n, smooth(of(n, 'scripted')).pop()[1]]).sort((a, b) => b[1] - a[1])[0], speed = D.speed.slice(-5).map(p => p[1]);
   const tiles = el('div', {className:'tiles'}); main.append(tiles);
@@ -127,14 +137,18 @@ function draw() {
 
   const W = Math.max(330, main.clientWidth - (innerWidth > 600 ? 64 : 44));
   card('Matches won against the scripted commanders', 'Averaged over all of them. 50% is even. Tap a name to show or hide it everywhere.', legend(),
-    el('div', {className:'plot'}, chart(learners().map(n => [n, smooth(of(n, 'scripted'))]), {W, H:W > 600 ? 320 : 260, mark:.5, ends:true})));
+    ...(sides.length ? [small(...sides.map(([side, names]) => [side, `Against ${side === 'Attackers' ? 'defenders' : 'attackers'} with a script.`, chart(names.map(n => [n, smooth(of(n, 'scripted'))]), {mark:.5})]))]
+      : [el('div', {className:'plot'}, chart(learners().map(n => [n, smooth(of(n, 'scripted'))]), {W, H:W > 600 ? 320 : 260, mark:.5, ends:true}))]));
+  if (D.balance?.lines) balance();
   reflexes(D.agents?.reflex);
-  const plain = scripted.includes('Comet') ? 'Comet only rushes and shoots: above 50% means that tactics pay. ' : '';
+  const plain = scripted.some(n => n.startsWith('Comet')) ? 'Comet only rushes and shoots: above 50% means that tactics pay. ' : '';
   card(`Share of ${point} won, by opponent`, `${plain}Each point counts at least the last ten rounds of training, so small wiggles are luck.`, small(...scripted.map(o =>
     [o, D.scripted[o], chart(learners().map(n => [n, D.won[n]?.[o] || []]), {mark:.5, low:.2, high:1, unit:point})])));
   if (learners().some(n => of(n, 'new_orders').length)) card('How often they change their orders', 'Each time a commander decides, it can let a robot carry on or give it a new order, which costs a little. This is the share of robots that got a new one. Lower is calmer.',
     el('div', {className:'plot'}, chart(learners().map(n => [n, smooth(of(n, 'new_orders'))]), {W, H:W > 600 ? 260 : 220, ends:true})));
-  card('How their styles develop', 'Share of their orders, or of the time.', small(...['rush', 'ambush', 'together', ROUNDS ? 'apart' : 'sides', 'guard', 'escort'].map(h =>
+  if (sides.length) card('How their styles develop', 'Share of their orders, or of the time.', small(...[[0, 'rush'], [0, 'together'], [0, 'apart'], [0, 'escort'], [1, 'guard'], [1, 'ambush'], [1, 'apart'], [1, 'hunt']].map(([i, h]) =>
+    [`${sides[i][0]}: ${h}`, ABOUT[h][0].toUpperCase() + ABOUT[h].slice(1), chart(sides[i][1].map(n => [n, smooth(kept(n, h))]))])));
+  else card('How their styles develop', 'Share of their orders, or of the time.', small(...['rush', 'ambush', 'together', ROUNDS ? 'apart' : 'sides', 'guard', 'escort'].map(h =>
     [h[0].toUpperCase() + h.slice(1), ABOUT[h][0].toUpperCase() + ABOUT[h].slice(1), chart(learners().map(n => [n, smooth(kept(n, h))]))])));
   ratings();
   const ranked = D.ratings.map(r => r.name), latest = ranked.filter(n => D.styles[n] && D.lines[n]);
@@ -154,7 +168,7 @@ function draw() {
   before(D.agents?.duel, 'fights'); before(D.agents?.fighter, 'where to look');
   const line = key => learners().map(n => [n, smooth(of(n, key))]);
   part('Under the hood', 'For whoever looks after the training.', small(
-    ['Score against their own last copy', 'Above 50% means still getting better.', chart(line('last_copy'), {mark:.5})],
+    ...(sides.length ? [] : [['Score against their own last copy', 'Above 50% means still getting better.', chart(line('last_copy'), {mark:.5})]]),
     ['Reward for playing well', ROUNDS ? 'Rounds won and lost. 0 is even.' : 'Captures, winning, carrying the flag and tags. 0 is even.', chart(line('reward'), {format:two, mark:0})],
     ['Reward for style', 'Kept apart, so it cannot pass for winning.', chart(line('style'), {format:two})],
     ['Open-mindedness', 'How varied the orders are. It should fall slowly.', chart(line('openness'), {format:two})],

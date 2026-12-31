@@ -111,8 +111,13 @@ def load(path: Path) -> Tuple[Weights, Dict[str, Any]]:
     return weights, about
 
 
-def learned(rounds: bool = False) -> Dict[str, Path]:
-    """Return the learned commanders that come with the game, by name. Those for rounds are others."""
+def learned(rounds: bool = False, side: str = "") -> Dict[str, Path]:
+    """Return the learned commanders that come with the game, by name. Those for rounds are others.
+
+    Where one team attacks, there are some for each ``side``, "attack" and "defend".
+    """
+    if side:
+        return {p.stem: p for p in sorted((FOLDER / side).glob("*.npz"))}
     return {p.stem: p for p in sorted((FOLDER / "rounds" if rounds else FOLDER).glob("*.npz"))}
 
 

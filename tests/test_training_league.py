@@ -354,3 +354,53 @@ def test_robots_that_are_sure_of_themselves_do_not_learn(tmp_path):
     entry = next(e for e in journal.read(league.folder / "matches.jsonl") if "reflexes" in e)
     assert journal.game_of(entry).sure
     assert not any(g.sure for g in League(league.folder, Plan(matches=6, reflexes=1.0), league.recipe, seed=1).draw())
+
+
+def test_one_side_learns_to_attack_and_the_other_to_defend(tmp_path):
+    """Each has networks of its own, and meets only the other."""
+    from game.commander.policy import load
+    from game.constants import TEAM_BLUE, TEAM_RED
+    from training import report
+    from training.rewards import ASSAULT_STYLES
+
+    torch.manual_seed(1)
+    crew = HereAndNow(12.0, "saltmarket")
+    league = League(tmp_path / "run", Plan(matches=12, live=0.3, past=0.3), Recipe(rounds=1, size=64), seed=1, kind="assault")
+    league.begin_sides(None, together=True)
+    league.round(crew)
+    side = {name: style.side for name, style in ASSAULT_STYLES.items()}
+    for g in crew.games + league.draw():
+        for team, player in ((TEAM_RED, g.red), (TEAM_BLUE, g.blue)):
+            assert not player.file or side[player.name.partition("-")[0]] == team
+            assert team not in g.keep or player.name in side
+    assert {len(g.keep) for g in crew.games} == {1, 2}
+    before = {n: net.weights() for n, net in league.nets.items()}
+    league.learn()
+    after = {n: net.weights() for n, net in league.nets.items()}
+    attack, defend = (max((n for n in side if side[n] == team), key=lambda n: (before[n]["bot1.weight"] != after[n]["bot1.weight"]).mean()) for team in (TEAM_RED, TEAM_BLUE))
+    assert all((before[n]["bot1.weight"] != after[n]["bot1.weight"]).any() for n in (attack, defend))
+    for n in side:  # those on a side share what they know
+        assert (after[n]["bot1.weight"] == after[attack if side[n] == TEAM_RED else defend]["bot1.weight"]).all()
+    assert (after[attack]["bot1.weight"] != after[defend]["bot1.weight"]).any()
+
+    again = League(league.folder, league.plan, league.recipe, seed=1)
+    assert set(again.optimisers) == {"attackers", "defenders"} and all((again.nets[n].weights()["bot1.weight"] == after[n]["bot1.weight"]).all() for n in side)
+    again.round(HereAndNow(12.0, "quayside"))
+    again.learn()
+    data = report.collect(league.folder)
+    assert data["kind"] == "assault" and data["sides"]["Attackers"] == ["Raider", "Legion", "Phantom"] and set(data["balance"]["lines"]) == {"learned", "rush"}
+    assert all(n.split()[-1] in ("attacks", "defends") for n in data["scripted"]) and load(league.state.learners[0].file)[1]["name"] == "Raider"
+
+
+def test_students_copy_only_rounds_that_were_won():
+    from training.imitate import won
+    from training.rollout import Trace
+
+    trace = Trace(rounds=[1, 1, 1, 2, 2, 3], rewards=[0.1, 0.5, 0.4, 0.3, -1.3, 0.2])
+    assert won(trace).tolist() == [1, 1, 1, 0, 0, 0]
+
+
+def test_tournaments_between_attackers_and_defenders_keep_everyone_on_their_side():
+    who = [Player("Comet"), Player("Raider", "a.npz"), Player("Hawk-0003", "b.npz")]
+    games = schedule(who, ["terraces"], 1, 60.0, 1, only_mixed=True, kind="assault")
+    assert {(g.red.name, g.blue.name) for g in games} == {("Raider", "Comet"), ("Raider", "Hawk-0003"), ("Comet", "Hawk-0003")}

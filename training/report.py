@@ -25,8 +25,9 @@ from game.commander.point_scripted import POINT_PERSONALITIES
 from game.commander.scripted import PERSONALITIES
 
 from . import journal, situations
+from .plan import KINDS
 from .ratings import Rating, rate, table
-from .rewards import HABITS, ROUND_STYLES, STYLES
+from .rewards import ASSAULT_STYLES, HABITS, ROUND_STYLES, STYLES
 
 RECENT = 3000  # matches that count for ratings and for who beats whom
 WINDOW, FAR_BACK, ENOUGH = 10, 30, 80  # rounds of training behind a point of a line made of few matches, at least and at most, and points to have
@@ -88,6 +89,31 @@ def _speed(matches: List[Dict[str, Any]], hours: Dict[int, float]) -> List[List[
     for e in matches:
         count[e["round"]] += 1
     return [[hours[r], round(count[r] / (60.0 * (hours[r + 1] - hours[r])), 1)] for r in sorted(hours) if hours.get(r + 1, 0.0) > hours[r]]
+
+
+# ---------- Attack and defend ----------
+RUSHER = "Comet attacks"
+
+
+def _balance(matches: List[Dict[str, Any]], hours: Dict[int, float]) -> Dict[str, Any]:
+    """Return what share of the rounds attackers win, and who only rushes, by round of training and by arena, all against commanders who learn."""
+    kinds = {"learned": lambda e: e["red"].get("file") and "-" not in e["red"]["name"], "rush": lambda e: e["red"]["name"] == RUSHER}
+    found = {k: [e for e in matches if test(e) and e["blue"].get("file") and "-" not in e["blue"]["name"]] for k, test in kinds.items()}
+    out: Dict[str, Any] = {"lines": {}, "arenas": {}}
+    for kind, some in found.items():
+        by_round: Dict[int, List[List[int]]] = defaultdict(list)
+        for e in some:
+            by_round[e["round"]].append(e["captures"])
+        out["lines"][kind] = []
+        for r in sorted(by_round):
+            pairs = [c for q in range(r - WINDOW + 1, r + 1) for c in by_round.get(q, ())]
+            won, total = sum(c[0] for c in pairs), sum(map(sum, pairs))
+            if total >= ENOUGH and r in hours:
+                out["lines"][kind].append([hours[r], round(won / total, 3), total])
+        late = [e for e in some if e["round"] > max(hours, default=0) - LATELY]
+        out["arenas"][kind] = {a: _share([e["captures"] for e in late if e["arena"] == a]) for a in sorted({e["arena"] for e in late})}
+        out["arenas"][kind]["all"] = _share([e["captures"] for e in late])
+    return out
 
 
 # ---------- Blasters ----------
@@ -164,7 +190,7 @@ def _agent(folder: Path, name: str, matches: List[Dict[str, Any]], hours: Dict[i
             alone[e["round"]].append(e)
         elif e["round"] > last - 2 * LATELY:  # nobody or everyone has it: does that make rushing pay?
             for i, (me, you) in enumerate((("red", "blue"), ("blue", "red"))):
-                if e[me]["name"] == "Comet" and e[you].get("file"):
+                if e[me]["name"] in ("Comet", RUSHER) and e[you].get("file"):
                     rush["with" if all(has) else "without"].append([e["captures"][i], e["captures"][1 - i]])
 
     def ours(some: Iterable[Dict[str, Any]], what: str) -> List[List[int]]:
@@ -196,7 +222,8 @@ def _agent(folder: Path, name: str, matches: List[Dict[str, Any]], hours: Dict[i
 
 def collect(folder: Path, recent: int = RECENT) -> Dict[str, Any]:
     played = list(journal.read(folder / "matches.jsonl"))
-    matches = journal.whole(played)
+    towns = any(e["arena"] in KINDS["assault"].arenas for e in played[:1])
+    matches = journal.sided(journal.whole(played)) if towns else journal.whole(played)
     updates = list(journal.read(folder / "updates.jsonl"))
     late = matches[-recent:]
     hours = {u["round"]: u["hours"] for u in updates}
@@ -204,6 +231,8 @@ def collect(folder: Path, recent: int = RECENT) -> Dict[str, Any]:
     names = {e[side]["name"] for e in late for side in ("red", "blue")}
     rounds = len(names & set(POINT_PERSONALITIES)) > len(names & set(PERSONALITIES))
     scripted, likes = (POINT_PERSONALITIES, ROUND_STYLES) if rounds else (PERSONALITIES, STYLES)
+    if towns:  # everyone does one of two things, and those with a script are listed for each
+        scripted, likes = {f"{n} {does}": p for does in journal.DOES.values() for n, p in POINT_PERSONALITIES.items()}, ASSAULT_STYLES
     ratings = _rated(matches, recent, scripted)
     scores = table(journal.results(late))
     habits: Dict[str, List[Dict[str, float]]] = defaultdict(list)
@@ -229,7 +258,7 @@ def collect(folder: Path, recent: int = RECENT) -> Dict[str, Any]:
     for u in updates:
         lines[u["learner"]].append({k: u.get(k) for k in ("hours", "update", "scripted", "last_copy", "reward", "style", "openness", "change", "explained", "new_orders", "habits")})
     return {
-        "name": folder.name, "made": time.time(), "kind": "rounds" if rounds else "classic", "scripted": {n: p.about for n, p in scripted.items()},
+        "name": folder.name, "made": time.time(), "kind": "assault" if towns else "rounds" if rounds else "classic", "scripted": {n: p.about for n, p in scripted.items()},
         "played": (folder / "updates.jsonl").stat().st_mtime if updates else time.time(), "school": hours.get(max(school) + 1) if school else None,
         "won": _won(matches, hours), "speed": _speed(played, hours), "matches": len(played), "recent": len(late),
         "rounds": max((u["round"] for u in updates), default=0), "hours": max((u["hours"] for u in updates), default=0.0),
@@ -242,7 +271,8 @@ def collect(folder: Path, recent: int = RECENT) -> Dict[str, Any]:
         "reach": _by_reach(late),
         "arenas": {n: {a: [round(float(np.mean(v)), 3), len(v)] for a, v in row.items()} for n, row in arenas.items()},
         "agents": {name: agent for name in AGENTS if (agent := _agent(folder, name, matches, hours))},
-        "lines": lines, "styles": {s.name: s.about for s in likes.values()},
+        "sides": {what: [s.name for s in likes.values() if s.side == team] for team, what in enumerate(("Attackers", "Defenders"))} if towns else {},
+        "balance": _balance(matches, hours) if towns else {}, "lines": lines, "styles": {s.name: s.about for s in likes.values()},
         "captures": round(float(np.mean([sum(e["captures"]) for e in late])), 2) if late else 0,
     }
 

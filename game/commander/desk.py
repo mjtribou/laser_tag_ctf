@@ -22,18 +22,19 @@ DECIDE_SECONDS = 2.0  # each commander decides once in every stretch of this len
 LOST = 5.0  # seconds without a sighting, after which seeing that enemy again is news
 SOONEST = 0.5  # seconds between decisions, however much happens
 SIDES = {TEAM_RED: "red", TEAM_BLUE: "blue"}
+PARTS = {TEAM_RED: "attack", TEAM_BLUE: "defend"}  # where one team attacks
 NOBODY = ("", "none", None)  # every bot for itself
 
 Watcher = Callable[[Situation, Commander, Mapping[int, Order]], None]
 
 
-def make_commander(name: str, seed: Optional[float] = None, rounds: bool = False, assault: bool = False) -> Commander:
+def make_commander(name: str, seed: Optional[float] = None, rounds: bool = False, side: str = "") -> Commander:
     """Return a commander by name, whatever the case. "random" picks any, "scripted" and "learned" any of those.
 
-    ``rounds`` is for arenas with a capture point, which have commanders of their own. ``assault`` is for those
-    where one team attacks. Nobody has learned that yet, so any rules will do for "learned".
+    ``rounds`` is for arenas with a capture point, which have commanders of their own. ``side`` is "attack" or
+    "defend" for those where one team attacks. Learned commanders can only do one of the two.
     """
-    people, files = POINT_PERSONALITIES if rounds else PERSONALITIES, {} if assault else learned(rounds)
+    people, files = POINT_PERSONALITIES if rounds else PERSONALITIES, learned(rounds, side)
     known = {n.lower(): p for n, p in people.items()}
     trained = {n.lower(): p for n, p in files.items()}
     key = str(name).lower()
@@ -42,10 +43,10 @@ def make_commander(name: str, seed: Optional[float] = None, rounds: bool = False
         key = random.choice(sorted(choices or known))
     if key in trained:
         weights, about = load(trained[key])
-        return command(trained[key].stem, weights, about["version"], seed, warmth=about.get("warmth", 1.0), about=about.get("about", ""))
+        return command(trained[key].stem, weights, about["version"], seed, warmth=about.get("warmth", 1.0), about=about.get("about", ""), **({"mirror": False} if side else {}))
     if key not in known:
         raise ValueError(f"There is no commander '{name}'. Choose from: random, scripted, learned, none, {', '.join([*people, *files])}")
-    return (AssaultCommander if assault else PointCommander if rounds else ScriptedCommander)(known[key], seed)
+    return (AssaultCommander if side else PointCommander if rounds else ScriptedCommander)(known[key], seed)
 
 
 class CommanderDesk:
@@ -76,7 +77,7 @@ class CommanderDesk:
         """Pick commanders afresh. One given as an object, rather than a name, stays."""
         self.adviser.forget()
         for team, choice in self._chosen.items():
-            commander = None if choice in NOBODY else make_commander(choice, rounds=self._rounds, assault=self._server.mapdata.assault) if isinstance(choice, str) else choice
+            commander = None if choice in NOBODY else make_commander(choice, rounds=self._rounds, side=PARTS[team] if self._server.mapdata.assault else "") if isinstance(choice, str) else choice
             self.commanders[team], self.orders[team] = commander, {}
             self._next[team], self._last[team], self._news[team] = 0.0, -1e9, []
             if commander is not None:

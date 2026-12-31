@@ -50,13 +50,18 @@ def _look(net: Net, b: Dict[str, torch.Tensor]):
 
 
 def imitate(net: Net, optimiser: torch.optim.Optimizer, data: Dict[str, np.ndarray], size: int = 512, train: bool = True) -> Dict[str, float]:
-    """Go once over the matches, learning to give the same orders. Returns how surprised it was."""
+    """Go once over the matches, learning to give the same orders. Returns how surprised it was.
+
+    If the matches say which decisions to ``copy``, the others only teach it how good a situation is.
+    """
     totals = []
     for b in _batches(data, size, next(net.parameters()).device):
         with torch.set_grad_enabled(train):
             likely, _, values, _ = _look(net, b)
             bots = b["is_bot"].float()
-            surprise = -(likely * bots).sum() / bots.sum()
+            if "copy" in b:
+                bots = bots * b["copy"].unsqueeze(1)
+            surprise = -(likely * bots).sum() / bots.sum().clamp(min=1.0)
             miss = (values - b["returns"]).pow(2).mean()
         if train:
             optimiser.zero_grad()

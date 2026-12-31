@@ -94,6 +94,7 @@ def flag_job(job: Job, end: End, stance: Stance = Stance.RUSH, by: Route = Route
 
 class PointGround:
     WORDS: Mapping[str, str] = {}  # what to call places here, where that is different
+    alike = True  # whether the halves are mirror images, and seen from the left by both teams
 
     def __init__(self, nav: Any, mapdata: Any, cover: Iterable[Sequence[float]], name: str = "") -> None:
         self.nav, self.path, self.name = nav, nav.path, name

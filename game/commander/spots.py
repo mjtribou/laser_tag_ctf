@@ -1,7 +1,8 @@
 """An arena as a commander knows it: a couple of hundred spots, how far apart they are to walk, and which see which.
 
 Everything is as red sees it. The arena is the same for blue with x the other
-way round, so the numbers of the spots mean the same to both teams.
+way round, so the numbers of the spots mean the same to both teams. Where the
+halves are not alike, nothing is turned round for blue.
 """
 from __future__ import annotations
 
@@ -29,7 +30,7 @@ _ENDS = [(6, 7), (8, 9), (10, 11)]  # numbers that are about one end and then th
 
 class SpotMap:
     def __init__(self, nav: Any, ground: Any) -> None:
-        self.nav, self.length = nav, ground.length
+        self.nav, self.length, self.alike = nav, ground.length, ground.alike
         self.half, self.wide = 0.5 * ground.length, ground.half_width
         self.swaps = _ENDS[1:] if ground.flags_at_home else _ENDS
         ends = range(len(ground.points))
@@ -49,13 +50,14 @@ class SpotMap:
         self.sight = self._shares(self.see * (1 - np.eye(n, dtype=np.float32)))
         apart = np.linalg.norm(self.places[:, None] - self.places[None], axis=2)
         self.outlook = (self.see > 0) & (apart >= OUTLOOK)  # what can be watched from each
-        base, theirs = self.nearest(ground.base), self.nearest((-ground.base[0], *ground.base[1:]))
+        flags = [ground.flags[min(e, len(ground.flags) - 1)] for e in ends]
+        base, theirs = self.nearest(ground.base), self.nearest((-ground.base[0], *ground.base[1:]) if self.alike else ground.bases[1])
         portals = [self.nearest(nav.point(c)) for c in nav.portal_cells]
         by_portal = self.walk[:, portals].min(axis=1) if portals else np.full(n, 99.0, np.float32)
         x, y, z = self.places.T
         self.facts = np.stack([
             x / self.half, y / self.wide, z / 5.0, self.see.mean(axis=0) * 8.0, self.see_low.mean(axis=0) * 8.0, np.exp(-by_portal / 4.0),
-            *(self.walk[self.nearest(ground.flags[e])] / self.length for e in ends), *(self.walk[self.nearest(ground.points[e])] / self.length for e in ends),
+            *(self.walk[self.nearest(flag)] / self.length for flag in flags), *(self.walk[self.nearest(ground.points[e])] / self.length for e in ends),
             *((np.hypot(x - ground.points[e][0], y - ground.points[e][1]) < CAPTURE_POINT_RADIUS).astype(np.float32) for e in ends),
             self.walk[base] / self.length, self.walk[theirs] / self.length, self.outlook.sum(axis=1) / 20.0, np.ones(n),
         ], axis=1).astype(np.float32)
@@ -70,7 +72,7 @@ class SpotMap:
         if turn:
             spot = int(np.argsort(self.walk[spot], kind="stable")[min(turn, len(self.places) - 1)])
         x, y, z = (float(v) for v in self.places[spot])
-        return (x if team == TEAM_RED else -x), y, z
+        return (x if team == TEAM_RED or not self.alike else -x), y, z
 
     def told(self, mirror: bool) -> np.ndarray:
         """Return the numbers for every spot, with the two ends swapped if mirrored."""
@@ -93,8 +95,8 @@ class SpotMap:
             if len(chosen) < SPOTS and all(math.dist(p, q) >= APART for q in chosen):
                 chosen.append(tuple(float(v) for v in p))
 
-        sides = [lambda p: p, lambda p: (-p[0], p[1], p[2])]  # so that both teams have the same
-        for p in [*ground.flags, *ground._holding, *ground.points, ground.base, *(s for rank in range(3) for spots in ground._spots for s in spots[rank:rank + 1])]:
+        sides = [lambda p: p, lambda p: (-p[0], p[1], p[2])][:2 if self.alike else 1]  # so that both teams have the same
+        for p in [*ground.flags, *ground._holding, *ground.points, ground.base, *(() if self.alike else ground.bases[1:]), *(s for rank in range(3) for spots in ground._spots for s in spots[rank:rank + 1])]:
             for side in sides:
                 take(side(p))
         cells = np.array([self.nav.point(c) for c in sorted(self.nav.reachable)], np.float64)

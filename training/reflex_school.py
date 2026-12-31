@@ -43,6 +43,13 @@ class Apprentice:
         torch.save(self.optimiser.state_dict(), self.folder / "reflex.pt")
         self.state.reflex = str(file)
 
+    def adopt(self, file: Path) -> None:
+        """Start from what another league's robots have learned."""
+        device = next(self.net.parameters()).device
+        self.net.set_weights(load(file))
+        self.net.to(device)
+        self._write()
+
     def learn(self, number: int, found: Sequence[Dict[str, Any]], entries: List[Dict[str, Any]], sure: bool) -> None:
         """Learn from a round, and write down how teams that have the agent fared against those that do not."""
         found = [f for f in found if f]
