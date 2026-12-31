@@ -30,7 +30,7 @@ class Skill:
     @property
     def safe(self) -> float:
         """A rating that the player very likely has reached."""
-        return self.rating - self.unsure
+        return self.rating - 2.0 * self.unsure
 
 
 def fresh(young: bool = False) -> Skill:

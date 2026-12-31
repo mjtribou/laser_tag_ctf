@@ -1,30 +1,30 @@
 {
   "about": "Written by python -m training.levels. ratings: of levels 1 to 10, 200 more wins 76% of rounds. unsure: give or take. attackers: how much easier they have it. duels: what a difference counts for when two robots meet, as a share.",
   "ratings": [
-    631,
-    822,
-    952,
-    1113,
-    1247,
-    1259,
+    803,
+    913,
+    1052,
+    1171,
+    1250,
+    1357,
     1500,
-    1650,
-    1766,
-    1892
+    1659,
+    1841,
+    1948
   ],
   "unsure": [
-    113,
-    101,
-    89,
-    75,
-    61,
     56,
+    50,
+    44,
+    38,
+    32,
+    27,
     0,
-    52,
-    58,
-    72
+    27,
+    32,
+    38
   ],
-  "attackers": -41,
-  "duels": 0.509,
-  "rounds": 427
+  "attackers": -60,
+  "duels": 0.532,
+  "rounds": 1579
 }
