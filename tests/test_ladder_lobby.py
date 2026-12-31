@@ -118,6 +118,8 @@ def test_a_match_changes_what_is_known_about_a_player(tmp_path):
         await other.say(type="play")
         assert (await other.hear("sorry", "wait")) == {"type": "sorry", "why": "full"}  # there is room for one match
         assert (await Device(port).play({**go, "ticket": "guess"}))[0] == {"type": "refused", "why": "code"}
+        await me.say(type="play")
+        assert await me.hear("go", "sorry") == go  # who falls out can go back
         welcome, last = await me.play(go)
         assert welcome["type"] == "welcome" and welcome["team"] == (0 if go["attack"] else 1)
         mine = next(p for p in last["players"] if p["pid"] == welcome["pid"])

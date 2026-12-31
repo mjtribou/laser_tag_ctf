@@ -65,6 +65,8 @@ class Visit(
     val note: (String) -> Unit = {},
     /** The join code, for a server that asks for one. */
     val code: String = "",
+    /** For a match on the ladder, which nobody else can join, and after which there is no other. */
+    val ticket: String = "",
 )
 
 /** One stay on a server, from joining to leaving. */
@@ -90,6 +92,9 @@ class Session private constructor(
         private set
     @Volatile var closed = false
         private set
+    /** Whether the match had a winner when last heard of. */
+    @Volatile var sawEnd = false
+        private set
     private val outbox = LinkedBlockingQueue<String>(600)
 
     fun send(message: Map<String, Any?>) {
@@ -106,6 +111,7 @@ class Session private constructor(
                 if (message["type"] != "state") continue
                 val update = Update(Snapshot.parse(message), seconds())
                 seen = update.snapshot.time
+                sawEnd = update.snapshot.matchOver
                 inbox.add(update)
                 if (watching) send(mapOf("type" to "seen", "seen" to seen))
                 while (inbox.size > 300) inbox.poll()  // nobody is playing just now
@@ -141,13 +147,13 @@ class Session private constructor(
             val socket = connect(host, port)
             try {
                 val hello = mapOf("type" to "hello", "name" to visit.name, "team_preference" to "auto", "hat" to null, "spectator" to visit.watch, "packed" to true) +
-                    if (visit.code.isEmpty()) emptyMap() else mapOf("code" to visit.code)
+                    (if (visit.code.isEmpty()) emptyMap() else mapOf("code" to visit.code)) + (if (visit.ticket.isEmpty()) emptyMap() else mapOf("ticket" to visit.ticket))
                 socket.getOutputStream().write((Json.write(hello) + "\n").toByteArray())
                 val reader = PackedLines(socket.getInputStream())
                 val welcome = Json.parseObject(reader.readLine() ?: throw IOException("The server closed the connection"))
                 if (welcome["type"] == "refused") throw when (welcome["why"]) {
                     "full" -> IOException("The server is full")  // but somebody may leave
-                    "code" -> Hopeless(if (visit.code.isEmpty()) "This server asks for a join code. Go back and fill it in" else "The server does not accept this join code")
+                    "code" -> Hopeless(if (visit.ticket.isNotEmpty()) "This match is over" else if (visit.code.isEmpty()) "This server asks for a join code. Go back and fill it in" else "The server does not accept this join code")
                     else -> Hopeless("The server refused")
                 }
                 if (welcome["type"] != "welcome") throw IOException("This is not a laser tag server")
@@ -172,6 +178,8 @@ sealed class Status {
     /** The connection failed. It is tried again after a while, unless [final]. */
     data class Lost(val why: String, val retryAt: Double, val final: Boolean = false) : Status()
     object Left : Status()
+    /** The match on the ladder has been played. */
+    object Over : Status()
 }
 
 /**
@@ -189,6 +197,8 @@ class GameClient(
     @Volatile var session: Session? = null
         private set
     @Volatile private var leaving = false
+    /** Called on the network's own thread when a match on the ladder has been played. */
+    @Volatile var onOver: () -> Unit = {}
     private var arena: kotlin.Pair<Playing, Arena>? = null
     private val thread = Thread({ stay() }, "network").apply { isDaemon = true }
 
@@ -222,6 +232,12 @@ class GameClient(
             }
             session?.close()
             if (leaving) break
+            if (visit.ticket.isNotEmpty() && session?.let { it.sawEnd || final || failures >= 4 } == true) {
+                visit.note("The match is over")
+                status = Status.Over
+                onOver()
+                return
+            }
             failures++
             if (failures <= 3 || failures % 20 == 0) visit.note("Not connected (try $failures): ${withoutAddress(why)}")
             val wait = minOf(8.0, 0.5 * (1 shl minOf(failures, 5)))

@@ -90,6 +90,11 @@ class LadderMatch(LaserTagServer):
         super().remove_player(pid)
 
     # ---------- What happens ----------
+    def build_snapshot(self) -> Dict[str, Any]:
+        snapshot = super().build_snapshot()
+        snapshot.pop("match_restart_in", None)  # there is no next match here
+        return snapshot
+
     def _handle_player_death(self, victim_pid: int, attacker: Optional[int] = None, *rest: Any, **more: Any) -> None:
         if attacker is not None and self._phase == "live":
             self._put_out[victim_pid].append(attacker)

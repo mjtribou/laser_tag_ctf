@@ -14,7 +14,7 @@ from typing import Iterable, Optional, Sequence, Tuple
 from .levels import SCALE, chance, levels, measured
 
 NEW, YOUNG = 4, 1  # the levels that a new player is thought to be like, and one who says they are young
-UNSURE, SUREST = 260.0, 55.0
+UNSURE, SUREST = 320.0, 55.0
 DRIFT = 9.0  # how much a player may change from one round to the next
 MOST = 150.0  # that one round may change it
 DUEL_WORTH = 0.5  # duels of one round are not independent of each other, nor all there is to playing well

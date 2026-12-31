@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import ctf.lasertag.core.Blaster
 import ctf.lasertag.core.Gadget
+import ctf.lasertag.core.Lobby
 import ctf.lasertag.core.Notes
 import ctf.lasertag.core.UsualServer
 import java.io.File
@@ -47,6 +48,12 @@ class Settings(context: Context) {
         get() = kept.getString("code", null) ?: codeInApp
         set(v) = kept.edit().run { if (v == codeInApp) remove("code") else putString("code", v) }.apply()
     private val codeInApp get() = if (atUsual) BuildConfig.CODE else ""
+    /** Where the ladder is, on the same computer as the usual server. */
+    val ladder: Pair<String, Int> get() = usual.host.ifEmpty { host } to Lobby.PORT
+    /** What the player's account on the ladder belongs to. Whoever has it can play as them. */
+    var ladderCode: String?
+        get() = kept.getString("ladder_code", null)
+        set(v) = kept.edit().run { if (v == null) remove("ladder_code") else putString("ladder_code", v) }.apply()
     var name: String
         get() = kept.getString("name", null) ?: "Player"
         set(v) = kept.edit().putString("name", v).apply()

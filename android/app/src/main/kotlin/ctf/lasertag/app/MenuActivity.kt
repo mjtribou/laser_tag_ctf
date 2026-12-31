@@ -61,6 +61,7 @@ class MenuActivity : Activity() {
         }
         val join = column(
             label("LASER TAG", 28f, Color.WHITE),
+            button("Ladder: play against robots", Color.rgb(150, 92, 12)) { climb() }.apply { id = R.id.ladder },
             label("Servers"), list,
             who, start,
             label("Or fill in where to play"), where,
@@ -152,6 +153,13 @@ class MenuActivity : Activity() {
         val send = Intent(Intent.ACTION_SEND).setType("text/plain")
             .putExtra(Intent.EXTRA_SUBJECT, "Laser tag log").putExtra(Intent.EXTRA_TEXT, notes(this).read(100_000))
         startActivity(Intent.createChooser(send, "Share log"))
+    }
+
+    private fun climb() {
+        val typed = host.text.toString().trim()
+        if (typed.isNotEmpty()) settings.host = Settings.split(typed, settings.port).first
+        if (settings.ladder.first.isEmpty()) { host.error = "The address of the computer that runs the game"; return }
+        startActivity(Intent(this, LadderActivity::class.java))
     }
 
     private fun play(watch: Boolean) {

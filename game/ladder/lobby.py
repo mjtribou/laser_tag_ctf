@@ -79,6 +79,7 @@ class Lobby:
         self.visitors: List[Visitor] = []
         self.groups: Dict[str, Group] = {}
         self.playing: Dict[int, int] = {}  # which match a player is in, by its port
+        self._going: Dict[int, Dict[str, Any]] = {}  # how to get back into it, for those who fall out
         self.reports: Dict[int, Report] = {}
         self._sides: Dict[int, int] = {}  # what each player did last
         self._matches: set = set()
@@ -244,6 +245,9 @@ class Lobby:
     async def _play(self, visitor: Visitor) -> None:
         group = visitor.group
         some = list(group.members) if group else [visitor]
+        if visitor.account.number in self._going:
+            await self._send(visitor, self._going[visitor.account.number])
+            return
         if group and group.busy or any(v.account.number in self.playing for v in some):
             await self._send(visitor, {"type": "sorry", "why": "busy"})
             return
@@ -280,10 +284,13 @@ class Lobby:
                 if event["event"] == "ready":
                     ready = True
                     for v, guest in zip(some, job["people"]):
-                        await self._send(v, {"type": "go", "port": port, "ticket": guest["ticket"], "map": job["map"], "attack": job["team"] == TEAM_RED})
+                        go = self._going[v.account.number] = {"type": "go", "port": port, "ticket": guest["ticket"], "map": job["map"], "attack": job["team"] == TEAM_RED}
+                        await self._send(v, go)
                 elif event["event"] == "round":
                     self._count(accounts, event)
                 else:
+                    for number in accounts:
+                        self._going.pop(number, None)
                     self._write(port, text)
         except (asyncio.TimeoutError, OSError) as e:
             self._write(port, f"the match did not start: {e!r}")
@@ -297,6 +304,7 @@ class Lobby:
             self._used.discard(port)
             for number in accounts:
                 self.playing.pop(number, None)
+                self._going.pop(number, None)
             if group:
                 group.busy = False
             for v in self.visitors:

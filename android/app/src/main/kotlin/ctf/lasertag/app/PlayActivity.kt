@@ -100,7 +100,11 @@ class PlayActivity : Activity() {
         super.onStart()
         later.removeCallbacks(leaveNow)
         if (client == null) {
-            client = GameClient(settings.host, settings.port, Visit(settings.name, watch != null, renderer.usualRules, notes::add, settings.code), renderer::loadArena).also {
+            val ticket = intent.getStringExtra(TICKET).orEmpty()
+            val (host, port) = if (ticket.isEmpty()) settings.host to settings.port else settings.ladder.first to intent.getIntExtra(PORT, 0)
+            val visit = Visit(settings.name, watch != null, renderer.usualRules, notes::add, if (ticket.isEmpty()) settings.code else "", ticket)
+            client = GameClient(host, port, visit, renderer::loadArena).also {
+                it.onOver = { runOnUiThread { finish() } }
                 renderer.client = it
                 screen.client = it
                 it.start()
@@ -265,6 +269,9 @@ class PlayActivity : Activity() {
     companion object {
         /** Whether to only watch, in the intent that starts this. */
         const val WATCH = "watch"
+        /** The ticket and the port of a match on the ladder. */
+        const val TICKET = "ticket"
+        const val PORT = "port"
         private const val KEEP_PLACE = 4000L  // milliseconds
         private const val DEAD = 0.14
     }
