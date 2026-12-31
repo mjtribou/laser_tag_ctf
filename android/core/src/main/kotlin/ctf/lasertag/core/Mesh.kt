@@ -136,9 +136,10 @@ object Trim {
 
     private fun side(x: Double) = if (abs(x) < NEUTRAL_HALF_WIDTH) "neutral" else if (x < 0) "red" else "blue"
 
-    fun build(arena: Arena, theme: Theme): GlowMesh {
+    /** Edges show whose side it is, unless [only] names a colour. If the theme does not have that, there are none. */
+    fun build(arena: Arena, theme: Theme, only: String = ""): GlowMesh {
         val mesh = GlowMesh()
-        edges(arena.blocks, theme, mesh)
+        if (only.isEmpty() || theme.hasTrim(only)) edges(arena.blocks, theme, mesh, only)
         for (stand in arena.flagStands) rings(arena, stand, FLAG_PICKUP_RADIUS, theme.trim("neutral"), mesh)
         if (arena.capturePoints.isEmpty()) {
             rings(arena, arena.redBase, BASE_CAPTURE_RADIUS, theme.trim("red"), mesh)
@@ -150,7 +151,7 @@ object Trim {
 
     private class Run(val dx: Int, val dy: Int, val across: Int, val z: Int, val side: String)
 
-    private fun edges(blocks: Blocks, theme: Theme, mesh: GlowMesh) {
+    private fun edges(blocks: Blocks, theme: Theme, mesh: GlowMesh, only: String) {
         val runs = HashMap<List<Any>, kotlin.Pair<Run, ArrayList<Int>>>()
         blocks.forEach { x, y, z, _ ->
             if (!blocks.solid(x, y, z + 1)) for (f in 0 until 4) {
@@ -173,7 +174,7 @@ object Trim {
                 fun at(along: Double, z: Double) =
                     if (run.dx != 0) Vec(face + run.dx * GAP, along, z) else Vec(along, face + run.dy * GAP, z)
                 val low = top - 0.17; val high = top - 0.08
-                mesh.quad(listOf(at(a, low), at(b, low), at(b, high), at(a, high)), theme.trim(run.side))
+                mesh.quad(listOf(at(a, low), at(b, low), at(b, high), at(a, high)), theme.trim(only.ifEmpty { run.side }))
                 if (i + 1 < cells.size) start = cells[i + 1]
             }
         }

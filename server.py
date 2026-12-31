@@ -54,7 +54,7 @@ from game.ecs import (
 from game.ecs.replication import SnapshotBuilder
 from game.ecs.systems import whole
 from game.ecs.views import GameStateView, PlayerView, FlagView, TeamView
-from game.modes import CapturePointMode, GameMode, NeutralFlagGameMode
+from game.modes import AssaultMode, CapturePointMode, GameMode, NeutralFlagGameMode
 
 # --- Panda3D / Bullet (headless) ---
 from panda3d.core import Vec3, Point3, NodePath, BitMask32, LPoint3, TransformState
@@ -261,7 +261,7 @@ class LaserTagServer:
         if isinstance(mode_spec, str) and mode_spec.strip():
             mode_cls = self._resolve_game_mode_class(mode_spec.strip())
         elif self.mapdata.capture_points:  # the arena decides
-            mode_cls = CapturePointMode
+            mode_cls = AssaultMode if self.mapdata.assault else CapturePointMode
         else:
             mode_cls = NeutralFlagGameMode
         return mode_cls(self, server_cfg)
@@ -844,8 +844,9 @@ class LaserTagServer:
             self.game_mode.hand_out_blaster(pid)
 
     def _sync_inputs_to_ecs(self):
-        now_t, frozen = now(), self.game_mode.frozen()
+        now_t, holds_fire = now(), not self.game_mode.may_shoot()
         for pid, entity in list(self.pid_to_entity.items()):
+            frozen = self.game_mode.frozen(pid)
             comp = self.ecs.get_component(entity, ECSPlayerInput)
             if comp is None:
                 comp = ECSPlayerInput()
@@ -866,8 +867,10 @@ class LaserTagServer:
             if comp.grenade_charge:
                 data["grenade"] = 0.0  # one throw, whether or not there is a grenade for it
             if frozen:
-                comp.mx = comp.mz = comp.grenade_charge = 0.0
-                comp.fire = comp.jump = False
+                comp.mx = comp.mz = 0.0
+                comp.jump = False
+            if frozen or holds_fire:
+                comp.grenade_charge, comp.fire = 0.0, False
                 comp.shots.clear()
 
     def _process_system_events(self) -> None:
@@ -1167,7 +1170,7 @@ class LaserTagServer:
         """Return what a client needs to predict its own player, or None while they cannot move."""
         entity = self.pid_to_entity.get(pid)
         comp = self.ecs.get_component(entity, ECSPlayerInput) if entity is not None else None
-        if comp is None or comp.moves is None or not self.gs.players[pid].alive or self.game_mode.frozen():
+        if comp is None or comp.moves is None or not self.gs.players[pid].alive or self.game_mode.frozen(pid):
             return None
         weapon = self.ecs.get_component(entity, Weapon)
         return {
@@ -1607,6 +1610,8 @@ async def main_async(args, arena: Optional[str] = None, only: bool = True, theme
         cfg["server"]["join_code"] = join_code(args.code_file)
     if getattr(args, "name", None):
         cfg["server"]["name"] = args.name
+    if getattr(args, "port", None):
+        cfg["server"]["port"] = args.port
     if getattr(args, "no_discovery", False):
         cfg["server"]["lan_discovery_port"] = 0
     server = LaserTagServer(cfg)
@@ -1677,6 +1682,7 @@ def main():
     ap.add_argument("--commanders", nargs="+", metavar="NAME", help="who commands the bots: one for both teams, or red's and then blue's. A name, random, scripted, learned or none")
     ap.add_argument("--theme", nargs="+", metavar="NAME", choices=theme_names(), help="the lighting: %(choices)s. With several, each match has the next one. With several arenas and none given, all of them take turns")
     ap.add_argument("--name", help="what to call this server in lists of servers. The name of the computer if left out")
+    ap.add_argument("--port", type=int, help="where to listen, if not on the usual port. For a second server on one computer")
     ap.add_argument("--code-file", metavar="FILE", help="only let in players who give the join code that is in this file")
     ap.add_argument("--no-discovery", action="store_true", help="do not answer those who look for servers on the local network. For a server on the internet")
     args = ap.parse_args()

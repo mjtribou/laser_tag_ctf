@@ -168,14 +168,18 @@ class Adviser:
             flag = min(flags, key=lambda f: math.dist((f.x, f.y), (me.x, me.y)))
         flag = flag or (flags[end] if end is not None and end < len(flags) else flags[0])
         take = f"Take flag {letter}" if not ground.flags_at_home else f"Take {'your' if flag is flags[0 if me.team == TEAM_RED else 1] else 'their'} flag to {letter}"
+        if len(flags) == 1:
+            take = f"Take the flag to {letter}" if letter else "Take the flag"
         holder = gs.players.get(flag.carried_by) if flag.carried_by is not None else None
+        if holder is me and order.job is Job.GO and len(flags) == 1:
+            return "go", ground.stand(me.team, order, same), f"Wait with the flag, then {End(end).name if end is not None else 'a point'}", {}
         if holder is me:
             end = end if end is not None else ground.nearest_end(me.x, me.y)
             return "carry", ground.holding(me.team, end), f"Bring it to {End(end).name} and hold", {}
         if order.job is Job.GO:
             place = Place(order.place)
             name = place.name[:-2] if end is not None else place.name
-            words = (_NO_FLAG_THERE.get(name) if ground.flags_at_home else None) or _PLACES[name]
+            words = ground.WORDS.get(name) or (_NO_FLAG_THERE.get(name) if ground.flags_at_home else None) or _PLACES[name]
             words = words.format(letter)
             return "go", ground.stand(me.team, order, same), words, {}
         if holder is None and order.job is not Job.HUNT:

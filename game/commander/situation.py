@@ -162,7 +162,7 @@ def look(
     returns_in = 0.0
     if state is FlagState.LOOSE and flag.dropped_at_time > 0.0:
         stays = server.game_mode.flag_return_seconds()
-        returns_in = max(0.0, flag.dropped_at_time + stays - now)
+        returns_in = max(0.0, flag.dropped_at_time + stays - now) if stays < math.inf else 0.0  # some stay where they are
     elif state is FlagState.HOME:
         returns_in = max(0.0, flag.away_until - now)
     other, rounds = 1 - team, server.game_mode.snapshot(now) or {}

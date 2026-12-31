@@ -219,14 +219,17 @@ except ImportError:
 
 from render.block_textures import FACE_NAMES, load_block_textures
 
-paint = load_block_textures(json.loads(Path("configs/defaults.json").read_text()))
+settings = json.loads(Path("configs/defaults.json").read_text())
 sides = list(FACE_NAMES)  # +x, -x, +y, -y, +z, -z
-tiles = []
-for _ in range(3000):
-    cell = tuple(rng.randint(-120, 120) for _ in range(3))
-    kind, side = rng.randint(0, 4), rng.randint(0, 5)
-    tiles.append([kind, side, *cell, paint.tile_for(kind, sides[side], cell)])
-save("tiles", {"tiles": tiles, "tints": [[x, *paint.tint_at(x)[:3]] for x in (-50.0, -2.5, 0.0, 1.5, 3.9, 80.0)]})
+looks = {}
+for look in ("", *settings["looks"]):
+    paint, tiles = load_block_textures(settings, look), []
+    for _ in range(3000):
+        cell = tuple(rng.randint(-120, 120) for _ in range(3))
+        kind, side = rng.randint(0, 12), rng.randint(0, 5)
+        tiles.append([kind, side, *cell, paint.tile_for(kind, sides[side], cell)])
+    looks[look] = {"tiles": tiles, "tints": [[x, *paint.tint_at(x)[:3]] for x in (-50.0, -2.5, 0.0, 1.5, 3.9, 80.0)]}
+save("tiles", looks)
 
 top = NodePath("top")
 robot = NodePath(load_model(Filename.fromOsSpecific(str(ROOT / "models/robot_textured.glb"))))

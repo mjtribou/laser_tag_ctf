@@ -22,7 +22,7 @@ class Pixels(val name: String, val size: Int, val layers: Int, val format: Int, 
  * Unpacks the game's textures on a thread of its own and packs several into one, to save memory
  * and lookups. The graphics thread takes them one at a time, so that few are in memory at once.
  */
-class PictureLoader(private val assets: AssetManager) {
+class PictureLoader(private val assets: AssetManager, private val sheets: List<String>) {
     val ready = ArrayBlockingQueue<Pixels>(1)
     private val stopped = AtomicBoolean()
     private val thread = Thread({ try { load() } catch (_: InterruptedException) {} }, "pictures").apply { start() }
@@ -39,9 +39,11 @@ class PictureLoader(private val assets: AssetManager) {
     }
 
     private fun load() {
-        blocks("base", 1, GL_SRGB8_ALPHA8, "blocks_base", "blocks_rough")
-        blocks("normal", 2, GL_RGBA8, "blocks_normal", null)
-        blocks("glow", 2, GL_SRGB8_ALPHA8, "blocks_glow", null)
+        for (sheet in sheets) {
+            blocks("$sheet.base", 1, GL_SRGB8_ALPHA8, "${sheet}_base", "${sheet}_rough")
+            blocks("$sheet.normal", 2, GL_RGBA8, "${sheet}_normal", null)
+            blocks("$sheet.glow", 2, GL_SRGB8_ALPHA8, "${sheet}_glow", null)
+        }
         for (model in listOf("robot", "hats", "grenade", "blasters", "flag")) {
             val shrink = if (model == "flag") 1 else 2  // its sheet is half as wide as those of the others
             pack("$model.base", GL_SRGB8_ALPHA8, read("${model}_base", shrink), read("${model}_team", shrink)) { base, team -> (base and 0xffffff) or (team shl 16 and 0xff.shl(24)) }
@@ -79,7 +81,7 @@ class PictureLoader(private val assets: AssetManager) {
             for (x in 0 until size) out.putPixel((row[x] and 0xffffff) or (if (alpha != null) alphaRow[x] shl 16 and 0xff.shl(24) else 0xff.shl(24)))
         }
         sheet.recycle(); alpha?.recycle()
-        give(Pixels("blocks.$name", size, 16, format, out))
+        give(Pixels(name, size, 16, format, out))
     }
 
     private fun pack(name: String, format: Int, a: Bitmap, b: Bitmap, mix: (Int, Int) -> Int) {
@@ -107,7 +109,8 @@ class PictureLoader(private val assets: AssetManager) {
         give(Pixels(name, size, 1, GL_R8, out))
     }
 
-    companion object { const val COUNT = 18 }
+    /** How many there will be. */
+    val count = 15 + 3 * sheets.size
 }
 
 private fun smooth(target: Int, repeat: Boolean, mipmaps: Boolean) {

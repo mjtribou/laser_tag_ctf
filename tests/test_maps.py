@@ -24,6 +24,8 @@ def other(m, x, y):
 
 
 every_map = pytest.mark.parametrize("path", MAPS, ids=lambda p: p.stem)
+DIFFERENT = [p for p in MAPS if len(json.loads(p.read_text()).get("flag_stands", ())) == 1]  # one team attacks there
+every_even_map = pytest.mark.parametrize("path", [p for p in MAPS if p not in DIFFERENT], ids=lambda p: p.stem)
 
 
 @every_map
@@ -50,11 +52,11 @@ def test_both_teams_can_fetch_the_flag_every_way(make_server, path):
             assert there and back, f"{team} cannot fetch the flag"
             lengths[team, lane] = server.nav.route_length(base, there) + server.nav.route_length(flag, back)
     # The other half swaps the teams and the side lanes.
-    for lane in (-1, 0, 1):
+    for lane in (-1, 0, 1) if path not in DIFFERENT else ():
         assert lengths["red", lane] == pytest.approx(lengths["blue", -lane], rel=0.12)
 
 
-@every_map
+@every_even_map
 def test_arena_is_the_same_for_both_teams(make_server, path):
     m = make_server(map_file=str(path)).mapdata
     blocks = {tuple(round(v, 2) for v in b.pos): b.box_type for b in m.blocks}
@@ -86,7 +88,7 @@ def test_tactical_points_are_spread_out(make_server, path):
     assert max(crowds) <= 8, f"{max(crowds)} points within 4 m of each other"
 
 
-@every_map
+@every_even_map
 def test_both_teams_have_matching_lookouts_that_can_be_reached(make_server, run_ticks, path):
     server = make_server(map_file=str(path), bots=1)
     server.commander_desk.commanders = {0: None, 1: None}  # only bots without a commander need lookouts
@@ -99,7 +101,7 @@ def test_both_teams_have_matching_lookouts_that_can_be_reached(make_server, run_
         assert math.dist(spot, m.red_base) < math.dist(spot, m.blue_base)
 
 
-for_rounds = pytest.mark.parametrize("path", [p for p in MAPS if json.loads(p.read_text()).get("capture_points")], ids=lambda p: p.stem)
+for_rounds = pytest.mark.parametrize("path", [p for p in MAPS if len(json.loads(p.read_text()).get("flag_stands", ())) == 2], ids=lambda p: p.stem)  # towns are in test_assault.py
 
 
 @for_rounds

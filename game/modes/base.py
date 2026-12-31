@@ -360,7 +360,11 @@ class GameMode:
 
         return False
 
-    def frozen(self) -> bool:
+    def may_shoot(self) -> bool:
+        """Return whether shots and grenades count at this moment."""
+        return True
+
+    def frozen(self, pid: Optional[int] = None) -> bool:
         """Return True while everyone has to wait where they are."""
 
         return False

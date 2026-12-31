@@ -60,7 +60,11 @@ class Arena(
     val capturePoints: List<Vec>,
     val pads: List<Pad>,
     val portals: List<Portal>,
+    /** What its blocks look like, one of "looks" in configs/defaults.json, or as usual if empty. */
+    val look: String = "",
 ) {
+    /** Whether red attacks and blue defends. Then there is only one flag. */
+    val assault get() = capturePoints.isNotEmpty() && flagStands.size == 1
     fun base(team: Int) = if (team == RED) redBase else blueBase
 
     companion object {
@@ -87,6 +91,7 @@ class Arena(
                     val a = p["a"].asPoint(); val b = p["b"].asPoint()
                     if (a != null && b != null) Portal(a, b) else null
                 },
+                look = data.text("look"),
             )
         }
     }

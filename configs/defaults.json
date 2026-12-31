@@ -21,6 +21,12 @@
       "ready_seconds": 3.0,
       "after_seconds": 4.0
     },
+    "assault": {
+      "to_win": 4,
+      "ready_seconds": 5.0,
+      "hold_seconds": 6.0,
+      "round_seconds": 75.0
+    },
     "bot": {
       "fill": true,
       "per_team_target": 5,
@@ -106,6 +112,27 @@
       "enabled": true,
       "intensity": 0.4,
       "blend_width_m": 8.0
+    }
+  },
+  "looks": {
+    "town": {
+      "images": "models/textures/town",
+      "trim": "town",
+      "team_tint": {"enabled": false},
+      "types": {
+        "0": {"sides": [5], "top": [[0], [0, 0, 1], [1], [1, 1, 0]], "bottom": [14]},
+        "1": {"sides": [[3, 15], [15], [3, 15, 3], [3], [15, 3, 15, 3, 3, 15, 3, 15, 3, 4]], "top": [2]},
+        "2": {"sides": [5], "top": [2]},
+        "3": {"sides": [6], "top": [7], "bottom": [8]},
+        "4": {"all": [9]},
+        "5": {"all": [8]},
+        "6": {"sides": [12], "top": [2]},
+        "7": {"sides": [13], "top": [2]},
+        "8": {"sides": [14], "top": [2]},
+        "9": {"sides": [5], "top": [2]},
+        "10": {"sides": [10], "top": [2]},
+        "11": {"sides": [11], "top": [2]}
+      }
     }
   },
   "colors": {

@@ -101,7 +101,7 @@ from world.chunk_manager import WorldChunkManager
 from render.arena_props import ArenaProps
 from render.arena_theme import apply_lighting, load_theme, make_glow, make_sky, make_trim
 from render.blast import Blast
-from render.block_textures import load_block_textures
+from render.block_textures import load_block_textures, look_of
 from render.flag import Flags
 from render.grenades import Grenades
 from render.hats import HatRack
@@ -1006,8 +1006,9 @@ class PlayerRole(ClientRole):
         app = self.app
         mx, mz, jump, crouch, walk = self.wanted_movement()
 
-        # No shots while out, or they would be drawn but never happen.
-        out = app.predictor is not None and not app.predictor.active
+        # No shots while out, or before the start, or they would be drawn but never happen.
+        waiting = ((latest_snapshot or {}).get("rounds") or {}).get("phase") == "ready"
+        out = waiting or (app.predictor is not None and not app.predictor.active)
         fire_pressed = app.mouseWatcherNode.is_button_down(MouseButton.one()) and not out
         rules = app.blaster_rules()
         self._recoil = recoil_after_time(rules, self._recoil, dt)
@@ -1618,7 +1619,7 @@ class GameApp(ShowBase):
             atlas_meta=atlas_meta,
             atlas_texture=atlas_texture,
             greedy=greedy_enabled,
-            textures=None if use_atlas else load_block_textures(self.cfg),
+            textures=None if use_atlas else load_block_textures(self.cfg, self.mapdata.look),
         )
         chunk_root = self.render.attachNewNode("world_chunks")
 
@@ -1706,6 +1707,7 @@ class GameApp(ShowBase):
                 *([(p, CAPTURE_POINT_RADIUS, "point") for p in self.mapdata.capture_points] or
                   [(self.mapdata.red_base, BASE_CAPTURE_RADIUS, "red"), (self.mapdata.blue_base, BASE_CAPTURE_RADIUS, "blue")]),
             ),
+            only=look_of(self.cfg, self.mapdata.look).get("trim", ""),
         )
         self.world_chunks_np = chunk_root
         self.chunk_manager = manager
@@ -2506,7 +2508,9 @@ class GameApp(ShowBase):
         if not rounds:
             return "", None
         if rounds["phase"] == "ready":
-            return f"Round {rounds['round']}\n{math.ceil(rounds['seconds'])}", None
+            task = "" if not self.mapdata.assault or self.local_team is None else (
+                "\nYou attack: hold the flag at A or B" if self.local_team == TEAM_RED else "\nYou defend: keep them off A and B")
+            return f"Round {rounds['round']}\n{math.ceil(rounds['seconds'])}{task}", None
         if rounds.get("result"):
             winner, why = rounds["result"]["team"], rounds["result"]["why"]
             wins = self._by_team(rounds["wins"])
@@ -2775,7 +2779,7 @@ class GameApp(ShowBase):
             root = self.flag_nodes.get(team)
             if root is None:
                 root = self.render.attachNewNode(f"flag-{team}")
-                self.flags.put_up(root, team, self._get_flag_color(team))
+                self.flags.put_up(root, team, self._get_flag_color(TEAM_RED if self.mapdata.assault else team))
                 self.flag_nodes[team] = root
 
             root.setPos(x, y, z)

@@ -38,6 +38,12 @@ class MapData:
     # the same turned half way round, and the only flag is the neutral one.
     flag_stands: List[Tuple[float, float, float]] = field(default_factory=list)
     capture_points: List[Tuple[float, float, float]] = field(default_factory=list)
+    look: str = ""  # what its blocks look like, see "looks" in configs/defaults.json
+
+    @property
+    def assault(self) -> bool:
+        """Whether red attacks and blue defends. Then there is one flag, and the halves need not be alike."""
+        return bool(self.capture_points) and len(self.flag_stands) == 1
 
     @property
     def flags_at_home(self) -> bool:
@@ -132,6 +138,8 @@ def mapdata_to_dict(mapdata: MapData) -> Dict[str, Any]:
     }
     if mapdata.name:
         payload = {"name": mapdata.name, "about": mapdata.about, **payload}
+    if mapdata.look:
+        payload["look"] = mapdata.look
     for key in ("flag_stands", "capture_points"):
         if getattr(mapdata, key):
             payload[key] = [[_encode_number(v) for v in p] for p in getattr(mapdata, key)]
@@ -322,6 +330,7 @@ def mapdata_from_dict(data: Dict[str, Any]) -> MapData:
         nav_links=nav_links,
         name=str(data.get("name", "")),
         about=str(data.get("about", "")),
+        look=str(data.get("look", "")),
         flag_stands=[_to_tuple(p, 3, f"flag_stands[{i}]") for i, p in enumerate(data.get("flag_stands", ()))],
         capture_points=[_to_tuple(p, 3, f"capture_points[{i}]") for i, p in enumerate(data.get("capture_points", ()))],
         pads=[
