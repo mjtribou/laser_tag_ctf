@@ -74,6 +74,13 @@ class Settings(context: Context) {
     @Volatile var showRate = kept.getBoolean("show_rate", false)
         set(v) { field = v; kept.edit().putBoolean("show_rate", v).apply() }
 
+    /** 0 shows the whole arena on the mini map, and 1 what is around you, with ahead at the top. */
+    @Volatile var miniMap = kept.getInt("mini_map", 0)
+        set(v) { field = v; kept.edit().putInt("mini_map", v).apply() }
+    /** How many metres the mini map around you shows to each side. */
+    @Volatile var mapReach = kept.getInt("map_reach", 25)
+        set(v) { field = v; kept.edit().putInt("map_reach", v).apply() }
+
     /** 0 is fast, 1 is balanced and 2 is sharp. */
     @Volatile var quality = kept.getInt("quality", 1)
         set(v) { field = v; kept.edit().putInt("quality", v).apply() }
@@ -104,6 +111,7 @@ class Settings(context: Context) {
 
     companion object {
         val QUALITIES = listOf("Fast", "Balanced", "Sharp")
+        val MINI_MAPS = listOf("Whole arena", "Around you")
         val LISTEN_WITH = listOf("Automatic", "Headphones", "Speakers")
 
         /** Splits an address that may have a port in it, such as "10.0.0.5:50007". */

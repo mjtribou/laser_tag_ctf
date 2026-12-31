@@ -90,6 +90,8 @@ fun Context.playSettings(s: Settings): List<View> {
     val show = tick("Show fire buttons", s.showFire) { s.showFire = it; usable(left, s.fireButtons) }
     fun see() { usable(show, s.tapFire); usable(left, s.fireButtons) }
     see()
+    val reach = slider("Map shows", 10, 60, s.mapReach, { "$it m" }) { s.mapReach = it }
+    usable(reach, s.miniMap == 1)
     return listOf(
         slider("Turning speed", 0, 100, s.sensitivity, { "$it" }) { s.sensitivity = it },
         slider("Field of view", 70, 115, s.fieldOfView, { "$it°" }) { s.fieldOfView = it },
@@ -97,6 +99,8 @@ fun Context.playSettings(s: Settings): List<View> {
         tick("Tap to fire", s.tapFire) { s.tapFire = it; see() },
         show,
         left,
+        slider("Mini map", 0, 1, s.miniMap, { Settings.MINI_MAPS[it] }) { s.miniMap = it; usable(reach, it == 1) },
+        reach,
         tick("Commander hints", s.hints) { s.hints = it },
         tick("Vibrate", s.vibrate) { s.vibrate = it },
         tick("Show frame rate and ping", s.showRate) { s.showRate = it },

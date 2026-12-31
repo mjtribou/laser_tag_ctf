@@ -40,6 +40,10 @@
     "shadows": true,
     "hud_scale": 1.0
   },
+  "mini_map": {
+    "around": false,
+    "reach": 25
+  },
   "audio": {
     "muted": false,
     "effects": 0.8,

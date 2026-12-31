@@ -58,7 +58,8 @@ class PlayActivity : Activity() {
         volumeControlStream = AudioManager.STREAM_MUSIC
 
         if (intent.getBooleanExtra(WATCH, false)) watch = WatchControls()
-        screen = TouchScreen(this, settings, controls, watch, { renderer.hintEdge = it }) { openMenu() }
+        val miniMap = MapLayer(this, settings)
+        screen = TouchScreen(this, settings, controls, watch, miniMap, { renderer.hintEdge = it }) { openMenu() }
         renderer = GameRenderer(assets, settings, controls, watch, Speaker.of(this), screen::show, ::feel) { notes.add(it) }
         surface = GLSurfaceView(this).apply {
             setEGLContextClientVersion(3)
@@ -74,6 +75,7 @@ class PlayActivity : Activity() {
         }
         root = FrameLayout(this).apply {
             addView(surface, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(miniMap, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(screen, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         }
         setContentView(root)

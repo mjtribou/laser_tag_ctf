@@ -18,6 +18,7 @@ os.chdir(ROOT)
 
 from game.arena_features import ArenaFeatures
 from game.blasters import BLASTERS, rules_for
+from game.floor_plan import floor_plan, starts_of
 from game.hats import choose_hat
 from game.map_gen import load_from_file
 from game.noise import heard, kinds, landing, rolling, wall_between
@@ -70,8 +71,13 @@ for path in sorted(Path("configs/maps").glob("*.json")):
     arena = load_from_file(str(path))
     cells = cells_of(arena)
     text = "\n".join(f"{x},{y},{z},{t}" for (x, y, z), t in sorted(cells.items()))
-    arenas[path.stem] = {"count": len(cells), "hash": hashlib.sha256(text.encode()).hexdigest()}
     solid = set(cells)
+    plan = floor_plan(solid, arena.cube_size, starts_of(arena))
+    floors = "\n".join(",".join(map(str, row)) for row in plan.floors)
+    arenas[path.stem] = {
+        "count": len(cells), "hash": hashlib.sha256(text.encode()).hexdigest(),
+        "plan": [plan.low_x, plan.low_y, plan.width, plan.height], "floors": hashlib.sha256(floors.encode()).hexdigest(),
+    }
     for settings in (GAMEPLAY, {**GAMEPLAY, "step_height": 1.0, "player_radius": 0.55}):
         mover = PlayerMover(solid, arena.cube_size, settings)
         features = ArenaFeatures(arena, mover.height)

@@ -25,7 +25,7 @@ from game.surface_nav import SurfaceNav
 from game.transform import wrap_pi, deg_to_rad, rad_to_deg, forward_vector, heading_forward_xy
 from game.blasters import BLASTERS
 from game.bot_names import BotNames
-from game.bot_ai import Lookout, SimpleBotBrain, forget_all_enemies, report_enemy
+from game.bot_ai import Lookout, SimpleBotBrain, forget_all_enemies, report_enemy, sightings
 from game.bot_coordination import SquadCoordinator
 from game.bot_grenades import Grenade
 from game.bot_vision import lookout_spots, open_between
@@ -84,6 +84,7 @@ def now() -> float:
 # In Panda3D+Bullet, ONLY the "into" mask is used, and bodies must share a bit to collide.
 # See: Panda3D Manual — Bullet Collision Filtering.
 MASK_SOLID = BitMask32.bit(0)  # everything physically solid uses this
+SEEN_SECONDS = 3.0  # that enemies stay on the mini map after a team lost sight of them
 
 def aabb_contains(x: float, y: float, z: float, center: Tuple[float,float,float], size: Tuple[float,float,float], margin=0.0) -> bool:
     cx, cy, cz = center
@@ -1305,6 +1306,10 @@ class LaserTagServer:
             return {"hint": None, "hints": adviser.tell_all(me.team, when)}
         return {"hint": adviser.tell(pid, when)}
 
+    def _seen_by(self, team: int, when: float) -> List[List[float]]:
+        """Return the enemies a team sees or has just lost sight of, for the mini map: number, x, y and seconds since."""
+        return [[pid, round(x, 1), round(y, 1), round(max(0.0, when - at), 1)] for pid, ((x, y, _), at) in sightings(team).items() if when - at < SEEN_SECONDS]
+
     async def _broadcast_loop(self):
         beat, last = Beat(float(self.cfg["server"]["snapshot_hz"])), time.monotonic()
         while True:
@@ -1314,8 +1319,10 @@ class LaserTagServer:
             s = self.build_snapshot()
             bot_debug = {"bot_debug": s.pop("bot_debug", {})}
             shared = json.dumps(s)
+            seen = {team: self._seen_by(team, s["time"]) for team in (TEAM_RED, TEAM_BLUE)}
             for pid, w in list(self.clients.items()):
-                extra = {"you": self.own_state(pid), **self._hints_for(pid, s["time"]), **(bot_debug if w in self._bot_debug_viewers else {})}
+                me = self.gs.players.get(pid)
+                extra = {"you": self.own_state(pid), "seen": seen.get(me.team, []) if me is not None else [], **self._hints_for(pid, s["time"]), **(bot_debug if w in self._bot_debug_viewers else {})}
                 if self._send_update(w, shared, extra, s["time"]):
                     self._note_link(pid, w)
                 else:

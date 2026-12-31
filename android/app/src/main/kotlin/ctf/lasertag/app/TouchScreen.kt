@@ -43,7 +43,7 @@ import kotlin.math.min
  * With [watch] there are other buttons, for choosing what to see of a match.
  */
 @SuppressLint("ViewConstructor")
-class TouchScreen(context: Context, private val settings: Settings, private val controls: Controls, private val watch: WatchControls?, private val hintEdge: (DoubleArray) -> Unit, private val openMenu: () -> Unit) : View(context) {
+class TouchScreen(context: Context, private val settings: Settings, private val controls: Controls, private val watch: WatchControls?, private val miniMap: MapLayer, private val hintEdge: (DoubleArray) -> Unit, private val openMenu: () -> Unit) : View(context) {
     private enum class Job { FREE, FIRE, FIRE_LEFT, JUMP, WALK, GRENADE, EYES, BLASTER, PULSE, SCATTER, LONGSHOT, SCORES, MENU, WAY, AUTO, PREVIOUS, NEXT, UP, DOWN, MAP }
     private class Finger(val job: Job, var x: Float, var y: Float)
     /** A round button, or a long one if it goes on for [w] to both sides. */
@@ -79,7 +79,9 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
     private val inset = Rect()
 
     /** Takes what to write. Called from the graphics thread, every frame. */
-    fun show(state: HudState, everyone: List<PlayerState>, framesPerSecond: Int) {
+    fun show(now: HudState, everyone: List<PlayerState>, framesPerSecond: Int) {
+        miniMap.show(now.map.takeIf { !scores })
+        val state = now.copy(map = null)  // or everything here would be drawn again whenever someone moves
         if (!state.mayChoose) picking = false
         if (state.mayChoose && hud?.mayChoose != true || state.choosing && hud?.choosing != true) choiceSince = seconds()
         val changed = state != hud || (scores && everyone !== players) || (settings.showRate && framesPerSecond != rate)
@@ -115,6 +117,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         left = side; right = width - side
         top = inset.top + dp(6f); bottom = height - inset.bottom - dp(10f)
         restX = left + dp(104f); restY = bottom - dp(92f)
+        miniMap.at(left + dp(46f), top + dp(3f))
         if (watch != null) { placeForWatching(watch); invalidate(); return }
         placeArrows()
         spots = listOfNotNull(
@@ -124,7 +127,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
             Spot(Job.GRENADE, right - dp(38f), bottom - dp(146f), dp(28f)),
             Spot(Job.BLASTER, right - dp(118f), bottom - dp(170f), dp(18f), dp(26f)),
             Spot(Job.EYES, width / 2f, bottom - dp(20f), dp(19f), dp(43f)),
-            Spot(Job.FIRE_LEFT, left + dp(40f), top + dp(116f), dp(30f)).takeIf { settings.fireButtons && settings.leftFire },
+            Spot(Job.FIRE_LEFT, left + dp(40f), top + dp(166f), dp(30f)).takeIf { settings.fireButtons && settings.leftFire },
             Spot(Job.MENU, left + dp(20f), top + dp(20f), dp(18f)),
             Spot(Job.SCORES, right - dp(20f), top + dp(20f), dp(18f)),
         )
@@ -304,7 +307,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         val hud = hud
         if (hud != null && client.session != null) {
             if (hud.watching != null) drawWatching(c, hud.watching!!) else drawControls(c, hud)
-            drawTop(c, hud)
+            drawTop(c, hud, if (hud.watching?.way == Way.ABOVE) 0f else miniMap.tall + dp(9f))
             drawMiddle(c, hud)
             if (scores) drawScores(c, hud)
         } else {
@@ -334,7 +337,8 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         write(c, detail, width / 2f, height / 2f + dp(26f), 14f, Color.LTGRAY, heavy = false)
     }
 
-    private fun drawTop(c: Canvas, hud: HudState) {
+    /** Writes what goes along the top, with the news [lower] down to make room for the mini map. */
+    private fun drawTop(c: Canvas, hud: HudState, lower: Float) {
         val mid = width / 2f
         paint.style = Paint.Style.FILL
         paint.color = Color.argb(95, 6, 6, 20)
@@ -358,7 +362,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
             val y = if (orders != null) top + dp(if (orders.plan.isEmpty()) 94f else 110f) + (if (hud.banner.isEmpty()) 0f else dp(34f)) else top + dp(if (hud.watching?.way == Way.ABOVE && hud.banner.isNotEmpty()) 100f else if (hud.below.isEmpty()) 56f else 72f)
             write(c, "Unsteady connection   $it ms", mid, y, 13f, WARNING)
         }
-        for ((i, line) in hud.news.withIndex()) write(c, line, left + dp(48f), top + dp(17f + 17f * i), 13f, -1)
+        for ((i, line) in hud.news.withIndex()) write(c, line, left + dp(if (lower > 0f && spots.any { it.job == Job.FIRE_LEFT }) 80f else 48f), top + lower + dp(17f + 17f * i), 13f, -1)
         for ((i, line) in hud.tags.withIndex()) write(c, line, right - dp(48f), top + dp(17f + 17f * i), 13f, 1)
         if (settings.showRate) {
             // Those who watch have no ping, and a name at the bottom.

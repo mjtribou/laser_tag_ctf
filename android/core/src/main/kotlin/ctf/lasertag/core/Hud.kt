@@ -49,6 +49,8 @@ data class HudState(
     val trouble: Int? = null,
     /** Updates that arrived in the last second. */
     val updates: Int = 0,
+    /** The mini map, or null while there is none. */
+    val map: MiniMapView? = null,
     /** Set while you only watch the match. */
     val watching: WatchHud? = null,
 )

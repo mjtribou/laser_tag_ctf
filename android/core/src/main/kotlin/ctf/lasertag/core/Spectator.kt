@@ -140,6 +140,6 @@ class Spectator(session: Session, private val controls: Controls, private val wa
                 },
             )
         }
-        return matchHud(now, s, NEUTRAL).copy(alive = false, watching = plate, orders = guide.line(now))
+        return matchHud(now, s, NEUTRAL).copy(alive = false, watching = plate, orders = guide.line(now), map = if (watch.way == Way.ABOVE) null else map(s, null, if (watch.way.ofRobot) followed else null))
     }
 }

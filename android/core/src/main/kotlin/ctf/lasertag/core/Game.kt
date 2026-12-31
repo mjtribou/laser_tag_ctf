@@ -432,6 +432,7 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
             hasGrenade = hasGrenade,
             grenadeIn = if (!hasGrenade && nextGrenadeAt > now) ceil(nextGrenadeAt - now).toInt() else null,
             ping = s.player(pid)?.ping ?: 0,
+            map = map(s, team, if (alive) pid else watching.pid, me.takeIf { alive }),
         )
     }
 }

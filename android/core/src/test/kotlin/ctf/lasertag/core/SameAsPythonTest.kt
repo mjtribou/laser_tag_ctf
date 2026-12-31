@@ -32,6 +32,15 @@ class SameAsPythonTest {
         }
     }
 
+    @Test fun miniMapsShowTheSameGround() {
+        for ((name, want) in load("arenas").asMap()) {
+            val plan = FloorPlan.of(arena(name))
+            assertEquals(name, numbers(want.asMap()["plan"]).map { it.toInt() }, listOf(plan.lowX, plan.lowY, plan.width, plan.height))
+            val text = (0 until plan.height).joinToString("\n") { y -> (0 until plan.width).joinToString(",") { x -> "${plan.floor(x, y)}" } }
+            assertEquals(name, want.asMap().text("floors"), MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) })
+        }
+    }
+
     @Test fun playersMoveTheSame() {
         val data = load("runs").asMap()
         val every = data.int("every")

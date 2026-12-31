@@ -61,6 +61,10 @@ class HudFeed:
             node.setPos(self.x, y)
             y -= line
 
+    def move_to(self, y_start: float):
+        self.y_start = y_start
+        self._layout()
+
     def prune(self, now_t: float):
         changed = False
         for i in range(len(self._nodes) - 1, -1, -1):
@@ -84,6 +88,7 @@ from game.constants import (
 from scoreboard import Scoreboard
 from render.watching import Watching, camera_behind
 from game.arena_features import ArenaFeatures
+from game.floor_plan import floor_plan, starts_of
 from game.hats import choose_hat
 from game.player_movement import PlayerMover
 from game.prediction import CROUCH, JUMP, WALK, Move, Predictor
@@ -104,6 +109,7 @@ from render.blast import Blast
 from render.block_textures import load_block_textures, look_of
 from render.flag import Flags
 from render.grenades import Grenades
+from render.mini_map import MiniMap
 from render.hats import HatRack
 from render.blaster_model import BlasterModels
 from render.crosshair import Crosshair
@@ -1374,7 +1380,7 @@ class GameApp(ShowBase):
         self._netgraph_enabled = bool((self.settings or {}).get("debug", {}).get("netgraph", False))
         self._netgraph = None
         if self._netgraph_enabled:
-            self._netgraph = OnscreenText(text="", pos=(-1.3, 0.95), fg=(0.8, 1.0, 0.8, 1), align=TextNode.ALeft, scale=0.04, mayChange=True)
+            self._netgraph = OnscreenText(text="", pos=(-1.3, -0.84), fg=(0.8, 1.0, 0.8, 1), align=TextNode.ALeft, scale=0.04, mayChange=True)
         # --- Killfeed/Message HUD state ---
         hud_cfg = self.cfg.get("hud", {})
         self._kill_ttl   = float(hud_cfg.get("killfeed_ttl", 4.0))
@@ -1404,7 +1410,9 @@ class GameApp(ShowBase):
         # Initialize feeds using a shared component
         self.kill_feed = HudFeed(x=0.95, y_start=0.92, align=TextNode.ARight,
                                  scale=self._kill_scale, max_items=self._kill_max, ttl=self._kill_ttl)
-        self.msg_feed  = HudFeed(x=-1.25, y_start=0.92, align=TextNode.ALeft,
+        colours = {TEAM_RED: self._get_flag_color(TEAM_RED), TEAM_BLUE: self._get_flag_color(TEAM_BLUE)}
+        self.mini_map = MiniMap(self.a2dTopLeft, floor_plan(self._solid_cells, self._cube, starts_of(self.mapdata)), self.mapdata.capture_points, colours, **self._mini_map_wanted())
+        self.msg_feed  = HudFeed(x=-1.25, y_start=self._below_mini_map(), align=TextNode.ALeft,
                                  scale=self._msg_scale, max_items=self._msg_max, ttl=self._msg_ttl)
         self.round_timer_text = OnscreenText(
             text="",
@@ -1489,7 +1497,7 @@ class GameApp(ShowBase):
         self._bot_debug_enabled = bool(int(os.environ.get("BOT_DEBUG", "0")))
         self.bot_debug_overlay: Optional[OnscreenText] = OnscreenText(
             text="",
-            pos=(-1.28, 0.9),
+            pos=(-1.28, 0.36),
             fg=(0.9, 0.95, 1, 0.9),
             align=TextNode.ALeft,
             scale=0.035,
@@ -1514,7 +1522,7 @@ class GameApp(ShowBase):
 
         # key state
         self.keys = set()
-        for key in ["w", "a", "s", "d", "space", "control", "shift", "e", "tab", "m", *CHOOSE]:
+        for key in ["w", "a", "s", "d", "space", "control", "shift", "e", "tab", "m", "n", "-", "=", *CHOOSE]:
             self.accept(key, self.on_key, [key, True])
             self.accept(key + "-up", self.on_key, [key, False])
         self.accept("escape", sys.exit)
@@ -2371,12 +2379,24 @@ class GameApp(ShowBase):
         if key == "m" and down:
             self.sound_board.muted = not self.sound_board.muted
             self.msg_feed.add_parts([("Sound off" if self.sound_board.muted else "Sound on", None)])
+        if down and key in ("n", "-", "="):
+            self.mini_map.switch() if key == "n" else self.mini_map.zoom(1 if key == "-" else -1)
+            self.msg_feed.move_to(self._below_mini_map())
+            keep_in_state("mini_map", {"around": self.mini_map.around, "reach": self.mini_map.reach})
         if down and key in CHOOSE:
             self.wanted_blaster = CHOOSE[key]
         if down:
             self.keys.add(key)
         else:
             self.keys.discard(key)
+
+    def _mini_map_wanted(self) -> Dict[str, Any]:
+        """Return how the player had the mini map last, or how the settings have it."""
+        wanted = {**self.settings.get("mini_map", {}), **from_state("mini_map", {})}
+        return {"around": bool(wanted.get("around", False)), "reach": float(wanted.get("reach", 25.0))}
+
+    def _below_mini_map(self) -> float:
+        return 0.92 - self.mini_map.height - 0.05
 
     def poll_mouse(self) -> Tuple[float, float]:
         if not self.mouseWatcherNode.hasMouse():
@@ -3197,6 +3217,13 @@ class GameApp(ShowBase):
 
         self._update_round_hud(latest)
         self._update_match_banner(latest)
+        if latest:
+            me = next((p for p in latest["players"] if p["pid"] == my_pid), None)
+            playing = me is not None and me.get("alive", False)
+            at = self.camera.getPos(self.render)
+            watched = next((p for p in latest["players"] if p["pid"] == self.watching.pid), None)
+            x, y = (watched["x"], watched["y"]) if watched is not None and not playing else (at.x, at.y)
+            self.mini_map.update(latest, self.local_team, my_pid if playing else self.watching.pid, (x, y, self.yaw), playing)
 
         # expire old killfeed entries (no fade, simple TTL)
         nowt = time.time()
@@ -3312,6 +3339,19 @@ class GameApp(ShowBase):
             if arena:
                 self.server_is_back = True
                 return
+
+
+STATE_FILE = os.path.join("configs", "client_state.json")
+
+
+def from_state(name: str, default: Any) -> Any:
+    """Return something the client remembered."""
+    return _load_client_state(STATE_FILE).get(name, default)
+
+
+def keep_in_state(name: str, value: Any) -> None:
+    """Remember something for the next time."""
+    _save_client_state(STATE_FILE, {**_load_client_state(STATE_FILE), name: value})
 
 
 def _load_client_state(path: str) -> Dict[str, Any]:

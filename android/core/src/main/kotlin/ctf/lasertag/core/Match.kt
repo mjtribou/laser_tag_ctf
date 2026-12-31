@@ -168,6 +168,15 @@ abstract class Match(protected val session: Session, val timeline: Timeline = Ti
     /** Called once for everyone who is tagged out. */
     protected open fun tagged(t: Tag) {}
 
+    private val plan by lazy { FloorPlan.of(arena) }  // for the mini map
+    /** Returns the mini map for [team], or for those who only watch if that is null. [at] is where you are, if you are playing. */
+    protected fun map(s: Snapshot, team: Int?, you: Int?, at: Vec? = null): MiniMapView? {
+        val camera = camera ?: return null
+        val middle = at ?: players.firstOrNull { it.state.pid == you }?.at ?: camera.eye
+        val view = MapView(middle.x, middle.y, camera.yaw)
+        return MiniMapView(plan, arena.capturePoints, MiniMap.marks(s, players, team, you, view, at != null), view)
+    }
+
     /** Returns what to write about the match itself, in the colour of [team]. */
     protected fun matchHud(now: Double, s: Snapshot, team: Int): HudState {
         val (banner, bannerTeam) = Words.banner(s, arena.capturePoints.size, if (this is Game) Words.task(arena, team) else null)
