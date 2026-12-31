@@ -302,9 +302,9 @@ class League:
             weights["orders.bias"][self.kind.layout.slices["keep"].start + 1] += steady
             self._enter(x.name, x.style, weights)
         if together:
-            if not shared([net.weights() for net in self.nets.values()]):
-                raise ValueError(f"The commanders in {folder} do not share weights. training.unite makes a run of some who do")
             self.state.shared = True
+            if not all(shared([self.nets[x.name].weights() for x in some]) for some in self.classes(self.state.learners)):
+                raise ValueError(f"The commanders in {folder} do not share weights. training.unite makes a run of some who do")
             self._join()
         self.state.stage = "league"
         self.save()

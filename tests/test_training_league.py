@@ -391,6 +391,13 @@ def test_one_side_learns_to_attack_and_the_other_to_defend(tmp_path):
     assert data["kind"] == "assault" and data["sides"]["Attackers"] == ["Raider", "Legion", "Phantom"] and set(data["balance"]["lines"]) == {"learned", "rush"}
     assert all(n.split()[-1] in ("attacks", "defends") for n in data["scripted"]) and "both flags" not in " ".join(data["scripted"].values()) and load(league.state.learners[0].file)[1]["name"] == "Raider"
 
+    # Another run can go on with them, and those of a side still share.
+    new = League(tmp_path / "new", Plan(matches=6), Recipe(), kind="assault")
+    new.take_over(league.folder, together=True)
+    assert [x.name for x in new.state.learners] == [x.name for x in league.state.learners] and new.state.shared
+    assert all((new.nets[n].weights()[k] == v).all() for n, net in again.nets.items() for k, v in net.weights().items())
+
+
 
 def test_a_page_can_leave_out_what_was_played_under_other_rules(tmp_path):
     from training import report
