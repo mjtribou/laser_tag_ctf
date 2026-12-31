@@ -8,6 +8,7 @@ from typing import Any, Collection, Dict, List, Mapping, Optional, Protocol, Tup
 
 from game.blasters import USUAL
 from game.bot_skill import PERFECT, BotSkill
+from game.constants import TEAM_RED
 
 from .orders import Ground, Lane, Order
 
@@ -66,7 +67,7 @@ class Situation:
     round: int = 0  # in modes that have them
     capture_in: Optional[float] = None  # seconds until whoever has the flag wins the round, if they are on the point
     capture_at: Optional[int] = None  # and which capture point that is
-    flags: Tuple[Tuple[FlagState, Point], ...] = ()  # each of them; ``flag`` is the one carried or else one lying about
+    flags: Tuple[Tuple[FlagState, Point], ...] = ()  # each of them; ``flag`` is the one carried or else one lying about. Ours first if each belongs to a base
     mates: Tuple[Mate, ...] = ()
     enemies: Tuple[Enemy, ...] = ()
     arming: bool = False  # whether robots can still get other blasters for this round
@@ -152,13 +153,16 @@ def look(
             return FlagState.OURS if holder.team == team else FlagState.THEIRS
         return FlagState.HOME if f.at_base else FlagState.LOOSE
 
-    flag = main_flag(server.gs.flags)
+    flags = list(server.gs.flags.values())
+    if ground.flags_at_home and team != TEAM_RED:
+        flags.reverse()  # ours first
+    flag = main_flag(dict(enumerate(flags)))
     state = state_of(flag)
     at = carrier_at if state is FlagState.THEIRS else (flag.x, flag.y, flag.z)
     returns_in = 0.0
     if state is FlagState.LOOSE and flag.dropped_at_time > 0.0:
         stays = server.game_mode.flag_return_seconds()
-        returns_in = 0.0 if stays is None else max(0.0, flag.dropped_at_time + stays - now)
+        returns_in = max(0.0, flag.dropped_at_time + stays - now)
     elif state is FlagState.HOME:
         returns_in = max(0.0, flag.away_until - now)
     other, rounds = 1 - team, server.game_mode.snapshot(now) or {}
@@ -170,6 +174,6 @@ def look(
         (server.gs.teams[team].captures, server.gs.teams[other].captures),
         int(server.cfg["server"].get("captures_to_win", 3)), time_left,
         rounds.get("round", 0), capture["seconds"] if capture else None, capture["point"] if capture else None,
-        tuple((state_of(f), ours(*(at if f is flag else (f.x, f.y, f.z)))) for f in server.gs.flags.values()),
+        tuple((state_of(f), ours(*(at if f is flag else (f.x, f.y, f.z)))) for f in flags),
         tuple(mates), tuple(enemies), any(server.game_mode.may_change_blaster(m.pid) for m in mates if m.ours_to_order),
     )

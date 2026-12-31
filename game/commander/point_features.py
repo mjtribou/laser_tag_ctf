@@ -34,6 +34,7 @@ def see(s: Situation, mirror: bool = False) -> View:
     ground, flip = s.ground, -1.0 if mirror else 1.0
     half, wide = 0.5 * ground.length, ground.half_width
     ends = [End.B, End.A] if mirror else [End.A, End.B]
+    flags = s.flags if ground.flags_at_home else [s.flags[end] for end in ends]  # those beside the bases are ours and theirs, whichever way one looks
 
     def spot(p: Sequence[float]) -> List[float]:
         return [p[0] / half, flip * p[1] / wide]
@@ -66,7 +67,7 @@ def see(s: Situation, mirror: bool = False) -> View:
             *(one_hot(order.stance, len(Stance)) if order is not None else [0.0] * len(Stance)),
             apart(m.spot, there), float(going and math.dist(m.spot[:2], there[:2]) < 9.0),
             *(float(end is e) for e in ends),
-            *(apart(m.spot, s.flags[e][1]) for e in ends), *(apart(m.spot, ground.points[e]) for e in ends),
+            *(apart(m.spot, at) for _, at in flags), *(apart(m.spot, ground.points[e]) for e in ends),
             m.grenade, float(order is not None and order.grenade), float(order is not None and order.together),
         ])
     enemies = [[
@@ -83,7 +84,7 @@ def see(s: Situation, mirror: bool = False) -> View:
 
     whole = [
         *one_hot(s.flag, len(FlagState)), *spot(s.flag_spot),
-        *(v for end in ends for v in (*one_hot(s.flags[end][0], len(FlagState)), *spot(s.flags[end][1]))),
+        *(v for state, at in flags for v in (*one_hot(state, len(FlagState)), *spot(at))),
         float(s.capture_in is not None and s.flag is FlagState.OURS), float(s.capture_in is not None and s.flag is FlagState.THEIRS),
         0.0 if s.capture_in is None else 1.0 - s.capture_in / 5.0, *(float(s.capture_at == end) for end in ends),
         s.score[0] / max(1, s.to_win), s.score[1] / max(1, s.to_win), float(np.clip((s.score[0] - s.score[1]) / 2.0, -1, 1)),

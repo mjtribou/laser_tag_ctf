@@ -33,10 +33,16 @@ class MapData:
     portals: List["Portal"] = field(default_factory=list)
     path: Optional[ArenaPath] = None  # from the red base to the blue one, if it is not straight; or from one capture point to the other
     # Arenas played in rounds have several flags, and places to bring them to: first the ones in the north.
+    # Some have a flag beside each base instead, red's first.
     # Their halves are mirror images, so that both teams are as far from each. In all others the halves are
     # the same turned half way round, and the only flag is the neutral one.
     flag_stands: List[Tuple[float, float, float]] = field(default_factory=list)
     capture_points: List[Tuple[float, float, float]] = field(default_factory=list)
+
+    @property
+    def flags_at_home(self) -> bool:
+        """Whether there is a flag beside each base, red's first, rather than one at each end."""
+        return bool(self.capture_points) and len(self.flag_stands) == 2 and self.flag_stands[0][0] * self.flag_stands[1][0] < 0.0
 
     def places(self) -> List[Tuple[float, float, float]]:
         """Return the places that everyone keeps going to."""

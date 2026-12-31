@@ -124,11 +124,8 @@ class CapturePointMode(GameMode):
         report_carrier(TEAM_BLUE if carrier.team == TEAM_RED else TEAM_RED, carrier, time.time())  # everyone is told
 
     def handle_flag_touch(self, player: "PlayerView", team_flag: int, flag: "FlagView") -> bool:
-        # Only one can be carried at a time. The others are locked until it is dropped.
+        # Only one can be carried at a time. The others are locked until its carrier is out.
         return self.phase != "live" or any(f.carried_by is not None for f in self.server.gs.flags.values())
-
-    def flag_return_seconds(self) -> Optional[float]:
-        return None  # it stays where it falls
 
     # ---------- Players ----------
     def frozen(self) -> bool:

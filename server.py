@@ -582,7 +582,7 @@ class LaserTagServer:
         fl = self.gs.flags[team_flag]
         fl.carried_by = None
         floor = self.nav.floor_below(x, y, z)
-        if floor is None:  # lost over a drop
+        if self.game_mode.flag_return_seconds() <= 0.0 or floor is None:  # lost over a drop
             fl.at_base, fl.dropped_at_time = True, 0.0
             fl.x, fl.y, fl.z = self._flag_home_pos(fl)
             return
@@ -669,7 +669,7 @@ class LaserTagServer:
             if fl.away_until and t >= fl.away_until:
                 fl.away_until = 0.0
                 self.messagefeed.append({"t": t, "event": "flag_back"})
-            if ttl is not None and (not fl.at_base) and (fl.carried_by is None) and fl.dropped_at_time > 0.0:
+            if (not fl.at_base) and (fl.carried_by is None) and fl.dropped_at_time > 0.0:
                 if (t - fl.dropped_at_time) >= ttl:
                     fl.at_base = True
                     fl.dropped_at_time = 0.0
@@ -1394,8 +1394,8 @@ class LaserTagServer:
             if coord.lookouts is None and nav_index is not None and self._voxel_query is not None:
                 coord.lookouts = lookout_spots(
                     {n.node_id: n.pos for n in nav_index.nodes_with_tags(["cover"])},
-                    self.mapdata.neutral_flag_stand, friendly_base, enemy_base,
-                    partial(open_between, self._voxel_query.solid, self._voxel_query.cube),
+                    self.mapdata.flag_stands[team] if self.mapdata.flags_at_home else self.mapdata.neutral_flag_stand, friendly_base, enemy_base,
+                    partial(open_between, self._voxel_query.solid, self._voxel_query.cube), mirrored=bool(self.mapdata.capture_points),
                 )
             coord.assign_roles(
                 bots, nav_index=nav_index, enemy_base=enemy_base, friendly_base=friendly_base, now=tnow

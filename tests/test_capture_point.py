@@ -80,7 +80,7 @@ def test_only_one_flag_can_be_carried_at_a_time(game, run_ticks):
     assert first.carried_by == red and second.carried_by is None and second.at_base
     server._handle_player_death(red, attacker=blue)  # which unlocks the other
     run_ticks(server, 0.3)
-    assert first.carried_by is None and not first.at_base and second.carried_by == blue
+    assert first.carried_by is None and first.at_base and second.carried_by == blue
 
 
 def test_going_to_the_other_point_starts_the_capture_over(game, run_ticks):
@@ -117,20 +117,21 @@ def test_being_on_the_point_without_the_flag_does_nothing(game, run_ticks):
     assert server.game_mode.holder is None and _wins(server) == (0, 0)
 
 
-def test_a_dropped_flag_stays_for_anyone(game, run_ticks):
+def test_a_dropped_flag_goes_home_at_once(game, run_ticks):
     server, red, blue = game
     server.add_player("Red2", team=TEAM_RED)
     flag = server.gs.flags[TEAM_NEUTRAL]
-    server.cfg["server"]["flag_return_seconds"] = 1
     server.game_mode._playing = {TEAM_RED}  # so that the round goes on
     _put(server, red, server.mapdata.flag_stands[0])
     run_ticks(server, 0.3)
     _put(server, red, (-25.0, 0.0, 0.0))
     run_ticks(server, 0.3)
     server._handle_player_death(red, attacker=blue)
-    run_ticks(server, 3.0)
-    assert not flag.at_base and flag.carried_by is None and flag.x == pytest.approx(-25.0, abs=0.5)
-    _put(server, blue, (flag.x, flag.y, flag.z))
+    assert flag.at_base and flag.carried_by is None and (flag.x, flag.y, flag.z) == pytest.approx(server.mapdata.flag_stands[0])
+    _put(server, blue, (-25.0, 0.0, 0.0))
+    run_ticks(server, 0.3)
+    assert flag.at_base and flag.carried_by is None, "there is nothing where it was dropped"
+    _put(server, blue, server.mapdata.flag_stands[0])
     run_ticks(server, 0.3)
     assert flag.carried_by == blue
 

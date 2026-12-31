@@ -11,6 +11,8 @@ import math
 from dataclasses import replace
 from typing import Any, Dict, Optional, Tuple
 
+from game.constants import TEAM_RED
+
 from .orders import Job, Order, Stance, turns
 from .point_ground import End, Place, end_of
 from .situation import FlagState, Situation
@@ -22,6 +24,7 @@ _PLACES = {
     "POINT_OURS": "Hold our side of point {}", "POINT_THEIRS": "Hold their side of point {}", "POINT_BACK": "Hide behind point {}",
     "OUR_WAY": "Go round our side to {}", "THEIR_WAY": "Go round their side to {}",
 }
+_NO_FLAG_THERE = {"FLAG_OURS": "Hold the middle, near {}", "FLAG_THEIRS": "Push past the middle, near {}"}  # where they are beside the bases
 _NUMBERS = itertools.count(1)  # never the same twice, so that screens can tell a new hint
 _SHARED = ("weights", "layout", "personality")  # too big to copy, and never changed
 
@@ -159,23 +162,29 @@ class Adviser:
         """Return the job as things are at this moment: orders are a little old, and flags change hands. As in the bots' heads."""
         gs, desk = self._desk.server.gs, self._desk
         flags = list(gs.flags.values())
-        flag = next((f for f in flags if f.carried_by is not None), None) or (flags[end] if end is not None and end < len(flags) else flags[0])
         letter = End(end).name if end is not None else ""
+        flag = next((f for f in flags if f.carried_by is not None), None)
+        if flag is None and ground.flags_at_home:
+            flag = min(flags, key=lambda f: math.dist((f.x, f.y), (me.x, me.y)))
+        flag = flag or (flags[end] if end is not None and end < len(flags) else flags[0])
+        take = f"Take flag {letter}" if not ground.flags_at_home else f"Take {'your' if flag is flags[0 if me.team == TEAM_RED else 1] else 'their'} flag to {letter}"
         holder = gs.players.get(flag.carried_by) if flag.carried_by is not None else None
         if holder is me:
             end = end if end is not None else ground.nearest_end(me.x, me.y)
             return "carry", ground.holding(me.team, end), f"Bring it to {End(end).name} and hold", {}
         if order.job is Job.GO:
             place = Place(order.place)
-            words = _PLACES[place.name[:-2] if end is not None else place.name].format(letter)
+            name = place.name[:-2] if end is not None else place.name
+            words = (_NO_FLAG_THERE.get(name) if ground.flags_at_home else None) or _PLACES[name]
+            words = words.format(letter)
             return "go", ground.stand(me.team, order, same), words, {}
         if holder is None and order.job is not Job.HUNT:
             if order.job is Job.TAKE:
-                return "take", (flag.x, flag.y, flag.z), f"Take flag {letter}", {}
+                return "take", (flag.x, flag.y, flag.z), take, {}
             runner = min((p for p in gs.players.values() if p.team == me.team and p.alive and p is not me and self._takes(p)),
                          key=lambda p: math.dist((p.x, p.y), (flag.x, flag.y)), default=None)
             if runner is None:
-                return "take", (flag.x, flag.y, flag.z), f"Take flag {letter}", {}
+                return "take", (flag.x, flag.y, flag.z), take, {}
             return "escort", (runner.x, runner.y, runner.z - 1.0), f"Escort {runner.name}", {"pid": runner.pid}
         if holder is not None and holder.team == me.team:
             return "escort", (holder.x, holder.y, holder.z - 1.0), f"Escort {holder.name}", {"pid": holder.pid}

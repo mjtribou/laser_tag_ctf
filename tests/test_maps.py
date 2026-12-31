@@ -43,11 +43,12 @@ def test_both_teams_can_fetch_the_flag_every_way(make_server, path):
     m = server.mapdata
     lengths = {}
     for team, base in (("red", m.red_base), ("blue", m.blue_base)):
+        flag = m.flag_stands[team == "blue"] if m.flags_at_home else m.neutral_flag_stand
         for lane in (-1, 0, 1):
-            there = server.nav.route(base, m.neutral_flag_stand, lane)
-            back = server.nav.route(m.neutral_flag_stand, base, lane)
+            there = server.nav.route(base, flag, lane)
+            back = server.nav.route(flag, base, lane)
             assert there and back, f"{team} cannot fetch the flag"
-            lengths[team, lane] = server.nav.route_length(base, there) + server.nav.route_length(m.neutral_flag_stand, back)
+            lengths[team, lane] = server.nav.route_length(base, there) + server.nav.route_length(flag, back)
     # The other half swaps the teams and the side lanes.
     for lane in (-1, 0, 1):
         assert lengths["red", lane] == pytest.approx(lengths["blue", -lane], rel=0.12)
@@ -128,7 +129,12 @@ def test_flags_and_points_make_for_a_choice(make_server, path):
         return nav.route_length(a, nav.route(a, b)) / 7.0
 
     assert len(m.flag_stands) == len(m.capture_points) == 2
-    for end in (0, 1):
+    if m.flags_at_home:
+        for base, own, other in ((m.red_base, *m.flag_stands), (m.blue_base, *m.flag_stands[::-1])):
+            assert seconds(base, own) < 4.0 and seconds(base, other) > 4 * seconds(base, own), "nobody can stop a team from taking its own"
+            ways = [seconds(own, p) for p in m.capture_points]
+            assert 10.0 < min(ways) and max(ways) < min(1.2 * min(ways), 18.0), "either point is worth it"
+    for end in () if m.flags_at_home else (0, 1):
         near, far = (seconds(m.flag_stands[end], m.capture_points[e]) for e in (end, 1 - end))
         # A portal makes the far one nearer, for whoever dares.
         assert 4.0 < near < 7.0 and far > (1.2 if m.portals else 1.6) * near

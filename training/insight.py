@@ -141,11 +141,13 @@ def facts(s: Situation, before: Situation, names: Mapping[int, str]) -> List[Fac
     out: List[Fact] = []
     for end, ((now, _), (was, _)) in zip(End, zip(s.flags, before.flags)):
         if now is not was:
+            carried = was in (FlagState.OURS, FlagState.THEIRS)
+            out_ = "our carrier is out" if was is FlagState.OURS else "their carrier is out"
             kind = {
                 FlagState.OURS: "we have a flag", FlagState.THEIRS: "they have a flag",
-                FlagState.LOOSE: "our carrier is out" if was is FlagState.OURS else "their carrier is out", FlagState.HOME: "a flag is back",
+                FlagState.LOOSE: out_, FlagState.HOME: out_ if carried and s.round == before.round else "a flag is back",
             }[now]
-            out.append(Fact(FLAGS, kind, kind.replace("a flag", f"flag {end.name}")))
+            out.append(Fact(FLAGS, kind, kind.replace("a flag", f"flag {end.name}" if not s.ground.flags_at_home else "our flag" if end is End.A else "their flag")))
     if s.capture_at is not None and s.capture_at != before.capture_at:
         kind = "we are capturing" if s.flag is FlagState.OURS else "they are capturing"
         out.append(Fact(FLAGS, kind, f"{kind} at {End(s.capture_at).name}"))

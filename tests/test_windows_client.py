@@ -14,6 +14,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
+from tests.test_client_smoke import _wait_for_port
+
 import make_windows_client as pack
 
 
@@ -55,7 +57,9 @@ def test_it_plays_with_nothing_but_the_packed_files(tmp_path):
     (tmp_path / "configs" / "client_settings.json").write_text(re.sub(r"1280,\s*720", "320, 180", settings))
     log = tmp_path / "log.txt"
     server = subprocess.Popen([sys.executable, "server.py", "--config", str(tmp_path / "server.json"), "--map", "crossroads"], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    client = None
     try:
+        _wait_for_port(port, server)
         with log.open("w") as out:
             client = subprocess.Popen(["xvfb-run", "-a", sys.executable, "-B", "-u", "client.py", "--host", "127.0.0.1", "--port", str(port)], cwd=tmp_path, stdout=out, stderr=out,
                                       start_new_session=True, env={**os.environ, "ALSOFT_DRIVERS": "null"})
@@ -67,8 +71,9 @@ def test_it_plays_with_nothing_but_the_packed_files(tmp_path):
     finally:
         server.kill()
         server.wait()
-        os.killpg(client.pid, signal.SIGTERM)
-        client.wait()
+        if client is not None:
+            os.killpg(client.pid, signal.SIGTERM)
+            client.wait()
     told = log.read_text()
     assert alive and "[net] connected" in told, told[-3000:]
     assert not re.search(r"Traceback|Could not|failed|not find|No such file", told), told[-3000:]

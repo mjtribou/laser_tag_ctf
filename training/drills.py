@@ -70,7 +70,7 @@ def note(match: "Match") -> Moment:
         robots.append([p.team, round(p.x, 2), round(p.y, 2), round(p.z, 2), round(p.yaw_rad, 2), server.ecs.get_component(entity, Health).hp if p.alive else 0,
                        weapon.shots_remaining, weapon.grenades, round(max(0.0, weapon.next_grenade_at - now), 1), weapon.blaster])
     return {
-        "arena": match.setup.arena, "robots": robots, "left": round(server.game_mode.ends_at - now, 1),
+        "arena": match.setup.arena, "home": match.server.mapdata.flags_at_home, "robots": robots, "left": round(server.game_mode.ends_at - now, 1),
         # Each flag: where it is, and who has it, or -1 for nobody and -2 if it is on its stand
         "flags": [[round(f.x, 2), round(f.y, 2), round(f.z, 2), number[f.carried_by] if f.carried_by is not None else -2 if f.at_base else -1] for f in server.gs.flags.values()],
         "seen": [[[number[pid], *(round(v, 2) for v in spot), round(now - when, 1)] for pid, (spot, when) in sightings(team).items() if pid in number] for team in (TEAM_RED, TEAM_BLUE)],
@@ -83,9 +83,10 @@ def turned(m: Moment) -> Moment:
     order = [*range(half, len(m["robots"])), *range(half)]
     new = {old: i for i, old in enumerate(order)}
     robots = [m["robots"][i] for i in order]
+    flags = m["flags"][::-1] if m.get("home") else m["flags"]  # red's is always first where each team has its own
     return {
         **m, "robots": [[1 - r[0], -r[1], r[2], r[3], -r[4], *r[5:]] for r in robots],
-        "flags": [[-x, y, z, new.get(who, who)] for x, y, z, who in m["flags"]],
+        "flags": [[-x, y, z, new.get(who, who)] for x, y, z, who in flags],
         "seen": [[[new[i], -x, y, z, age] for i, x, y, z, age in team] for team in m["seen"][::-1]],
     }
 
@@ -189,7 +190,8 @@ def _around_a_point(match: "Match") -> None:
     dice = random.Random(f"{match.setup.seed}/{server.game_mode.round}")  # its own, to leave those of the match alone
     ground, spots, end = server.commander_desk.ground, server.commander_desk.ground.spots, dice.randrange(2)
     ours, players = attackers(match), server.gs.players
-    flag, point = spots.nearest(ground.flags[end]), spots.nearest(ground.points[end])
+    home = ground.flags_at_home  # then it is their own, and they bring it to this end
+    flag, point = spots.nearest(ground.flags[0 if home else end]), spots.nearest(ground.points[end])
     apart = np.linalg.norm(spots.places - spots.places[flag], axis=1)
     near = [int(i) for i in np.flatnonzero((spots.walk[point] <= AROUND) & (apart >= APART) & (spots.walk[point] < spots.walk[flag]))]
     # The attackers are on their own side of the flag. Spots are as each team sees them, and red's side is where x is negative.
@@ -206,7 +208,7 @@ def _around_a_point(match: "Match") -> None:
         for pid in mine[len(places):]:
             server.sit_out(pid)
         if team == ours:
-            key, taken = list(server.gs.flags.items())[end]
+            key, taken = list(server.gs.flags.items())[(TEAM_RED, TEAM_BLUE).index(ours) if home else end]
             carrier = players[mine[0]]
             taken.carried_by, taken.at_base, carrier.carrying_flag = carrier.pid, False, key
             taken.x, taken.y, taken.z = carrier.x, carrier.y, carrier.z

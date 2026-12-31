@@ -209,6 +209,7 @@ def test_holding_fire_until_it_is_time_or_they_are_found_out():
 
 
 # ---------- The league ----------
+@pytest.mark.timeout(240)  # it takes long, and longer on a busy computer
 def test_a_league_goes_on_with_the_commanders_of_another(tmp_path, monkeypatch):
     pytest.importorskip("torch")
     from training.crew import Crew

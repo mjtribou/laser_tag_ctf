@@ -931,9 +931,102 @@ def longreach() -> Arena:
                        square_plaza, cellar, expanse)
 
 
+def _warren(a: Arena) -> None:
+    """Small rooms with doors that never line up, and the point in the one in the middle. Nobody sees further than across a room."""
+    for x in (-20, -10):  # walls that go north, and their doors
+        a.box(x, x + 1, -85, -37, 0, 5, PANEL)
+    for y in (-45, -54, -67, -76):  # and east
+        a.box(-29, 0, y, y + 1, 0, 5, PANEL)
+    for x, *doors in ((-20, -42, -52, -58, -71, -83), (-10, -44, -49, -66, -75, -80)):
+        for y in doors:
+            a.box(x, x + 1, y, y + 3, 0, 4, None)
+    for y, *doors in ((-45, -27, -14, -6), (-54, -24, -19, -9), (-67, -28, -14, -6), (-76, -24, -19, -3)):
+        for x in doors:
+            a.box(x, x + 3, y, y + 1, 0, 4, None)
+    a.disc(0, -60, 0, 3.1, 0, 1, TECH)
+    for x0, x1, y0, y1 in ((-16, -14, -61, -59), (-26, -24, -62, -60), (-15, -13, -73, -71), (-6, -4, -42, -40), (-26, -24, -81, -79), (-5, -3, -82, -80), (-15, -13, -51, -49)):
+        a.box(x0, x1, y0, y1, 0, 2, CRATE)
+
+
+def _range(a: Arena) -> None:
+    """One great hall with little to hide behind, and stands in the corners to watch the point from."""
+    a.disc(0, -60, 0, 3.6, 0, 1, TECH)
+    for turn in (112, 180, 248):  # just enough to hold it behind
+        a.disc(5.4 * math.cos(math.radians(turn)), -60 + 5.4 * math.sin(math.radians(turn)), 0, 1.3, 0, 2, CRATE)
+    a.box(-37, -30, -87, -80, 0, 3, TECH)  # a stand, and the steps up to it
+    for i in range(3):
+        a.box(-30 + i, -29 + i, -87, -84, 0, 3 - i, FLOOR)
+    a.box(-31, -30, -83, -80, 3, 4, CRATE)
+    for x0, x1, y0, y1, up, look in (
+        (-27, -21, -45, -44, 3, PANEL), (-15, -13, -52, -46, 3, PANEL), (-30, -28, -63, -56, 3, TECH), (-20, -18, -63, -58, 2, CRATE),
+        (-26, -20, -74, -73, 3, PANEL), (-14, -12, -77, -71, 3, PANEL), (-4, 0, -82, -81, 3, PANEL), (-9, -4, -43, -41, 3, CRATE), (-35, -33, -70, -69, 1, CRATE),
+        (-23, -21, -54, -52, 2, CRATE), (-12, -10, -61, -58, 2, CRATE), (-7, -4, -72, -70, 2, CRATE),
+    ):
+        a.box(x0, x1, y0, y1, 0, up, look)
+
+
+def homestretch() -> Arena:
+    """The one arena with a flag beside each base, and larger than the others. In the middle nobody is far from cover, nor from an enemy."""
+    a = Arena("Homestretch", "Your flag is right outside your door, and nobody will stop you taking it. It is a long way from there. Go through the small rooms in the north, or across the open hall in the south?",
+              base=(-77, 0, 0), flags=[(-61, 0, 1), (61, 0, 1)], points=[(0, 60, 1), (0, -60, 1)], reach=90, nav_nodes=400, path_width=56)
+    a.across = 92
+    a.floor([(-84, -69, -12, 12), (-71, -52, -17, 17), (-54, -28, -9, 9), (-30, 30, -26, 26), (-8, 8, -40, 40), (-30, 30, 36, 86), (-38, 38, -88, -36)])
+    for side in (1, -1):
+        with a.drawn(side):
+            a.floor([
+                (-69, -60, -76, -15), (-62, -28, -76, -67),  # an avenue round the outside
+                (-50, -34, -52, -7), (-36, -28, -51, -43), (-36, -28, -23, -15),  # an alley full of corners, and its ways out
+                (-62, -48, -45, -37),  # and between the two
+            ])
+    a.walls(6)
+    # In front of the base
+    a.box(-70, -69, -11, 11, 0, 4, TECH)
+    for y0, y1 in ((-9, -6), (-1, 1), (6, 9)):
+        a.box(-70, -69, y0, y1, 0, 3, None)
+    a.disc(-61, 0, 0, 2.5, 0, 1, TECH)
+    a.box(-46, -45, -8, -1, 0, 4, PANEL)
+    a.box(-38, -37, 1, 8, 0, 4, PANEL)
+    for side in (1, -1):
+        with a.drawn(side):
+            a.box(-56, -54, -13, -11, 0, 2, CRATE)
+            for i, y in enumerate((-13, -18, -24, -30, -36, -46)):  # the alley
+                a.box(-49, -35, y, y + 1, 0, 6, PANEL)
+                x = -46 if i % 2 else -41
+                a.box(x, x + 3, y, y + 1, 0, 4, None)
+            a.box(-43, -42, -24, -19, 0, 5, PANEL)
+            a.box(-42, -41, -36, -31, 0, 5, PANEL)
+            for y in (-24, -30):  # a second door, so that one way cannot be watched
+                a.box(-49 if y == -24 else -38, -47 if y == -24 else -36, y, y + 1, 0, 4, None)
+            a.box(-46, -44, -73, -72, 0, 1, CRATE)
+            a.box(-4, 4, -32, -31, 0, 6, PANEL)  # nobody sees a point from the square
+            a.box(-64, -61, -20, -19, 0, 6, PANEL)  # nor from one end of the avenue to the other
+            a.box(-68, -64, -27, -26, 0, 6, PANEL)
+            # The square: houses with streets between them that do not go straight on
+            a.box(-26, -19, -19, -9, 0, 6, TECH)
+            a.box(-13, -6, -13, -5, 0, 6, PANEL)
+            a.box(-14, -7, -25, -19, 0, 6, PANEL)
+            a.box(-3, 0, -20, -17, 0, 3, CRATE)
+            a.box(-21, -19, -23, -21, 0, 2, CRATE)
+            a.box(-16, -14, -5, -3, 0, 2, CRATE)
+            a.box(-29, -27, -7, -5, 0, 1, CRATE)
+    a.box(-19, -18, -4, 5, 0, 4, PANEL)
+    a.box(-4, 4, -4, 4, 0, 1, TECH)
+    a.box(-1, 0, -6, 6, 0, 5, PANEL)
+    for x, y in ((-66, -32), (-64, -40), (-67, -50), (-64, -62)):  # the avenue in the south is open
+        a.box(x, x + 2, y, y + 1, 0, 1, CRATE)
+    _range(a)
+    with a.drawn(-1):  # and the one in the north has bends
+        for i, y in enumerate((-34, -50, -57, -64)):
+            a.box(*((-68, -64) if i % 2 else (-65, -61)), y, y + 1, 0, 6, PANEL)
+        for i, x in enumerate((-56, -47, -38)):
+            a.box(x, x + 1, *((-75, -71) if i % 2 else (-72, -68)), 0, 6, PANEL)
+        _warren(a)
+    return a
+
+
 ARENAS = {f.__name__: f for f in (
     reactor, skyline, ziggurat, pinball, trench, warp_works, frontier, switchback, canyon, dockyard,
-    crossroads, carousel, bearpit, stockyard, wormhole, longreach,
+    crossroads, carousel, bearpit, stockyard, wormhole, longreach, homestretch,
 )}
 
 

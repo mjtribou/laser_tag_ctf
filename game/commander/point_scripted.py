@@ -64,7 +64,7 @@ POINT_PERSONALITIES = {p.name: p for p in (
                      boldness=0.5, escorts=2, hunters=2, detours=0.6, cunning=0.6, arms={SCATTER: 2.0}),
     PointPersonality("Convoy", "Everyone together, one street at a time.", {"convoy": 1.0},
                      boldness=0.3, escorts=4, hunters=3, detours=0.3, cunning=0.4, hedge=0, grenades=0.6, unity=1.0, arms={SCATTER: 1.5}),
-    PointPersonality("Vulture", "Waits where your carrier has to pass, and picks up what is dropped.", {"cut off": 1.0},
+    PointPersonality("Vulture", "Waits where your carrier has to pass, and then goes for the next flag.", {"cut off": 1.0},
                      boldness=0.3, escorts=2, hunters=3, detours=0.7, cunning=0.4, arms={LONGSHOT: 2.5}),
     PointPersonality("Gambit", "Goes for both flags at once, and decides later which one it wanted.", {"both flags": 0.8, "split": 0.2},
                      boldness=0.6, escorts=1, hunters=2, detours=0.5, cunning=0.5),
@@ -188,6 +188,9 @@ class PointCommander:
         want = self._want
         spot = s.flags[want][1]
         self.plan = f"{self._scheme}: {'pick up' if want in lying else 'get'} flag {want.name}"
+        if s.ground.flags_at_home:  # any will do, and the end is only where to bring it
+            spot = min((at for _, at in s.flags), key=lambda at: min(math.dist(m.spot[:2], at[:2]) for m in bots))
+            self.plan = f"{self._scheme}: get a flag to {want.name}"
         out: Dict[int, Order] = {}
         runners = [m for m in bots if self._part(m) == RUN] or [min(bots, key=lambda m: math.dist(m.spot[:2], spot[:2]))]
         if want in lying:  # whoever is next to it takes it

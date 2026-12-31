@@ -24,13 +24,14 @@ SPOT = 16  # numbers for each spot that stay the same
 FAR = 3.0  # as many lengths of the arena, for places that cannot be reached
 NEAR = 8.0  # metres; neighbours are about this close
 OUTLOOK = 4.0  # metres; watching anything closer makes no sense
-_ENDS = [(6, 7), (8, 9), (10, 11)]  # numbers that are about one end and then the other
+_ENDS = [(6, 7), (8, 9), (10, 11)]  # numbers that are about one end and then the other: flags first
 
 
 class SpotMap:
     def __init__(self, nav: Any, ground: Any) -> None:
         self.nav, self.length = nav, ground.length
         self.half, self.wide = 0.5 * ground.length, ground.half_width
+        self.swaps = _ENDS[1:] if ground.flags_at_home else _ENDS
         ends = range(len(ground.points))
         chosen = self._choose(ground)
         self.places = np.array(chosen, np.float32)  # on the floor
@@ -77,7 +78,7 @@ class SpotMap:
             return self.facts
         out = self.facts.copy()
         out[:, 1] *= -1.0
-        for a, b in _ENDS:
+        for a, b in self.swaps:
             out[:, [a, b]] = out[:, [b, a]]
         return out
 

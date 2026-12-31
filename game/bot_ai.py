@@ -462,13 +462,14 @@ class BotContext:
         """Return the flag this team wants: the neutral one, or else the enemy's.
 
         If there are several neutral ones, that is the one being carried, or else the one that belongs at an end.
+        Where each belongs to a base instead, it is the nearest.
         """
         flag = self.gs.flags.get(TEAM_NEUTRAL)
         others = [f for key, f in self.gs.flags.items() if key > TEAM_NEUTRAL]
         if others:
             every = [flag, *others]
             carried = next((f for f in every if f.carried_by is not None), None)
-            if carried is not None or end is not None:
+            if carried is not None or (end is not None and not self.mapdata.flags_at_home):
                 return carried or every[end]
             return min(every, key=lambda f: math.dist((f.x, f.y), (self.me.x, self.me.y)))
         if flag is None:
