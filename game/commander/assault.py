@@ -18,7 +18,7 @@ from game.constants import TEAM_RED
 from .orders import SPOTS, Job, Order, Stance
 from .point_ground import STRETCH, End, Place, Point, PointGround, Route, at, end_of, flag_job, go
 from .point_scripted import PointPersonality
-from .situation import FlagState, Mate, Situation
+from .situation import FlagState, Mate, Situation, draw_blasters
 
 ATTACKERS = TEAM_RED
 APPROACH = 20.0  # metres before a point, where attackers gather
@@ -252,10 +252,7 @@ class AssaultCommander:
             seats = [self._goal.name, self._goal.other.name] * min(here, there) + [self._goal.name] * (here - there) + ["between"] * between
             self._parts = {m.pid: seats[i % len(seats)] for i, m in enumerate(bots)}
         likes = [p.arms.get(b, 1.0) if p.name != "Drifter" else d.random() + 0.2 for b in BLASTERS]
-        self.arms = {}
-        for m in bots:
-            suits = SUITS.get(self._parts[m.pid], SUITS["guard"])
-            self.arms[m.pid] = d.choices(BLASTERS, [a * b for a, b in zip(suits, likes)])[0]
+        self.arms = draw_blasters(d, {m.pid: [a * b for a, b in zip(SUITS.get(self._parts[m.pid], SUITS["guard"]), likes)] for m in bots}, s.blasters_left)
         self._stances = {m.pid: Stance.RUSH if d.random() < p.boldness else Stance.STEADY for m in bots}
         self._throwers = {m.pid for m in bots if d.random() < max(p.grenades, 0.3)}
         self._united = d.random() < p.unity or self._scheme == "split"

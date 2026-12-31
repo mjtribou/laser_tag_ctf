@@ -1739,7 +1739,7 @@ class AStarBotBrain:
         inputs["mx"] = cos_yaw * dx + sin_yaw * dy
         inputs["mz"] = -sin_yaw * dx + cos_yaw * dy
         inputs["yaw"], inputs["pitch"] = math.degrees(yaw), math.degrees(me.pitch_rad)
-        inputs["fire"] = self._may_fire and self._on_target(me)
+        inputs["fire"] = self._may_fire and self._on_target(me) and self.skill.shoots(now, 1.7 * me.pid)
         return inputs
 
     def _turn(self, me, heading: Tuple[float, float], now: float) -> None:

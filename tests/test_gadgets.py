@@ -214,3 +214,51 @@ def test_a_cloud_looks_as_big_as_it_is():
     assert rim(1.0) == 1.0 and rim(0.9) == rim(OUTER) == wisp(0.99, 0.0) == spill(OUTER) == 0.0
     edge = 0.99 * 4.5  # as far out as this, robots still see nothing
     assert smoke_between((-10, edge, 0), (10, edge, 0), (0, 0, 0), 4.5) > 1.0
+
+
+# ---------- Commanders ----------
+@pytest.mark.parametrize("names", [("Raider", "Spider"), ("Convoy", "Warden")])
+def test_commanders_choose_from_what_is_left(names):
+    from collections import Counter
+
+    from game.gadgets import GADGETS
+    from training.match import Match, Setup
+
+    match, chosen = Match(Setup("saltmarket", *names, seed=3, seconds=60.0, to_win=9, pauses=False)), []
+
+    def note(situation, commander, orders):
+        if situation.arming:
+            assert situation.blasters_left == (2, 2, 2)
+            chosen.append((dict(commander.arms), dict(getattr(commander, "gadgets", {}))))
+
+    match.server.commander_desk.watchers.append(note)
+    match.run()
+    assert len(chosen) >= 2
+    for arms, gadgets in chosen:
+        assert len(arms) == 5 and max(Counter(arms.values()).values()) <= 2
+        assert set(gadgets.values()) <= set(GADGETS) and len(gadgets) in ((5,) if names[0] == "Raider" else (0,))
+
+
+def test_people_leave_less_for_robots(make_server):
+    server = make_server(map_file=TOWN)
+    me = server.add_player("Me", team=TEAM_RED)
+    server.add_player("B", is_bot=True, team=TEAM_RED)
+    server.want_blaster(me, "longshot")
+    assert server.game_mode.blasters_left(TEAM_RED) == (2, 2, 1) and server.game_mode.blasters_left(TEAM_BLUE) == (2, 2, 2)
+
+
+def test_commanders_know_where_sensors_and_smoke_are(make_server):
+    server = make_server(map_file=TOWN, bots=2)
+    server._ensure_bot_fill()
+    a, b = server.mapdata.capture_points
+    server.field.add_sensor(1, TEAM_BLUE, 9, (a[0], a[1], a[2] + 0.3), {})
+    server.field.add_sensor(2, TEAM_RED, 8, (b[0], b[1], b[2] + 0.3), {})
+    server.field.add_smoke(3, (b[0], b[1], b[2] + 1.3), {})
+    from game.commander.plans import lying_about
+
+    s = server.commander_desk.situation(TEAM_BLUE, 0.0)
+    end = int(s.ground.nearest_end(*s.sensors[0][:2]))
+    assert len(s.sensors) == 1 and len(s.smoke) == 1
+    seen = lying_about(s, False)
+    assert seen[end] == 0.5 and seen[2 + (1 - end)] == 0.5 and seen.sum() == 1.0
+    assert list(lying_about(s, True)) == [seen[1], seen[0], seen[3], seen[2]]

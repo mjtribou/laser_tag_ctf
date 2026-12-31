@@ -1,0 +1,30 @@
+{
+  "about": "A guess, until python -m training.levels has run.",
+  "ratings": [
+    600,
+    780,
+    930,
+    1060,
+    1180,
+    1300,
+    1420,
+    1530,
+    1630,
+    1700
+  ],
+  "unsure": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "attackers": 0,
+  "duels": 0.6,
+  "rounds": 0
+}

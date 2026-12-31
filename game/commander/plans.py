@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 import numpy as np
 
 from game.blasters import BLASTERS
+from game.gadgets import GADGETS
 
 from . import spot_features as finer
 from .features import Layout
@@ -22,26 +23,38 @@ HOLD = 8.0  # seconds that a plan lasts, unless a flag changes hands
 NOTE = 8  # numbers about a round
 NOTES = 2 * NOTE  # about the last one, and all of them together
 ARMS = len(BLASTERS)
+NEVER = -1e9
 PLAN_COLUMN, PLANNED_COLUMN = finer.WATCH_COLUMN + 1, finer.WATCH_COLUMN + 2  # of an action; the second is 1 for the first bot if the plan is new
 ARM_COLUMN, ARMED_COLUMN = PLANNED_COLUMN + 1, PLANNED_COLUMN + 2  # the blaster for each bot, and 1 if it can still get one
-WHOLE = finer.plain.WHOLE + NOTES + len(PLANS) + 1 + 2 * ARMS + 1  # the last are what the enemy had in earlier rounds, and whether bots can still get blasters
-MATE, ENEMY = finer.MATE + ARMS, finer.plain.ENEMY + ARMS
-PLAN_LAYERS = {"arm": (finer.HIDDEN, ARMS), "plan": (finer.HIDDEN, len(PLANS)), "plan_in": (len(PLANS), finer.HIDDEN), "plan_says": (len(PLANS), sum(finer.HEADS.values()))}
+LEFT_COLUMN, GADGET_COLUMN = ARMED_COLUMN + 1, ARMED_COLUMN + 2  # which blasters were left when it was its turn, as the sum of 1, 2 and 4, and its gadget
+WHOLE = finer.plain.WHOLE + NOTES + len(PLANS) + 1 + 2 * ARMS + 1 + 4  # the last are what the enemy had in earlier rounds, whether bots can still get blasters, and our sensors and any smoke near both ends
+MATE, ENEMY = finer.MATE + ARMS + len(GADGETS), finer.plain.ENEMY + ARMS
+PLAN_LAYERS = {"arm": (finer.HIDDEN, ARMS), "gadget": (finer.HIDDEN, len(GADGETS)), "plan": (finer.HIDDEN, len(PLANS)), "plan_in": (len(PLANS), finer.HIDDEN), "plan_says": (len(PLANS), sum(finer.HEADS.values()))}
 
 
 
 def see(s: Situation, mirror: bool = False) -> finer.SpotView:
-    """The same as spot_features.see, with everyone's blaster."""
+    """The same as spot_features.see, with everyone's blaster, and the gadgets of our own."""
     def which(robots: Sequence[Any]) -> np.ndarray:
         return np.array([[float(r.blaster == b) for b in BLASTERS] for r in robots], np.float32).reshape(len(robots), ARMS)
 
     view = finer.see(s, mirror)
     mates = sorted(s.mates, key=lambda m: (not (m.ours_to_order and m.alive), m.pid))  # as there
-    return replace(view, mates=np.concatenate([view.mates, which(mates)], axis=1), enemies=np.concatenate([view.enemies, which(s.enemies)], axis=1))
+    gadgets = np.array([[float(m.gadget == g) for g in GADGETS] for m in mates], np.float32).reshape(len(mates), len(GADGETS))
+    return replace(view, mates=np.concatenate([view.mates, which(mates), gadgets], axis=1), enemies=np.concatenate([view.enemies, which(s.enemies)], axis=1))
 
 
-LAYOUT = Layout("rounds", 5, finer.HEADS, MATE, ENEMY, WHOLE, see, finer.to_order, finer.plain.to_action, finer.plain.describe,
+LAYOUT = Layout("rounds", 6, finer.HEADS, MATE, ENEMY, WHOLE, see, finer.to_order, finer.plain.to_action, finer.plain.describe,
                 finer.MATTERS, only_alive=True, more={**finer.MAP_LAYERS, **PLAN_LAYERS})
+
+
+def lying_about(s: Situation, mirror: bool) -> np.ndarray:
+    """Return how many of our sensors are nearer to each end, and how much smoke."""
+    out = np.zeros(4, np.float32)
+    for first, places in ((0, s.sensors), (2, s.smoke)):
+        for spot in places:
+            out[first + (int(s.ground.nearest_end(*spot[:2])) ^ int(mirror))] += 0.5
+    return out
 
 
 def leanings() -> np.ndarray:
@@ -118,6 +131,7 @@ class PlanCommander(SpotCommander):
     def reset(self) -> None:
         super().reset()
         self.arms: Dict[int, str] = {}  # the blaster for each bot, as last chosen
+        self.gadgets: Dict[int, str] = {}
         self.notebook = Notebook()
         self._plan, self._since, self._when = 0, -1e9, None
 
@@ -128,12 +142,13 @@ class PlanCommander(SpotCommander):
         current = np.zeros(len(PLANS) + 1, np.float32)
         if self._when is not None:
             current[self._plan], current[-1] = 1.0, age
-        return replace(view, whole=np.concatenate([view.whole, self.notebook.numbers(self.mirror), current, self.notebook.blasters(), [np.float32(situation.arming)]]))
+        return replace(view, whole=np.concatenate([view.whole, self.notebook.numbers(self.mirror), current, self.notebook.blasters(), [np.float32(situation.arming)], lying_about(situation, self.mirror)]))
 
     def decide(self, situation: Situation) -> Dict[int, Order]:
         moment = situation.round, tuple(state for state, _ in situation.flags), situation.capture_at
         self._new = moment != self._when or situation.now >= self._since + HOLD - 0.1
-        self._arming, self.arms = situation.arming, {}
+        self._arming, self._left = situation.arming, situation.blasters_left
+        self.arms, self.gadgets = {}, {}
         orders = super().decide(situation)
         if orders:
             if self._new:
@@ -151,16 +166,28 @@ class PlanCommander(SpotCommander):
         self._plan = int(np.argmax(logs - np.log(-np.log(self._dice.random(len(PLANS)) * (1 - 2e-12) + 1e-12))))
         return self._plan, float(logs[self._plan])
 
-    def _add_plan(self, actions: np.ndarray, likely: np.ndarray, sure: float, pids: Sequence[int], arms: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-        """Add the plan and the blasters to what was chosen for each bot, and how likely they were."""
-        more = np.zeros((len(actions), 4), actions.dtype)
+    def _add_plan(self, actions: np.ndarray, likely: np.ndarray, sure: float, pids: Sequence[int], arms: np.ndarray, gadgets: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        """Add the plan, the blasters and the gadgets to what was chosen for each bot, and how likely they were."""
+        more = np.zeros((len(actions), 6), actions.dtype)
         more[:, 0], more[0, 1] = self._plan, int(self._new)
         likely = likely.copy()
         likely[0] += sure
         if self._arming:
-            logs = _log_shares(arms / max(self.warmth, 1e-3))
+            # One after the other, as only so many can have the same.
+            left = list(self._left) or [len(pids)] * ARMS
+            luck = -np.log(-np.log(self._dice.random(arms.shape) * (1 - 2e-12) + 1e-12))
+            for i, pid in enumerate(pids):
+                some = np.array(left) > 0
+                some = some if some.any() else np.ones(ARMS, bool)
+                logs = _log_shares(np.where(some, arms[i], NEVER)[None] / max(self.warmth, 1e-3))[0]
+                pick = int(np.argmax(logs + luck[i]))
+                more[i, 2:5] = pick, 1, int(some @ (1 << np.arange(ARMS)))
+                likely[i] += logs[pick]
+                self.arms[pid] = BLASTERS[pick]
+                left[pick] -= 1
+            logs = _log_shares(gadgets / max(self.warmth, 1e-3))
             pick = np.argmax(logs - np.log(-np.log(self._dice.random(logs.shape) * (1 - 2e-12) + 1e-12)), axis=1)
-            more[:, 2], more[:, 3] = pick, 1
+            more[:, 5] = pick
             likely += logs[np.arange(len(pick)), pick]
-            self.arms = {pid: BLASTERS[i] for pid, i in zip(pids, pick)}
+            self.gadgets = {pid: GADGETS[i] for pid, i in zip(pids, pick)}
         return np.concatenate([actions, more], axis=1), likely

@@ -18,7 +18,7 @@ from game.blasters import BLASTERS, LONGSHOT, PULSE, SCATTER
 
 from .orders import Job, Order, Stance
 from .point_ground import End, Place, Route, at, flag_job, go
-from .situation import FlagState, Mate, Situation
+from .situation import FlagState, Mate, Situation, draw_blasters
 
 RUN, OTHER, COVER, GUARD, LURK = "run", "other", "cover", "guard", "lurk"
 # Who plays what, in order. The last one is repeated for everyone else.
@@ -107,7 +107,7 @@ class PointCommander:
         bots = sorted(s.bots, key=lambda m: (-(m.skill.wits + m.skill.aim), m.pid))
         self._parts = {m.pid: roles[min(i, len(roles) - 1)] for i, m in enumerate(bots)}
         likes = [self._mood.arms.get(b, 1.0) for b in BLASTERS]
-        self.arms = {m.pid: d.choices(BLASTERS, [s * like for s, like in zip(SUITS[self._part(m)], likes)])[0] for m in bots}
+        self.arms = draw_blasters(d, {m.pid: [suits * like for suits, like in zip(SUITS[self._part(m)], likes)] for m in bots}, s.blasters_left)
         self._stances = {m.pid: Stance.RUSH if d.random() < self._mood.boldness else Stance.STEADY for m in bots}
         self._throwers = {m.pid for m in bots if d.random() < self._mood.grenades}
         self._united = d.random() < self._mood.unity

@@ -4,11 +4,12 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from enum import IntEnum
-from typing import Any, Collection, Dict, List, Mapping, Optional, Protocol, Tuple
+from typing import Any, Collection, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
 
-from game.blasters import USUAL
+from game.blasters import BLASTERS, USUAL
 from game.bot_skill import PERFECT, BotSkill
 from game.constants import TEAM_RED
+from game.gadgets import USUAL as USUAL_GADGET
 
 from .orders import Ground, Lane, Order
 
@@ -38,6 +39,7 @@ class Mate:
     grenade: float = 1.0  # 1 if they have one to throw, or how near they are to getting the next
     health: float = 1.0  # how much more they can take, as a share
     blaster: str = USUAL
+    gadget: str = USUAL_GADGET
 
 
 @dataclass(frozen=True)
@@ -71,6 +73,9 @@ class Situation:
     mates: Tuple[Mate, ...] = ()
     enemies: Tuple[Enemy, ...] = ()
     arming: bool = False  # whether robots can still get other blasters for this round
+    blasters_left: Tuple[int, ...] = ()  # how many robots can have each of game.blasters.BLASTERS; nothing if there is no limit
+    sensors: Tuple[Point, ...] = ()  # where our own are
+    smoke: Tuple[Point, ...] = ()  # and where anyone's smoke is
 
     @property
     def bots(self) -> Tuple[Mate, ...]:
@@ -94,6 +99,18 @@ class Situation:
             if lane in crowd:
                 crowd[lane] += 1
         return min(choices, key=lambda lane: crowd[lane])
+
+
+def draw_blasters(dice: Any, likes: Mapping[int, Sequence[float]], left: Sequence[int]) -> Dict[int, str]:
+    """Draw a blaster for each robot in turn from how well each suits it, as long as there are some ``left``."""
+    out, left = {}, list(left)
+    for pid, weights in likes.items():
+        if any(n > 0 and w > 0.0 for n, w in zip(left, weights)):
+            weights = [w if n > 0 else 0.0 for n, w in zip(left, weights)]
+        out[pid] = dice.choices(BLASTERS, weights)[0]
+        if left:
+            left[BLASTERS.index(out[pid])] -= 1
+    return out
 
 
 class Commander(Protocol):
@@ -139,8 +156,8 @@ def look(
                 pid, brain is not None, bool(p.alive), 0.0 if p.alive else max(0.0, p.respawn_at - now),
                 ours(p.x, p.y, p.z), p.carrying_flag is not None, 0 if not p.alive else len(brain.last_visible) if brain is not None else getattr(server, "people_see", {}).get(pid, 0),
                 0.0 if p.reload_end > now else min(1.0, p.shots_remaining / max(1, p.shots_per_mag)), orders.get(pid),
-                brain.skill if brain is not None else GUESS, 1.0 if p.grenades > 0 else max(0.0, 1.0 - (p.next_grenade_at - now) / wait),
-                p.health, p.blaster,
+                brain.skill.known() if brain is not None else GUESS, 1.0 if p.grenades > 0 else max(0.0, 1.0 - (p.next_grenade_at - now) / wait),
+                p.health, p.blaster, p.gadget,
             ))
         else:
             where, when = sightings.get(pid, (None, -math.inf))
@@ -176,4 +193,6 @@ def look(
         rounds.get("round", 0), capture["seconds"] if capture else None, capture["point"] if capture else None,
         tuple((state_of(f), ours(*(at if f is flag else (f.x, f.y, f.z)))) for f in flags),
         tuple(mates), tuple(enemies), any(server.game_mode.may_change_blaster(m.pid) for m in mates if m.ours_to_order),
+        server.game_mode.blasters_left(team),
+        tuple(ours(*sensor.at) for sensor in server.field.sensors if sensor.team == team), tuple(ours(*cloud.at) for cloud in server.field.clouds),
     )

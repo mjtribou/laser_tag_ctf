@@ -264,6 +264,16 @@ class GameMode:
         limit = int(self.server.cfg.get("gameplay", {}).get("same_blaster_limit", 0))
         return max(limit, math.ceil(members / len(BLASTERS))) if limit > 0 else members
 
+    def blasters_left(self, team: int) -> Tuple[int, ...]:
+        """Return how many of a team's bots can have each blaster once its people have theirs, or nothing if there is no limit."""
+
+        if int(self.server.cfg.get("gameplay", {}).get("same_blaster_limit", 0)) <= 0:
+            return ()
+        members = [pid for pid, p in self.server.gs.players.items() if p.team == team]
+        have, limit = self.shares(team), self._same_blaster_limit(len(members))
+        people = Counter(have[pid] for pid in members if pid not in self.server.bot_brains)
+        return tuple(limit - people[b] for b in BLASTERS)
+
     def shares(self, team: int, changing: Optional[int] = None) -> Dict[int, str]:
         """Return who in a team gets which blaster: what they want, as long as there is one left.
 

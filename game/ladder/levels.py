@@ -1,0 +1,46 @@
+"""The levels of robots, from one for small children to the best there is, and how strong each has turned out to be.
+
+How good robots of a level are is written down here. How strong that makes them
+is measured by ``python -m training.levels``, which plays levels against each
+other and writes ``configs/robot_ratings.json``. Do that again when the rules of
+the game or the commanders change.
+"""
+from __future__ import annotations
+
+import json
+import math
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Dict, NamedTuple, Tuple
+
+FILE = Path(__file__).resolve().parents[2] / "configs" / "robot_ratings.json"
+SCALE = 400.0 / math.log(10.0)  # as in chess: 200 more is a chance of 76 %
+SPREAD = 0.05  # robots of a level are never quite the same
+SKILLS = (-0.95, -0.6, -0.3, -0.05, 0.15, 0.35, 0.55, 0.72, 0.86, 0.96)  # of levels 1 to 10
+
+
+class Level(NamedTuple):
+    number: int  # from 1
+    skill: float  # as "level" under "skill" in the settings for bots
+    rating: float
+
+    def settings(self) -> Dict[str, Any]:
+        """Return what to put under "skill" for such robots."""
+        return {"level": self.skill, "spread": SPREAD}
+
+
+@lru_cache(maxsize=1)
+def measured() -> Dict[str, Any]:
+    """Return what was found out last: the rating of every level, and by how much attackers have it easier."""
+    return json.loads(FILE.read_text())
+
+
+@lru_cache(maxsize=1)
+def levels() -> Tuple[Level, ...]:
+    ratings = measured()["ratings"]
+    return tuple(Level(i, skill, float(rating)) for i, (skill, rating) in enumerate(zip(SKILLS, ratings), 1))
+
+
+def chance(ours: float, theirs: float, ease: float = 0.0) -> float:
+    """Return how likely those rated ``ours`` win a round. ``ease`` is how much easier their side has it."""
+    return 1.0 / (1.0 + math.exp(-(ours - theirs + ease) / SCALE))

@@ -26,6 +26,7 @@ class Reading(NamedTuple):
     eye: np.ndarray  # and each spot as something to watch, before it is known from where
     origin: np.ndarray  # what each spot adds to that as a place to watch from
     arms: Optional[np.ndarray] = None  # each blaster for each bot, for commanders that choose them
+    gadgets: Optional[np.ndarray] = None  # the same
 
 
 def learn_map(w: Weights, spots: SpotMap, mirror: bool) -> np.ndarray:
@@ -58,7 +59,7 @@ def read(w: Weights, view: SpotView, spots: SpotMap, known: np.ndarray, plan: Op
     return Reading(
         _layer(w, "orders", bots) + says, float(_layer(w, "value", _relu(_layer(w, "value1", trunk)))[0]),
         _layer(w, "goto", bots) @ keys.T / ROOT + go * way, _layer(w, "eye", bots) @ keys.T / ROOT, _layer(w, "from", here) @ keys.T / ROOT,
-        _layer(w, "arm", bots) if "arm.weight" in w else None,
+        *(_layer(w, name, bots) if f"{name}.weight" in w else None for name in ("arm", "gadget")),
     )
 
 
@@ -108,7 +109,7 @@ class SpotCommander(PolicyCommander):
         going = (actions[:, 0] == 0) & (actions[:, 1] == int(SPOTS.matters["place"][0]))
         actions, likely = np.concatenate([actions, picks], axis=1), likely + np.where(going, sure, 0.0)
         if made:
-            actions, likely = self._add_plan(actions, likely, made[0], view.pids, reading.arms)
+            actions, likely = self._add_plan(actions, likely, made[0], view.pids, reading.arms, reading.gadgets)
         self.note(view, actions, likely, reading.value)
         orders = {pid: self.layout.to_order(a, current[pid], self.mirror, situation.now) for pid, a in zip(view.pids, actions)}
         self.plan = self.layout.describe(orders)

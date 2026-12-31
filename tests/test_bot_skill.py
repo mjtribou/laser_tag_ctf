@@ -96,3 +96,16 @@ def test_teams_can_have_their_own_level_and_commanders_know_only_their_own(make_
     s = server.commander_desk.situation(TEAM_RED, server.start_time)
     assert sorted(m.skill.aim for m in s.mates) == sorted(by_team[TEAM_RED])
     assert not any(hasattr(e, "skill") for e in s.enemies)
+
+
+def test_bots_for_children_are_worse_than_beginners():
+    zero, child = BotSkill(0.0, 0.0, 0.0), BotSkill(-1.0, -1.0, -1.0)
+    assert child.reaction > 1.5 * zero.reaction and child.aim_error > 1.5 * zero.aim_error
+    assert 0.0 < child.turning < zero.turning and 0.0 < child.view < zero.view
+    times = [0.1 * i for i in range(240)]
+    assert all(zero.shoots(t) for t in times) and 0.2 < sum(child.shoots(t) for t in times) / len(times) < 0.4
+    assert child.known() == zero and GOOD.known() is GOOD
+    dice = random.Random(1)
+    low = [roll({"level": -0.6, "spread": 0.1}, dice) for _ in range(200)]
+    assert -0.75 < sum(s.aim for s in low) / 200 < -0.45 and min(s.aim for s in low) >= -1.0
+    assert min(roll({"level": 0.1, "spread": 0.3}, dice).aim for _ in range(200)) == 0.0  # as ever
