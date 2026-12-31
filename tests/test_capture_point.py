@@ -41,13 +41,14 @@ def test_everyone_waits_for_the_start(make_server, run_ticks):
     server = make_server(server={"rounds": ROUNDS}, map_file=CROSSROADS)
     pid = server.add_player("Red")
     me = server.gs.players[pid]
+    _put(server, pid, server.mapdata.red_base)  # not right in front of a wall, as chance may have it
     run_ticks(server, 0.3)
     was = me.x, me.y
     server.inputs[pid] = {"mz": 1.0, "yaw": -90.0, "fire": True}
     run_ticks(server, 0.5)
     assert (me.x, me.y) == pytest.approx(was, abs=0.05) and not server.recent_beams
     run_ticks(server, 1.0)
-    assert math.dist((me.x, me.y), was) > 0.9  # there may be a wall right ahead
+    assert math.dist((me.x, me.y), was) > 0.9
 
 
 @pytest.mark.parametrize("team, flag, point", [(TEAM_RED, 0, 0), (TEAM_BLUE, 0, 1), (TEAM_RED, 1, 0), (TEAM_BLUE, 1, 1)])

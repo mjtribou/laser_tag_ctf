@@ -24,6 +24,7 @@ from game.rewind import SentUpdates
 from game.surface_nav import SurfaceNav
 from game.transform import wrap_pi, deg_to_rad, rad_to_deg, forward_vector, heading_forward_xy
 from game.blasters import BLASTERS
+from game.bot_names import BotNames
 from game.bot_ai import Lookout, SimpleBotBrain, forget_all_enemies, report_enemy
 from game.bot_coordination import SquadCoordinator
 from game.bot_grenades import Grenade
@@ -187,6 +188,7 @@ class LaserTagServer:
         self.clients: Dict[int, asyncio.StreamWriter] = {}
         self.inputs: Dict[int, Dict[str, Any]] = {}
         self.bot_brains: Dict[int, SimpleBotBrain] = {}
+        self.bot_names = BotNames(self.cfg.get("server", {}).get("bot", {}).get("names"))
         self.links: Dict[asyncio.StreamWriter, Link] = {}
         forget_all_enemies()
         self.squad_coordinators: Dict[int, SquadCoordinator] = {
@@ -539,7 +541,7 @@ class LaserTagServer:
             self.ecs.remove_entity(entity)
         player_view = self.player_views.pop(pid, None)
         if player_view is not None:
-            print(f"[leave] pid={pid} name={player_view.name}")
+            print(f"[leave] {'bot ' if player_view.is_bot else ''}pid={pid} name={player_view.name}")
 
     def _remove_spectator(self, writer: asyncio.StreamWriter) -> None:
         try:
@@ -1329,7 +1331,7 @@ class LaserTagServer:
         if not bool(bot_cfg.get("fill", True)) or not self.game_mode.bots_may_change():
             return
         per_team = int(bot_cfg.get("per_team_target", 5))
-        for team, prefix in ((TEAM_RED, "BotR"), (TEAM_BLUE, "BotB")):
+        for team in (TEAM_RED, TEAM_BLUE):
             members = [p for p in self.gs.players.values() if p.team == team]
             bots = [p for p in members if p.is_bot]
             excess = min(len(bots), len(members) - per_team)
@@ -1338,12 +1340,8 @@ class LaserTagServer:
                 bots.sort(key=lambda p: (p.alive, p.carrying_flag is not None, -p.pid))
                 for bot in bots[:excess]:
                     self.remove_player(bot.pid)
-            elif len(members) < per_team:
-                used = {p.name for p in bots}
-                names = (f"{prefix}{i}" for i in range(1, per_team + len(bots) + 1))
-                free = [name for name in names if name not in used]
-                for name in free[:per_team - len(members)]:
-                    self.add_player(name=name, is_bot=True, team=team)
+            for _ in range(per_team - len(members)):
+                self.add_player(name=self.bot_names.pick(team, {p.name for p in self.gs.players.values()}), is_bot=True, team=team)
 
     def _look_for_people(self, tnow: float) -> None:
         """Let teams know whom the people in them can see, ten times a second, as with bots."""

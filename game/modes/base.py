@@ -201,7 +201,7 @@ class GameMode:
             if brain is not None:
                 self.server.bot_brains[pid] = brain
 
-        print(f"[join] pid={pid} name={name} team={'RED' if team==TEAM_RED else 'BLUE'}")
+        print(f"[join] {'bot ' if is_bot else ''}pid={pid} name={name} team={'RED' if team==TEAM_RED else 'BLUE'}")
         return pid
 
     def create_bot_brain(self, player: "PlayerView"):

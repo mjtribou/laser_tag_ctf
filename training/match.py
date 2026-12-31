@@ -79,6 +79,7 @@ def config(setup: Setup) -> Dict[str, Any]:
     cfg["server"]["bot"].update(fill=True, per_team_target=setup.per_team, commanders={"red": setup.red, "blue": setup.blue})
     if not setup.pauses:
         cfg["server"]["rounds"].update(ready_seconds=1.0, after_seconds=0.5)
+    cfg["server"]["bot"]["names"] = None  # numbers will do
     cfg["server"]["bot"]["reflexes"] = dict(setup.reflexes) if setup.reflexes else None
     if setup.skill is not None:
         cfg["server"]["bot"]["skill"] = dict(setup.skill)

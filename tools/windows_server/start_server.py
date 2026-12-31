@@ -51,11 +51,11 @@ def where_to_connect(port: int, found: List[str]) -> str:
 
 
 def in_plain_words(line: str) -> Optional[str]:
-    """Return what to show of a line that the server prints, or None for what only the log needs."""
+    """Return what to show of a line that the server prints, or None for what only the log needs, like bots coming and going."""
     if m := re.match(r"\[join\] pid=(\d+) name=(.*) team=(RED|BLUE)$", line):
-        return None if re.fullmatch(r"Bot[RB]\d+", m[2]) else f"{m[2]} joined the {m[3].lower()} team"
+        return f"{m[2]} joined the {m[3].lower()} team"
     if m := re.match(r"\[leave\] pid=(\d+) name=(.*)$", line):
-        return None if re.fullmatch(r"Bot[RB]\d+", m[2]) else f"{m[2]} left"
+        return f"{m[2]} left"
     if m := re.match(r"\[match\] on to (.*)$", line):
         return f"Next arena: {m[1].capitalize()}"
     if m := re.match(r"\[task:.*crashed: (.*)$", line):
