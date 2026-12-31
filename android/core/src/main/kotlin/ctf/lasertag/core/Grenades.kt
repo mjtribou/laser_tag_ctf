@@ -9,7 +9,7 @@ import kotlin.math.sqrt
 
 /** Grenades in flight, and the light they give off, which beats faster as the fuse runs out. Matches render/grenades.py. */
 class Grenades {
-    class Flying(val team: Int, private val began: Double) {
+    class Flying(val team: Int, private val began: Double, val gadget: Gadget = Gadget.BLAST) {
         var at = Vec.ZERO
             internal set
         /** How it has rolled so far, as a matrix. */
@@ -44,14 +44,14 @@ class Grenades {
 
     fun clear() = byId.clear()
 
-    fun update(now: Double, dt: Double, view: Timeline.Pair, blocks: Blocks, fuse: Double) {
+    fun update(now: Double, dt: Double, view: Timeline.Pair, blocks: Blocks, fuse: (Gadget) -> Double) {
         val there = view.after.grenades
         byId.keys.retainAll(there.mapTo(HashSet()) { it.id })
         for (g in there) {
             val before = view.before.grenades.firstOrNull { it.id == g.id }
             val at = if (before == null || (before.at - g.at).length() > TELEPORT_DISTANCE) g.at else before.at.mix(g.at, view.share)
-            val one = byId.getOrPut(g.id) { Flying(g.team, now) }
-            one.age(now, fuse)
+            val one = byId.getOrPut(g.id) { Flying(g.team, now, g.gadget) }
+            one.age(now, fuse(one.gadget))
             move(one, at, now, dt)
             one.drop = Shooting.distanceToWall(blocks, at, Vec(0.0, 0.0, -1.0), 6.0)
         }
@@ -73,12 +73,12 @@ class Grenades {
     }
 
     /** Adds the trails to [mesh]: strips of light that face the [eye] and fade. */
-    fun trails(mesh: GlowMesh, now: Double, eye: Vec, colorOf: (Int) -> FloatArray) {
+    fun trails(mesh: GlowMesh, now: Double, eye: Vec, colorOf: (Flying) -> FloatArray) {
         for (one in all) {
             val points = ArrayList<kotlin.Pair<Double, Vec>>(one.trail.size + 1)
             points.add(now to one.at); points.addAll(one.trail)
             if ((points.last().second - one.at).length() < 0.15) continue  // it lies still
-            val color = colorOf(one.team)
+            val color = colorOf(one)
             val edges = points.mapIndexed { i, (then, spot) ->
                 val d = points[max(0, i - 1)].second - points[min(points.size - 1, i + 1)].second; val e = eye - spot
                 var side = Vec(d.y * e.z - d.z * e.y, d.z * e.x - d.x * e.z, d.x * e.y - d.y * e.x)

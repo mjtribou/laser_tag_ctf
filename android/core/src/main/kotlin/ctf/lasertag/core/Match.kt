@@ -174,7 +174,7 @@ abstract class Match(protected val session: Session, val timeline: Timeline = Ti
         val camera = camera ?: return null
         val middle = at ?: players.firstOrNull { it.state.pid == you }?.at ?: camera.eye
         val view = MapView(middle.x, middle.y, camera.yaw)
-        return MiniMapView(plan, arena.capturePoints, MiniMap.marks(s, players, team, you, view, at != null), view)
+        return MiniMapView(plan, arena.capturePoints, MiniMap.marks(s, players, team, you, view, at != null), view, MiniMap.discs(s, team))
     }
 
     /** Returns what to write about the match itself, in the colour of [team]. */

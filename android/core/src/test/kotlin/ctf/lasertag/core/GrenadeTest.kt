@@ -28,7 +28,7 @@ class GrenadeTest {
 
     @Test fun rollsTheWayItGoesAndLeavesATrail() {
         val g = Grenades(); val start = Vec(0.0, 0.0, 9.0)
-        for (i in 0..19) g.update(i / 60.0, 1 / 60.0, view(start, start + Vec(0.02 * i, 0.0, 0.0), 1.0), arena.blocks, 3.0)
+        for (i in 0..19) g.update(i / 60.0, 1 / 60.0, view(start, start + Vec(0.02 * i, 0.0, 0.0), 1.0), arena.blocks) { 3.0 }
         val one = g.all.single()
         assertEquals(0.38, one.at.x, 1e-9)
         // Rolling along x, the top moves forward: 0.38 m is 1.9 radians for a ball of 0.2 m.
@@ -37,29 +37,29 @@ class GrenadeTest {
         val mesh = GlowMesh()
         g.trails(mesh, 19 / 60.0, Vec(0.0, -9.0, 9.0)) { floatArrayOf(1f, 1f, 1f) }
         assertTrue(mesh.corners > 0)
-        for (i in 20..60) g.update(i / 60.0, 1 / 60.0, view(one.at, one.at, 1.0), arena.blocks, 3.0)
+        for (i in 20..60) g.update(i / 60.0, 1 / 60.0, view(one.at, one.at, 1.0), arena.blocks) { 3.0 }
         mesh.clear(); g.trails(mesh, 1.0, Vec(0.0, -9.0, 9.0)) { floatArrayOf(1f, 1f, 1f) }
         assertEquals("it lies still", 0, mesh.corners)
-        g.update(1.1, 1 / 60.0, view(one.at, null, 1.0), arena.blocks, 3.0)
+        g.update(1.1, 1 / 60.0, view(one.at, null, 1.0), arena.blocks) { 3.0 }
         assertTrue(g.all.isEmpty())
     }
 
     @Test fun goesThroughPortalsAtOnceAndLightsTheFloor() {
         val g = Grenades(); val a = Vec(0.0, 0.0, 9.0); val b = Vec(30.0, 0.0, 9.0)
-        g.update(0.0, 0.01, view(a, a + Vec(1.0, 0.0, 0.0), 0.25), arena.blocks, 3.0)
+        g.update(0.0, 0.01, view(a, a + Vec(1.0, 0.0, 0.0), 0.25), arena.blocks) { 3.0 }
         assertEquals(0.25, g.all.single().at.x, 1e-9)
-        g.update(0.01, 0.01, view(a, b, 0.25), arena.blocks, 3.0)
+        g.update(0.01, 0.01, view(a, b, 0.25), arena.blocks) { 3.0 }
         assertEquals(30.0, g.all.single().at.x, 0.0)
         val floor = 9.0 - Shooting.distanceToWall(arena.blocks, b, Vec(0.0, 0.0, -1.0), 30.0)!!
-        g.update(0.02, 0.01, view(b, Vec(30.0, 0.0, floor + 0.2), 1.0), arena.blocks, 3.0)
+        g.update(0.02, 0.01, view(b, Vec(30.0, 0.0, floor + 0.2), 1.0), arena.blocks) { 3.0 }
         g.all.single().run { assertEquals(1.0, near, 1e-6); assertEquals(0.0, clear, 1e-6); assertEquals(0.2, drop!!, 1e-6) }
-        g.update(2.99, 0.01, view(b, Vec(30.0, 0.0, floor + 5.5), 1.0), arena.blocks, 3.0)
+        g.update(2.99, 0.01, view(b, Vec(30.0, 0.0, floor + 5.5), 1.0), arena.blocks) { 3.0 }
         g.all.single().run { assertEquals(0.0, near, 0.0); assertEquals(1.0, clear, 0.0); assertTrue(ending > 0.9 && shine > 0.9) }
     }
 
     @Test fun manySmallTurnsKeepItsShape() {
         val g = Grenades(); var at = Vec(0.0, 0.0, 9.0)
-        for (i in 0..5000) { at = Vec(3 * Math.sin(i / 50.0), 3 * Math.cos(i / 70.0), 9.0); g.update(i / 120.0, 1 / 120.0, view(at, at, 1.0), arena.blocks, 3.0) }
+        for (i in 0..5000) { at = Vec(3 * Math.sin(i / 50.0), 3 * Math.cos(i / 70.0), 9.0); g.update(i / 120.0, 1 / 120.0, view(at, at, 1.0), arena.blocks) { 3.0 } }
         val m = g.all.single().turn
         for (i in 0..2) for (j in 0..2) assertEquals(if (i == j) 1.0 else 0.0, (0..2).sumOf { (m[4 * i + it] * m[4 * j + it]).toDouble() }, 1e-3)
     }

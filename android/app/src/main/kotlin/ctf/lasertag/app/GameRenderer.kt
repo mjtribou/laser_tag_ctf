@@ -203,6 +203,9 @@ class GameRenderer(
 
     private fun color(team: Int) = look.team.getOrElse(team) { look.neutral }
 
+    /** What a grenade looks like: a blast has the colour of its team, the others their own. */
+    private fun paint(one: Grenades.Flying) = when (one.gadget) { Gadget.BLAST -> color(one.team); Gadget.SMOKE -> SMOKE_PAINT; Gadget.SENSOR -> SENSOR_PAINT }
+
     private var fov = 60.0  // from the bottom to the top of the picture, in degrees
     private var fog = 1f  // how much of the arena's own fog to show
 
@@ -239,8 +242,8 @@ class GameRenderer(
         } else arm.hide()
         startEffects(g, now, eye)
         tracers.update(dt, eye, right, up)
-        grenades.update(now, dt, g.view!!, g.arena.blocks, g.rules.get("grenade_fuse", 3.0))
-        grenades.trails(tracers.mesh, now, eye) { vivid(color(it)) }
+        grenades.update(now, dt, g.view!!, g.arena.blocks) { g.rules.of(it).get("grenade_fuse", 3.0) }
+        grenades.trails(tracers.mesh, now, eye) { vivid(paint(it)) }
 
         glBindFramebuffer(GL_FRAMEBUFFER, 0)
         glViewport(0, 0, width, height)
@@ -252,7 +255,11 @@ class GameRenderer(
         glDisable(GL_BLEND)
         drawBlocks(scene, camera, eye)
         drawModels(scene, g, camera, eye, dt)
+        val clouds = Smoke.between(g.view!!)
+        drawSensors(g, camera, now)
+        drawSmoke(clouds, camera, eye)
         drawLights(scene, g, camera, eye, right, up, now)
+        if (above == null) drawVeil(Smoke.around(eye, clouds))
         if (above != null) drawMarks(g, camera, above, right, up, now) else drawSigns(scene, g, camera, eye, right, up)
         if (above == null && g.guide.marked) drawHint(g.guide, camera, from, now, dt, aspect)
         if (g is Game && g.alive) drawCrosshair(g.climb, g.spread, now, aspect, fov)
@@ -410,7 +417,7 @@ class GameRenderer(
         }
         val grenadeSkin = skin("grenade")
         for (one in grenades.all) {
-            wear(grenadeSkin, color(one.team))
+            wear(grenadeSkin, paint(one))
             modelProgram.set("uShine", (0.35 + 2.2 * one.shine + 2.0 * one.ending).toFloat())
             grenade.draw(modelProgram, grenade.model.pose(Mat4.times(Mat4.move(one.at), one.turn)))
         }
@@ -506,9 +513,78 @@ class GameRenderer(
         glDisable(GL_BLEND)
     }
 
+    /** As render/gadgets.py: a foot, a dome in the colour of its team, and an eye that blinks, quickly while it has found someone. */
+    private fun drawSensors(g: Match, camera: FloatArray, now: Double) {
+        val sensors = g.view!!.after.sensors
+        if (sensors.isEmpty()) return
+        glowProgram.use()
+        fun ball(at: Vec, wide: Float, high: Float, tint: FloatArray) {
+            glow(Mat4.times(camera, Mat4.times(Mat4.move(at), Mat4.scale(wide, wide, high))), tint)
+            stencils.ball.draw()
+        }
+        for (s in sensors) {
+            val floor = s.at - Vec(0.0, 0.0, 0.3)
+            val lit = (now * (if (s.sees) 6.0 else 0.8)).mod(1.0) < (if (s.sees) 0.5 else 0.15)
+            ball(floor + Vec(0.0, 0.0, 0.05), 0.26f, 0.07f, SENSOR_FOOT)
+            ball(floor + Vec(0.0, 0.0, 0.14), 0.17f, 0.12f, color(s.team).let { c -> FloatArray(3) { c[it] * c[it] } })
+            ball(s.at, if (lit) 0.09f else 0.07f, if (lit) 0.09f else 0.07f, if (lit) SENSOR_LIT else SENSOR_DARK)
+        }
+    }
+
+    /** As render/gadgets.py: a ball that swallows all light, and a white rim. */
+    private fun drawSmoke(clouds: List<Cloud>, camera: FloatArray, eye: Vec) {
+        if (clouds.isEmpty()) return
+        glowProgram.use()
+        for (cloud in clouds) {
+            val size = (Smoke.size(cloud.age, cloud.of) * cloud.radius).coerceAtLeast(0.01)
+            glow(Mat4.times(camera, Mat4.times(Mat4.move(cloud.at), Mat4.scale(size.toFloat()))), BLACK)
+            stencils.hole.draw()
+        }
+        glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE); glDepthMask(false)
+        for (cloud in clouds) {
+            val size = (Smoke.size(cloud.age, cloud.of) * cloud.radius).coerceAtLeast(0.01)
+            val breath = (0.85 + 0.15 * kotlin.math.sin(3.1 * cloud.age)).toFloat()
+            val toward = eye - cloud.at; val away = toward.length()
+            if (away > 1.02 * size) {
+                // Flat towards the eye, which is not quite the same as flat on the screen.
+                val ahead = toward * (1.0 / away)
+                val side = Vec(-ahead.y, ahead.x, 0.0).let { if (it.length() < 1e-6) Vec(1.0, 0.0, 0.0) else it * (1.0 / it.length()) }
+                val up = Vec(ahead.y * side.z - ahead.z * side.y, ahead.z * side.x - ahead.x * side.z, ahead.x * side.y - ahead.y * side.x)
+                val wide = size * Smoke.widened(away / size)
+                fun ring(shape: GlowShapes, turned: Double) {
+                    val c = kotlin.math.cos(turned) * wide; val s = kotlin.math.sin(turned) * wide
+                    val place = Mat4.identity()
+                    for ((i, v) in arrayOf(side * c + up * s, up * c - side * s).withIndex()) { place[4 * i] = v.x.toFloat(); place[4 * i + 1] = v.y.toFloat(); place[4 * i + 2] = v.z.toFloat() }
+                    glow(Mat4.times(camera, Mat4.times(Mat4.move(cloud.at), place)), RIM, breath)
+                    shape.draw()
+                }
+                ring(stencils.rim, 0.0)
+                for (spin in Smoke.SPIN) ring(stencils.wisps, Math.toRadians(spin * cloud.age))
+            }
+            if (size > 1.1 * Smoke.FLOOR) {
+                val wide = kotlin.math.sqrt(size * size - Smoke.FLOOR * Smoke.FLOOR).toFloat()
+                glow(Mat4.times(camera, Mat4.times(Mat4.move(cloud.at + Vec(0.0, 0.0, 0.04 - Smoke.FLOOR)), Mat4.scale(wide))), RIM, 0.8f * breath)
+                stencils.spill.draw()
+            }
+        }
+        glDepthMask(true); glDisable(GL_BLEND)
+    }
+
+    /** Hides everything from whoever is in the middle of it. */
+    private fun drawVeil(thick: Double) {
+        if (thick <= 0.0) return
+        glDisable(GL_DEPTH_TEST)
+        glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+        glowProgram.use()
+        glow(still, BLACK, (0.97 * thick).toFloat())
+        stencils.veil.draw()
+        glDisable(GL_BLEND)
+        glEnable(GL_DEPTH_TEST)
+    }
+
     /** As render/grenades.py: a halo that beats, and a pool of light on the floor. */
     private fun drawGrenadeLight(one: Grenades.Flying, camera: FloatArray, eye: Vec, right: Vec, up: Vec) {
-        val tint = vivid(color(one.team)); val toward = eye - one.at; val away = toward.length()
+        val tint = vivid(paint(one)); val toward = eye - one.at; val away = toward.length()
         fun spot(at: Vec, x: Vec, y: Vec, size: Double, tint: FloatArray, alpha: Double) {
             val place = Mat4.identity()
             for ((i, v) in listOf(x, y).withIndex()) { place[4 * i] = (v.x * size).toFloat(); place[4 * i + 1] = (v.y * size).toFloat(); place[4 * i + 2] = (v.z * size).toFloat() }
@@ -740,6 +816,13 @@ class GameRenderer(
         const val PULSE_SECONDS = 0.5
         const val FLASH_SECONDS = 0.45
         val WHITE = floatArrayOf(1f, 1f, 1f)
+        val BLACK = floatArrayOf(0f, 0f, 0f)
+        val RIM = floatArrayOf(0.92f, 0.96f, 1f)
+        val SMOKE_PAINT = floatArrayOf(0.80f, 0.82f, 0.86f)
+        val SENSOR_PAINT = floatArrayOf(0.35f, 0.95f, 0.60f)
+        val SENSOR_FOOT = floatArrayOf(0.20f, 0.21f, 0.25f)
+        val SENSOR_LIT = floatArrayOf(1f, 0.95f, 0.6f)
+        val SENSOR_DARK = floatArrayOf(0.12f, 0.12f, 0.14f)
         val SHELL = floatArrayOf(1f, 0.5f, 0.12f)
         val FLASH = floatArrayOf(1f, 0.85f, 0.55f)
         val DARK = floatArrayOf(0f, 0f, 0f, 0.6f)

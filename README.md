@@ -49,6 +49,7 @@ Additional preferences (FOV, HUD scale, audio, keybinds, etc.) can be set in `co
 
 ## Controls (default)
 - `1`, `2`, `3` choose a blaster for the next round
+- `1` to `3` choose a blaster and `4` to `6` a gadget (blast, smoke or sensor) for the next round; right mouse button throws it, further the longer you hold it
 - `N` switch the mini map between the whole arena and a round one with you in the middle, `-` and `=` zoom that one out and in
 - `WASD` move, `Space` jump, `Shift` or `Ctrl` walk, which is nearly silent, `E` interact
 - `Mouse` to aim, `LMB` fire, hold for continuous shots

@@ -8,7 +8,7 @@ from panda3d.core import (
 )
 
 SECONDS = 0.45
-ROUND, UP = 40, 20  # pieces of the ball
+ROUND, UP = 64, 32  # pieces of the ball
 SHELL, FLASH = (1.0, 0.5, 0.12), (1.0, 0.85, 0.55)
 
 

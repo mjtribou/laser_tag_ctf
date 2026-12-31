@@ -12,6 +12,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.view.View
 import ctf.lasertag.core.FloorPlan
+import ctf.lasertag.core.MapDisc
 import ctf.lasertag.core.MapFrame
 import ctf.lasertag.core.MapMark
 import ctf.lasertag.core.MiniMapView
@@ -102,6 +103,10 @@ class MapLayer(context: Context, private val settings: Settings) : View(context)
         }
         c.drawBitmap(picture, turn, ground)
         c.restore()
+        c.save()
+        if (around) c.clipPath(circle) else c.clipRect(box)
+        for (d in map.discs) disc(c, d, frame)
+        c.restore()
         paint.style = Paint.Style.STROKE; paint.strokeWidth = dp(1.2f); paint.color = Color.argb(150, 220, 226, 240)
         if (around) c.drawPath(circle, paint) else c.drawRect(box, paint)
         paint.style = Paint.Style.FILL
@@ -113,6 +118,19 @@ class MapLayer(context: Context, private val settings: Settings) : View(context)
         }
         for (m in map.marks) draw(c, m, frame)
         c.restore()
+    }
+
+    private fun disc(c: Canvas, d: MapDisc, frame: MapFrame) {
+        val at = frame.place(d.x, d.y); val team = d.team
+        if (!at.onMap) return
+        paint.style = Paint.Style.FILL
+        if (team == null) {
+            paint.color = Color.WHITE; c.drawCircle(at.x, at.y, d.radius.toFloat() * frame.metre + dp(1.2f), paint)
+            paint.color = Color.BLACK; c.drawCircle(at.x, at.y, d.radius.toFloat() * frame.metre, paint)
+            return
+        }
+        paint.color = teamLight(team); paint.alpha = if (d.sees) 115 else 50; c.drawCircle(at.x, at.y, d.radius.toFloat() * frame.metre, paint)
+        paint.color = SENSOR; c.drawCircle(at.x, at.y, dp(2f), paint)
     }
 
     private fun draw(c: Canvas, m: MapMark, frame: MapFrame) {
@@ -149,6 +167,7 @@ class MapLayer(context: Context, private val settings: Settings) : View(context)
     private companion object {
         const val WIDTH = 150f; const val TALLEST = 112f; const val RADIUS = 60f  // in dp
         val DARK = Color.rgb(8, 8, 20)
+        val SENSOR = Color.rgb(90, 242, 153)
         val WALLS = Color.argb(140, 10, 13, 26)
     }
 }

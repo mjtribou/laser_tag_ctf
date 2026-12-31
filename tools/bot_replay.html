@@ -313,6 +313,18 @@ let scale = 1, ox = 0, oy = 0;
 const X = x => ox + (x - M.x) * scale, Y = y => oy + (M.y + rows * M.cube - y) * scale;
 const ring = (x, y, r) => { g.beginPath(); g.arc(X(x), Y(y), r, 0, 7); };
 
+function drawGadgets(now) {
+  for (const [kind, team, x, y, reach, from, until] of R.gadgets ?? []) {
+    if (now < from || now > until) continue;
+    const size = reach * scale * Math.min(1, (now - from) / 0.5);
+    if (kind === 'smoke') {  // nobody sees through it
+      ring(x, y, size); g.fillStyle = '#000'; g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke();
+    } else {
+      g.globalAlpha = 0.13; g.fillStyle = COLORS[team]; ring(x, y, size); g.fill(); g.globalAlpha = 0.5; g.strokeStyle = COLORS[team]; g.lineWidth = 1; g.stroke(); g.globalAlpha = 1;
+      g.fillStyle = '#5af299'; ring(x, y, 3.5); g.fill();
+    }
+  }
+}
 function drawGrenades(now) {
   for (const [, team, from, path, off, end] of R.grenades ?? []) {
     const f = at - from; if (f < 0) break;
@@ -403,7 +415,7 @@ function draw() {
       g.setLineDash([]);
     }
   }
-  drawShots(now); drawGrenades(now);
+  drawGadgets(now); drawShots(now); drawGrenades(now);
   const flags = (R.flags ?? [R.flag]).map(f => f[whole]), taken = flags.some(f => f[2] !== null), labels = [], brief = w < 760 || h < 420;  // on small maps only the picked player's job fits
   // Lowest first, so that players on a bridge are drawn over those under it.
   for (const [id, s] of ids.map(id => [id, state(id, at)]).filter(e => e[1]).sort((a, b) => a[1][2] - b[1][2])) {

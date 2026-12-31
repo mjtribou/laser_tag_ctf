@@ -109,6 +109,7 @@ def listen(rng, solid, points):
     robots = [{"pid": pid, "name": f"n{pid}", "team": pid % 2, "x": 4.0 * pid, "y": 0.0, "z": 0.9, "yaw": 0.0, "pitch": 0.0, "alive": True} for pid in range(5)]
     going = [[0.0, 0.0, 0.0] for _ in robots]
     grenades, explosions, beams, tags, news, now, held = [], [], [], [], [], 1000.0, None
+    clouds, sensors = [], []
     for i in range(900):
         dt = rng.choice((0.033, 0.034, 0.05))
         now += dt
@@ -147,6 +148,11 @@ def listen(rng, solid, points):
                 g["z"], g["v"] = 0.2, [0.7 * g["v"][0], 0.7 * g["v"][1], 0.6 * abs(g["v"][2])]
         explosions += [{**{k: g[k] for k in ("id", "x", "y", "z")}, "until": now + 0.5} for g in grenades if g["until"] <= now]
         grenades, explosions = [g for g in grenades if g["until"] > now], [e for e in explosions if e["until"] > now]
+        # What a grenade leaves behind stays for a while.
+        clouds, sensors = ([t for t in things if t["until"] > now] for things in (clouds, sensors))
+        for things, chance in ((clouds, 0.01), (sensors, 0.01)):
+            if rng.random() < chance:
+                things.append({"id": i, "team": 1, "x": rng.uniform(-9, 9), "y": rng.uniform(-9, 9), "z": 1.0, "until": now + 3.0})
         if rng.random() < 0.03:
             victim, attacker = rng.randrange(5), rng.randrange(5)
             tags.append({"t": now, "attacker": attacker, "victim": victim, "cause": "beam", "attacker_name": "a", "victim_name": "b"})
@@ -159,7 +165,7 @@ def listen(rng, solid, points):
         rounds = {"phase": "live" if clock < 17.0 else "ready", "seconds": clock if clock < 17.0 else clock - 17.0, "round": 1, "wins": {"0": 0, "1": 0}, "alive": {"0": 1, "1": 1}, "to_win": 5,
                   "capture": None if held is None else {"team": 1, "seconds": 5.0 - held, "of": 5.0, "point": 1}, "result": None}
         update = json.loads(json.dumps({
-            "time": now, "players": robots, "beams": beams, "effects": effects, "grenades": grenades, "explosions": explosions,
+            "time": now, "players": robots, "beams": beams, "effects": effects, "grenades": grenades, "explosions": explosions, "smoke": clouds, "sensors": sensors,
             "killfeed": tags, "messages": news, "rounds": rounds if i > 100 else None}))
         updates.append(update)
         noises.append({"noises": finder.hear(update), "motors": {pid: m[1] for pid, m in finder.motors.items()}})

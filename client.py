@@ -88,6 +88,7 @@ from game.constants import (
 from scoreboard import Scoreboard
 from render.watching import Watching, camera_behind
 from game.arena_features import ArenaFeatures
+from game import gadgets
 from game.floor_plan import floor_plan, starts_of
 from game.hats import choose_hat
 from game.player_movement import PlayerMover
@@ -108,6 +109,7 @@ from render.arena_theme import apply_lighting, load_theme, make_glow, make_sky, 
 from render.blast import Blast
 from render.block_textures import load_block_textures, look_of
 from render.flag import Flags
+from render.gadgets import Sensors, Smokes
 from render.grenades import Grenades
 from render.mini_map import MiniMap
 from render.hats import HatRack
@@ -966,6 +968,7 @@ class NetworkClient:
 
 
 CHOOSE = {str(i): blaster for i, blaster in enumerate(BLASTERS, 1)}  # the keys for them
+CHOOSE_GADGET = {str(i): gadget for i, gadget in enumerate(gadgets.GADGETS, len(BLASTERS) + 1)}
 
 
 class ClientRole:
@@ -1055,6 +1058,7 @@ class PlayerRole(ClientRole):
             "yaw": app.yaw,
             "pitch": app.pitch,
             "blaster": app.wanted_blaster,
+            "gadget": app.wanted_gadget,
         }
         if app.predictor is not None:
             data["moves"] = app.new_moves
@@ -1360,6 +1364,8 @@ class GameApp(ShowBase):
             self._neutral_flag_color = LColor(1.0, 0.92, 0.25, 1.0)
 
         self.grenades = self._make_grenades()
+        self.smokes = Smokes(self.render, self.camera, self.render2d)
+        self.sensors = Sensors(self.render, {team: self._get_flag_color(team) for team in (TEAM_RED, TEAM_BLUE)})
 
         # cosmetics
         self.local_team = None  # filled post-handshake
@@ -1461,6 +1467,8 @@ class GameApp(ShowBase):
             pass
         gp_cfg = self.cfg.get("gameplay", {})
         self.blaster = self.wanted_blaster = known(self.settings.get("profile", {}).get("blaster"))
+        wanted = self.settings.get("profile", {}).get("gadget")
+        self.wanted_gadget = wanted if wanted in gadgets.GADGETS else gadgets.USUAL
         # Recoil model (client-side aim offsets only)
         # Use simplified gameplay keys; ignore legacy camera_recoil block.
         self.recoil_per_shot_deg = float(gp_cfg.get("recoil_per_shot_deg", 0.1))
@@ -1522,7 +1530,7 @@ class GameApp(ShowBase):
 
         # key state
         self.keys = set()
-        for key in ["w", "a", "s", "d", "space", "control", "shift", "e", "tab", "m", "n", "-", "=", *CHOOSE]:
+        for key in ["w", "a", "s", "d", "space", "control", "shift", "e", "tab", "m", "n", "-", "=", *CHOOSE, *CHOOSE_GADGET]:
             self.accept(key, self.on_key, [key, True])
             self.accept(key + "-up", self.on_key, [key, False])
         self.accept("escape", sys.exit)
@@ -2385,6 +2393,8 @@ class GameApp(ShowBase):
             keep_in_state("mini_map", {"around": self.mini_map.around, "reach": self.mini_map.reach})
         if down and key in CHOOSE:
             self.wanted_blaster = CHOOSE[key]
+        if down and key in CHOOSE_GADGET:
+            self.wanted_gadget = CHOOSE_GADGET[key]
         if down:
             self.keys.add(key)
         else:
@@ -2474,10 +2484,12 @@ class GameApp(ShowBase):
         """Show which blaster you have, and before a round also which there are."""
         self.blaster = known(me.get("blaster"))
         name, later = ABOUT[self.blaster][0].upper(), ABOUT[self.wanted_blaster][0]
-        self.blaster_text.setText(name if self.wanted_blaster == self.blaster else f"{name}  (next round: {later})")
+        taken = rounds.get("phase") == "ready"  # or else it would be yours already
+        self.blaster_text.setText(name if self.wanted_blaster == self.blaster else f"{name}  ({later} is taken)" if taken else f"{name}  (next round: {later})")
         choosing = rounds.get("phase", "live") != "live" and not self.spectator  # also while the last round is still being shown
         self.choice_text.setText("\n".join(
-            f"{'>' if b == self.wanted_blaster else ' '} {i}  {ABOUT[b][0]}: {ABOUT[b][1]}" for i, b in enumerate(BLASTERS, 1)) if choosing else "")
+            f"{'>' if b == wanted else ' '} {key}  {about[b][0]}: {about[b][1]}" for keys, about, wanted in (
+                (CHOOSE, ABOUT, self.wanted_blaster), (CHOOSE_GADGET, gadgets.ABOUT, self.wanted_gadget)) for key, b in keys.items()) if choosing else "")
 
     def _update_round_hud(self, snapshot: Optional[Dict[str, Any]]) -> None:
         """Show the time left in a round and who is still in it, or how long until the flag returns."""
@@ -3090,12 +3102,15 @@ class GameApp(ShowBase):
         latest = s1 or s0
         if latest:
             self.grenades.update(
-                self.render_time, dt, s0 or latest, latest, a, float((self.client.gameplay or self.cfg["gameplay"]).get("grenade_fuse", 3.0)),
+                self.render_time, dt, s0 or latest, latest, a,
+                lambda kind: float(gadgets.rules_for(self.client.gameplay or self.cfg["gameplay"], kind).get("grenade_fuse", 3.0)),
                 lambda at: distance_to_wall(self._solid_cells, self._cube, at, (0.0, 0.0, -1.0), 6.0) if self._solid_cells else None,
             )
 
         if latest:
             self.arena_props.update(time.time(), latest)
+            self.smokes.update(latest, dt)
+            self.sensors.update(latest, self.render_time)
             for e in latest.get("explosions", []):
                 if e.get("id") in self._seen_explosions:
                     continue
@@ -3242,7 +3257,8 @@ class GameApp(ShowBase):
                     done, left = self._own_ammo
                     self.shots_left = max(0, left - (self.role.last_shot - done))
                 ready, wait = int(me_latest.get("grenades", 0)), float(me_latest.get("grenade_in", 0.0))
-                self.grenade_text.setText("GRENADE" if ready == 1 else f"GRENADES {ready}" if ready else f"GRENADE IN {math.ceil(wait)}")
+                name = gadgets.ABOUT.get(me_latest.get("gadget"), gadgets.ABOUT[gadgets.USUAL])[0].upper()
+                self.grenade_text.setText(name if ready == 1 else f"{name} {ready}" if ready else f"{name} IN {math.ceil(wait)}")
                 self.grenade_text.setFg((1.0, 1.0, 1.0, 1.0) if ready else (1.0, 1.0, 1.0, 0.45))
                 reload_left = float(me_latest.get("reload", 0.0))
                 if reload_left > 0:

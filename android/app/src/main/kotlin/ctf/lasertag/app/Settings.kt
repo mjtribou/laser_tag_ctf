@@ -3,6 +3,7 @@ package ctf.lasertag.app
 import android.content.Context
 import android.os.Build
 import ctf.lasertag.core.Blaster
+import ctf.lasertag.core.Gadget
 import ctf.lasertag.core.Notes
 import ctf.lasertag.core.UsualServer
 import java.io.File
@@ -69,6 +70,8 @@ class Settings(context: Context) {
     /** The blaster you chose last. */
     @Volatile var blaster = Blaster.of(kept.getString("blaster", null))
         set(v) { field = v; kept.edit().putString("blaster", v.key).apply() }
+    @Volatile var gadget = Gadget.of(kept.getString("gadget", null))
+        set(v) { field = v; kept.edit().putString("gadget", v.key).apply() }
     @Volatile var vibrate = kept.getBoolean("vibrate", true)
         set(v) { field = v; kept.edit().putBoolean("vibrate", v).apply() }
     @Volatile var showRate = kept.getBoolean("show_rate", false)

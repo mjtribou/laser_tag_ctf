@@ -26,6 +26,7 @@ class Controls {
     @Volatile var eyes = false
     /** What you would like to have. The server hands it out before the next round. */
     @Volatile var blaster = Blaster.PULSE
+    @Volatile var gadget = Gadget.BLAST
 
     // Presses since last asked, so that a tap between two frames still counts.
     private val jumps = AtomicInteger()
@@ -113,6 +114,7 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
     private var recoil = 0.0  // kept in step with the server, for spread
     var blaster = controls.blaster
         private set
+    private var gadget = controls.gadget
     /** The rules for the blaster you have. */
     private val mine get() = rules.of(blaster)
     private var ammo = mine.magazine
@@ -167,7 +169,7 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
         data["mx"] = strafe; data["mz"] = forward
         data["jump"] = jump; data["crouch"] = false; data["walk"] = walk; data["interact"] = false
         data["yaw"] = tidy(yaw); data["pitch"] = tidy(pitch)
-        data["blaster"] = controls.blaster.key
+        data["blaster"] = controls.blaster.key; data["gadget"] = controls.gadget.key
         data["moves"] = moves.map { it.toJson() }
         remember(now, view)
         val fired = fire(now, dt, firing, taps, view, data)
@@ -195,7 +197,7 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
         countCorrections()
 
         val state = latest.player(pid) ?: return
-        blaster = state.blaster
+        blaster = state.blaster; gadget = state.gadget
         ammo = if (you == null) state.shots else max(0, you.ammo - max(0, lastShot - you.lastShot))
         feelHits(state)
         hasGrenade = state.grenades == null || state.grenades > 0
@@ -424,6 +426,8 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
             },
             orders = orders, alive = alive, health = health, mostHealth = mostHealth, ammo = ammo, magazine = mine.magazine,
             blaster = blaster.takeIf { rules.severalBlasters }, wanted = controls.blaster.takeIf { rules.severalBlasters },
+            taken = rules.severalBlasters && alive && s.rounds?.phase == "ready" && blaster != controls.blaster,
+            gadget = gadget.takeIf { rules.severalGadgets }, wantedGadget = controls.gadget.takeIf { rules.severalGadgets },
             choosing = rules.severalBlasters && s.rounds != null && s.rounds.phase != "live",
             throughEyes = if (watched != null) controls.eyes else null,
             mayChoose = rules.severalBlasters && (!alive || s.rounds != null && s.rounds.phase != "live"),

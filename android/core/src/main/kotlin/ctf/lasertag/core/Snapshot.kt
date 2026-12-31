@@ -18,6 +18,7 @@ class PlayerState(
     /** How many of their shots have hit someone, or null if the server does not say. */
     val landed: Int? = null,
     val blaster: Blaster = Blaster.PULSE,
+    val gadget: Gadget = Gadget.BLAST,
 )
 
 /** [key] tells the flags apart. [backIn] is how many seconds a flag stays away, or 0. */
@@ -25,7 +26,7 @@ class FlagState(val key: Int, val atBase: Boolean, val carriedBy: Int?, val at: 
 
 /** One shot, or one [pellet] of it. The first is number 0, and makes the noise for all. */
 class Beam(val time: Double, val team: Int, val owner: Int?, val from: Vec, val to: Vec, val hit: Boolean, val blaster: Blaster, val pellet: Int)
-class Grenade(val id: Int, val team: Int, val at: Vec)
+class Grenade(val id: Int, val team: Int, val at: Vec, val gadget: Gadget = Gadget.BLAST)
 /** A grenade that went off. Each is in many updates, so that none is missed; older servers send it once, without an id. */
 data class Explosion(val id: Int?, val at: Vec)
 
@@ -83,6 +84,8 @@ class Snapshot(
     val commanders: List<String?> = listOf(null, null),
     /** The enemies your team sees, or just did. */
     val seen: List<Sighting> = emptyList(),
+    val smoke: List<Cloud> = emptyList(),
+    val sensors: List<Sensor> = emptyList(),
 ) {
     private val byPid = players.associateBy { it.pid }
     fun player(pid: Int?): PlayerState? = byPid[pid]
@@ -94,7 +97,7 @@ class Snapshot(
             flags = m["flags"].asList().map { it.asMap() }.map {
                 FlagState(it.int("team", NEUTRAL), it.bool("at_base", true), it.intOrNull("carried_by"), it.xyz(), it.num("back_in"))
             },
-            grenades = m["grenades"].asList().map { it.asMap() }.map { Grenade(it.int("id"), it.int("team"), it.xyz()) },
+            grenades = m["grenades"].asList().map { it.asMap() }.map { Grenade(it.int("id"), it.int("team"), it.xyz(), Gadget.of(it["kind"] as? String)) },
             explosions = m["explosions"].asList().map { it.asMap() }.map { Explosion((it["id"] as? Number)?.toInt(), it.xyz()) },
             effects = m["effects"].asList().map { it.asMap() }.map { Effect(it.text("kind"), it.xyz()) },
             beams = m["beams"].asList().map { it.asMap() }.map {
@@ -122,6 +125,8 @@ class Snapshot(
             }.toMap(),
             commanders = m["commanders"].asMap().let { c -> listOf(RED, BLUE).map { (c[it.toString()] as? String)?.trim()?.take(20)?.ifEmpty { null } } },
             seen = m["seen"].asList().map { it.asList().mapNotNull { n -> n as? Double } }.filter { it.size == 4 }.map { (pid, x, y, age) -> Sighting(pid.toInt(), x, y, age) },
+            smoke = m["smoke"].asList().map { it.asMap() }.map { Cloud(it.int("id"), it.xyz(), it.num("r", 4.5), it.num("age"), it.num("of", 8.0)) },
+            sensors = m["sensors"].asList().map { it.asMap() }.map { Sensor(it.int("id"), it.int("team"), it.xyz(), it.num("reach", 9.0), it.bool("sees")) },
         )
 
         private fun Map<String, Any?>.xyz() = Vec(num("x"), num("y"), num("z"))
@@ -137,7 +142,7 @@ class Snapshot(
                 grenades = m.intOrNull("grenades"), grenadeIn = m.num("grenade_in"),
                 crouching = m.bool("crouching"),
                 health = m.num("hp", 1.0), mostHealth = m.int("max_hp", 1), landed = m.intOrNull("landed"),
-                blaster = Blaster.of(m["blaster"] as? String),
+                blaster = Blaster.of(m["blaster"] as? String), gadget = Gadget.of(m["gadget"] as? String),
             )
         }
 

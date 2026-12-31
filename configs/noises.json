@@ -14,6 +14,8 @@
     "throw":        {"loud": 0.35, "reach": 24,  "walls": 0.35},
     "bounce":       {"loud": 0.55, "reach": 38,  "walls": 0.4},
     "blast":        {"loud": 1.0,  "reach": 220, "walls": 0.7},
+    "smoke":        {"loud": 0.6,  "reach": 45,  "walls": 0.4},
+    "sensor":       {"loud": 0.45, "reach": 30,  "walls": 0.4},
     "reload":       {"loud": 0.4,  "reach": 24,  "walls": 0.4},
     "flag_taken":   {"loud": 0.7,  "reach": 250, "walls": 0.8, "everywhere": true},
     "flag_dropped": {"loud": 0.7,  "reach": 250, "walls": 0.8, "everywhere": true},

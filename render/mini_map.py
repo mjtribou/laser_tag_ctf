@@ -112,6 +112,7 @@ class MiniMap:
             letter.setColor(1, 1, 1, 1, 1)
         self._robots: Dict[int, Tuple[NodePath, Any]] = {}
         self._flags: Dict[Any, NodePath] = {}
+        self._gadgets: List[NodePath] = []
         self._choose()
 
     @property
@@ -252,6 +253,7 @@ class MiniMap:
             shown.add(pid)
         for pid in set(self._robots) - shown:
             self._robots.pop(pid)[0].removeNode()
+        self._show_gadgets(snapshot, team)
         for flag in snapshot.get("flags", []):
             node = self._flags.get(flag.get("team"))
             if node is None:
@@ -268,6 +270,26 @@ class MiniMap:
                 node.setPos(x, 0, z + (0.03 if on_map and flag.get("carried_by") is not None else 0.0))
             else:
                 node.hide()
+
+    def _show_gadgets(self, snapshot: Mapping[str, Any], team: Optional[int]) -> None:
+        """Show smoke, and your own team's sensors with how far they reach."""
+        for node in self._gadgets:
+            node.removeNode()
+        self._gadgets.clear()
+        metre = RADIUS / self.reach if self.around else self._scale / self._plan.cube
+        sensors = [s for s in snapshot.get("sensors") or [] if team is None or s["team"] == team]
+        smoke = [c for c in snapshot.get("smoke") or [] if c["of"] - c["age"] > 0.5]
+        discs = [(c, c["r"] + grow / metre, colour) for grow, colour in ((0.006, (0.95, 0.97, 1.0, 1.0)), (0.0, (0.0, 0.0, 0.0, 1.0))) for c in smoke]
+        discs += [(s, s["reach"], (*tuple(self._colours[s["team"]])[:3], 0.45 if s["sees"] else 0.2)) for s in sensors] + [(s, 0.012 / metre, (0.35, 0.95, 0.60, 1.0)) for s in sensors]
+        for at, size, colour in discs:
+            x, y, on_map = self._place(at["x"], at["y"])
+            if on_map:
+                node = _fan(_circle(size * metre, 20))
+                node.reparentTo(self.root, -1)  # before the marks, as this bin goes by the order in the scene
+                node.setPos(x, 0, y)
+                node.setColor(*colour)
+                node.setBin(ON_TOP, 0)
+                self._gadgets.append(node)
 
     def remove(self) -> None:
         self.root.removeNode()

@@ -196,6 +196,18 @@ def blast():
     return 1.5 * boom + roar + 0.12 * falling * rise(t, 0.2) * fall(t, 0.6)
 
 
+def smoke():
+    """A pop, and then gas that escapes."""
+    t = times(1.6)
+    gas = hiss(len(t), 900, 7000, 28) * rise(t, 0.05) * fall(t, 0.5) + 0.5 * hiss(len(t), 200, 900, 29) * rise(t, 0.1) * fall(t, 0.6)
+    return gas + 0.9 * tone(90 + 90 * fall(t, 0.03)) * fall(t, 0.06)
+
+
+def sensor():
+    """Two short notes that go up."""
+    return together(bell(1318.5, 0.35, 0.05), (0.11, bell(1975.5, 0.4, 0.09)))
+
+
 def reload():
     t = times(0.95)
     click = ring(times(0.09), [1700, 2600, 4300, 7100], 0.014, seed=5) + 0.6 * hiss(int(0.09 * RATE), 2500, 12000, 27) * fall(times(0.09), 0.006)
@@ -265,6 +277,8 @@ EFFECTS = {
     "throw": [throw()],
     "bounce": [bounce(1.0), bounce(1.1)],
     "blast": [blast()],
+    "smoke": [smoke()],
+    "sensor": [sensor()],
     "reload": [reload()],
     "flag_taken": [flag_taken()],
     "flag_dropped": [flag_dropped()],

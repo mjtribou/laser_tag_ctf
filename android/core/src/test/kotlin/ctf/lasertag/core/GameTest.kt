@@ -67,6 +67,39 @@ class GameTest {
         assertEquals(listOf(Blaster.SCATTER to 0, Blaster.SCATTER to 1, Blaster.PULSE to 0), s.beams.map { it.blaster to it.pellet })
     }
 
+    @Test fun gadgets() {
+        val rules = Rules(Json.parseObject("""{"grenade_fuse": 3, "gadgets": {"blast": {}, "smoke": {"grenade_fuse": 2.2}, "sensor": {"grenade_fuse": 2}}}"""))
+        assertEquals(listOf(3.0, 2.2, 2.0), Gadget.entries.map { rules.of(it).get("grenade_fuse", 0.0) })
+        assertTrue(rules.severalGadgets); assertFalse("an older server", Rules(emptyMap()).severalGadgets)
+        fun at(age: Double) = snapshot(1.0, """{"pid": 1, "gadget": "smoke"}, {"pid": 2, "gadget": "horn"}, {"pid": 3}""",
+            """, "smoke": [{"id": 5, "x": 1, "y": 2, "z": 3, "r": 4.5, "age": $age, "of": 8}], "grenades": [{"id": 1, "kind": "sensor"}, {"id": 2}],
+            "sensors": [{"id": 6, "team": 1, "x": 9, "y": 2, "z": 0.3, "reach": 9, "sees": true}, {"id": 7, "team": 0, "x": 1}]""")
+        val s = at(2.0)
+        assertEquals(listOf(Gadget.SMOKE, Gadget.BLAST, Gadget.BLAST), s.players.map { it.gadget })
+        assertEquals(listOf(Gadget.SENSOR, Gadget.BLAST), s.grenades.map { it.gadget })
+        assertEquals(listOf(true, false), s.sensors.map { it.sees })
+        val none = snapshot(1.0, "")
+        assertTrue(none.smoke.isEmpty() && none.sensors.isEmpty())
+        // On the map, a team has its own sensors only, and smoke that is about to go is not there.
+        assertEquals(listOf(null, 1), MiniMap.discs(s, 1).map { it.team })
+        assertEquals(listOf(null, 1, 0), MiniMap.discs(s, null).map { it.team })
+        assertEquals(listOf(0), MiniMap.discs(at(7.8), 0).map { it.team })
+        // It moves on between two updates.
+        assertEquals(2.25, Smoke.between(Timeline.Pair(s, at(3.0), 0.25)).single().age, 1e-9)
+    }
+
+    @Test fun smokeComesAndGoes() {
+        // The same as in render/gadgets.py.
+        assertEquals(listOf(0.0, 0.75, 1.0, 1.0, 0.75, 0.0), listOf(0.0, 0.25, 0.5, 7.5, 7.75, 8.0).map { Smoke.size(it, 8.0) })
+        assertEquals(1.0, Smoke.rim(1.0), 0.0); assertEquals(0.0, Smoke.rim(0.9) + Smoke.rim(1.4) + Smoke.wisp(0.99, 1.0) + Smoke.spill(1.4), 0.0)
+        assertTrue(Smoke.rim(1.05) > Smoke.rim(1.2) && Smoke.rim(1.2) > 0.0)
+        assertEquals(2 / Math.sqrt(3.0), Smoke.widened(2.0), 1e-12)
+        val cloud = Cloud(1, Vec(0.0, 0.0, 1.0), 4.5, 3.0, 8.0)
+        fun veil(x: Double) = Smoke.around(Vec(x, 0.0, 1.0), listOf(cloud))
+        assertEquals(listOf(1.0, 0.5, 0.0), listOf(2.0, 4.25, 5.0).map(::veil))
+        assertEquals(0.0, Smoke.around(Vec.ZERO, emptyList()), 0.0)
+    }
+
     @Test fun grenades() {
         val news = NewExplosions()
         fun heard(list: String) = news.of(snapshot(1.0, "", """, "explosions": $list""").explosions).size

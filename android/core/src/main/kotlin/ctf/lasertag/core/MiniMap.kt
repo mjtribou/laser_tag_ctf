@@ -68,19 +68,22 @@ data class MapMark(val x: Double, val y: Double, val team: Int?, val yaw: Double
 data class MapView(val x: Double, val y: Double, val yaw: Double)
 
 /** All there is to draw: the ground, the capture [points] and who is where. */
-data class MiniMapView(val plan: FloorPlan, val points: List<Vec>, val marks: List<MapMark>, val view: MapView)
+data class MiniMapView(val plan: FloorPlan, val points: List<Vec>, val marks: List<MapMark>, val view: MapView, val discs: List<MapDisc> = emptyList())
+
+/** Smoke, or if there is a [team] how far one of its sensors reaches, in metres. */
+data class MapDisc(val x: Double, val y: Double, val radius: Double, val team: Int?, val sees: Boolean = false)
 
 /** A place on the drawn map, in pixels, or the nearest on its edge if it is not [onMap]. */
 class MapSpot(val x: Float, val y: Float, val onMap: Boolean)
 
 /** How the ground lies on the screen. Heights go down there. */
-sealed class MapFrame(val width: Float, val height: Float) {
+sealed class MapFrame(val width: Float, val height: Float, /** In pixels. */ val metre: Float) {
     abstract fun place(x: Double, y: Double): MapSpot
     /** Which way something points on the map that looks along [yaw], in degrees to the left. */
     abstract fun turn(yaw: Double): Float
 
     /** The whole arena, which always lies the same way round: with A at the top in the towns. */
-    class Whole(private val plan: FloorPlan, private val scale: Float) : MapFrame(plan.width * scale, plan.height * scale) {
+    class Whole(private val plan: FloorPlan, private val scale: Float) : MapFrame(plan.width * scale, plan.height * scale, (scale / plan.cube).toFloat()) {
         override fun place(x: Double, y: Double) = MapSpot(
             ((x / plan.cube - plan.lowX) * scale).toFloat().coerceIn(0f, width), (height - (y / plan.cube - plan.lowY) * scale).toFloat().coerceIn(0f, height), true,
         )
@@ -88,7 +91,7 @@ sealed class MapFrame(val width: Float, val height: Float) {
     }
 
     /** A circle with [view] in the middle and what is ahead at the top, up to [reach] metres away. */
-    class Around(private val view: MapView, private val reach: Double, private val radius: Float) : MapFrame(2 * radius, 2 * radius) {
+    class Around(private val view: MapView, private val reach: Double, private val radius: Float) : MapFrame(2 * radius, 2 * radius, (radius / reach).toFloat()) {
         private val c = cos(Math.toRadians(view.yaw)); private val s = sin(Math.toRadians(view.yaw))
 
         override fun place(x: Double, y: Double): MapSpot {
@@ -103,6 +106,11 @@ sealed class MapFrame(val width: Float, val height: Float) {
 }
 
 object MiniMap {
+    /** Returns the smoke, and the sensors of a [team], or all of them if it is null. */
+    fun discs(s: Snapshot, team: Int?): List<MapDisc> =
+        s.smoke.filter { it.of - it.age > 0.5 }.map { MapDisc(it.at.x, it.at.y, it.radius, null) } +
+            s.sensors.filter { team == null || it.team == team }.map { MapDisc(it.at.x, it.at.y, it.reach, it.team, it.sees) }
+
     const val FADES = 3.0  // seconds after which an enemy nobody sees any more is gone
 
     /**

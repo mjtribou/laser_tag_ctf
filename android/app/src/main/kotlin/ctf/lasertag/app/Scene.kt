@@ -8,6 +8,7 @@ import ctf.lasertag.core.Look
 import ctf.lasertag.core.Mat4
 import ctf.lasertag.core.PAD_RADIUS
 import ctf.lasertag.core.PORTAL_RADIUS
+import ctf.lasertag.core.Smoke
 import ctf.lasertag.core.Theme
 import ctf.lasertag.core.Trim
 import ctf.lasertag.core.Vec
@@ -177,10 +178,29 @@ class Stencils {
             quad(points, colors)
         }
     })
+    /** A finer ball, as its edge is what one looks at. */
+    val hole = GlowShapes(GlowMesh().apply {
+        fun at(i: Int, j: Int) = Vec(sin(PI * j / 32) * cos(2 * PI * i / 64), sin(PI * j / 32) * sin(2 * PI * i / 64), cos(PI * j / 32))
+        for (j in 0 until 32) for (i in 0 until 64) quad(listOf(at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j)), WHITE)
+    })
     val ball = GlowShapes(GlowMesh().apply {
         fun at(i: Int, j: Int) = Vec(sin(PI * j / 12) * cos(2 * PI * i / 24), sin(PI * j / 12) * sin(2 * PI * i / 24), cos(PI * j / 12))
         for (j in 0 until 12) for (i in 0 until 24) quad(listOf(at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j)), WHITE)
     })
+    /** The light around a black ball with a radius of 1. */
+    val rim = around(doubleArrayOf(0.97, 0.985, 1.0, 1.01, 1.025, 1.05, 1.09, 1.15, 1.25, 1.4), 64) { out, _ -> Smoke.rim(out) }
+    val spill = around(doubleArrayOf(0.95, 1.0, 1.03, 1.07, 1.13, 1.25, 1.4), 64) { out, _ -> Smoke.spill(out) }
+    val wisps = around(DoubleArray(11) { 1.0 + 0.04 * it }, 96, Smoke::wisp)
+
+    private fun around(rings: DoubleArray, sides: Int, bright: (Double, Double) -> Double) = GlowShapes(GlowMesh().apply {
+        fun at(ring: Int, i: Int) = (2 * PI * i / sides).let { Vec(rings[ring] * cos(it), rings[ring] * sin(it), 0.0) }
+        fun look(ring: Int, i: Int) = floatArrayOf(1f, 1f, 1f, bright(rings[ring], 2 * PI * i / sides).toFloat())
+        for (ring in 0 until rings.size - 1) for (i in 0 until sides) quad(
+            listOf(at(ring, i), at(ring + 1, i), at(ring + 1, i + 1), at(ring, i + 1)), listOf(look(ring, i), look(ring + 1, i), look(ring + 1, i + 1), look(ring, i + 1)),
+        )
+    })
+    /** All of the screen, as nothing moves it. */
+    val veil = GlowShapes(GlowMesh().apply { quad(listOf(Vec(-1.0, -1.0, 0.0), Vec(1.0, -1.0, 0.0), Vec(1.0, 1.0, 0.0), Vec(-1.0, 1.0, 0.0)), WHITE) })
     val spot = GlowShapes(GlowMesh().apply {
         val dark = floatArrayOf(0f, 0f, 0f, 0.5f); val none = floatArrayOf(0f, 0f, 0f, 0f)
         for (i in 0 until 16 step 2) {

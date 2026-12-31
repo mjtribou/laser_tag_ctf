@@ -204,3 +204,13 @@ def test_robots_use_all_gadgets(make_server, run_ticks):
     kinds = [k for _, k in thrown]
     print({k: kinds.count(k) for k in set(kinds)}, len(clouds), len(sensors))
     assert clouds and sensors and BLAST in kinds and max(limits) <= 2
+
+
+def test_a_cloud_looks_as_big_as_it_is():
+    """People and robots should agree on where nobody sees through."""
+    from render.gadgets import OUTER, cloud_size, rim, spill, wisp
+
+    assert cloud_size(0.0, 8.0) == 0.0 and cloud_size(4.0, 8.0) == 1.0 and cloud_size(8.0, 8.0) == 0.0
+    assert rim(1.0) == 1.0 and rim(0.9) == rim(OUTER) == wisp(0.99, 0.0) == spill(OUTER) == 0.0
+    edge = 0.99 * 4.5  # as far out as this, robots still see nothing
+    assert smoke_between((-10, edge, 0), (10, edge, 0), (0, 0, 0), 4.5) > 1.0

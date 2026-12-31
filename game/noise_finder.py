@@ -62,6 +62,7 @@ class NoiseFinder:
         self._told: Dict[Tuple[Any, ...], float] = {}  # what was heard already, and when
         self._wheels: Dict[int, Wheels] = {}
         self._reloading: Set[int] = set()
+        self._gadgets: Set[Tuple[str, int]] = set()  # the smoke and the sensors that were there last time
         self._grenades: Dict[int, Tuple[Point, Point, float]] = {}  # where it is, how fast, and when it bounced
         self._count: Optional[Tuple[str, int]] = None
         self._beat: Optional[Tuple[int, int, int]] = None
@@ -170,6 +171,9 @@ class NoiseFinder:
         for e in update.get("explosions", ()):
             if e.get("id") is None or self._new(now, "blast", e["id"]):
                 out.append(Noise("blast", _at(e)))
+        there = {(kind, thing["id"]): _at(thing) for kind, key in (("smoke", "smoke"), ("sensor", "sensors")) for thing in update.get(key, ())}
+        out += [Noise(kind, at) for (kind, number), at in there.items() if (kind, number) not in self._gadgets]
+        self._gadgets = set(there)
 
     def _features(self, update: Mapping[str, Any], out: List[Noise]) -> None:
         for e in update.get("effects", ()):

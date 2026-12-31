@@ -32,7 +32,7 @@ import time
 import webbrowser
 from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -114,6 +114,7 @@ class Recorder:
         self.shots: List[Any] = []
         self.effects: List[Any] = []
         # [thrower, team, first frame, places frame by frame, when it went off, and where]; no time if it never did
+        self.gadgets: Dict[Tuple[str, int], List[Any]] = {}
         self.grenades: Dict[int, List[Any]] = {}
         self.commanders: Dict[int, Dict[str, Any]] = {}
         self.events: List[Any] = []
@@ -173,6 +174,7 @@ class Recorder:
         for e in self.server.take_effects():
             self.effects.append([when, e["kind"], round(e["x"], 1), round(e["y"], 1)])
         self._follow_grenades(when)
+        self._follow_gadgets(when)
         self._follow_rounds(when)
         for team, flag in self.server.gs.flags.items():
             before, now_ = self._carrier.get(team), flag.carried_by
@@ -192,6 +194,16 @@ class Recorder:
             if g.gid not in self.grenades:
                 self.grenades[g.gid] = [g.owner, g.team, self.frames, [], None, None]
                 self.counts["grenade"] += 1
+
+    def _follow_gadgets(self, when: float) -> None:
+        """Note which clouds and sensors there are, from when, and until when at last."""
+        field = self.server.field
+        for kind, things in (("smoke", [(c.cid, None, c.at, c.radius) for c in field.clouds]), ("sensor", [(s.sid, s.team, s.at, s.reach) for s in field.sensors])):
+            for number, team, at, reach in things:
+                if (kind, number) not in self.gadgets:
+                    self.gadgets[kind, number] = [kind, team, round(at[0], 1), round(at[1], 1), reach, when, when]
+                    self.counts[kind] += 1
+                self.gadgets[kind, number][6] = when
 
     def _follow_rounds(self, when: float) -> None:
         mode = self.server.game_mode
@@ -341,6 +353,7 @@ def record(
         "shots": recorder.shots,
         "effects": recorder.effects,
         "grenades": list(recorder.grenades.values()),
+        "gadgets": list(recorder.gadgets.values()),
         "blast": cfg["gameplay"]["grenade_radius"],
         "events": recorder.events,
         "rounds": recorder.rounds,

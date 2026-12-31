@@ -30,6 +30,11 @@ data class HudState(
     /** What you have, what you will have in the next round, and whether to choose now. Null if there is no choice. */
     val blaster: Blaster? = null,
     val wanted: Blaster? = null,
+    /** Whether you cannot have it because enough of your team do. */
+    val taken: Boolean = false,
+    /** The same for gadgets. */
+    val gadget: Gadget? = null,
+    val wantedGadget: Gadget? = null,
     val choosing: Boolean = false,
     /** False while you are playing, when a button for it would only be in the way. */
     val mayChoose: Boolean = false,

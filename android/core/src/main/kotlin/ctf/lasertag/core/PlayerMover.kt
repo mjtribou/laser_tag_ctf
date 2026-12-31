@@ -40,6 +40,10 @@ class Rules(private val given: Map<String, Any?>) {
     private val others = HashMap<Blaster, Rules>()
     /** Returns the rules for whoever has a [blaster], which the server lists by how they differ. Older servers have only one. */
     fun of(blaster: Blaster): Rules = others.getOrPut(blaster) { Rules(given + given["blasters"].asMap()[blaster.key].asMap()) }
+    private val byGadget = HashMap<Gadget, Rules>()
+    /** The same for whoever throws a [gadget]. */
+    fun of(gadget: Gadget): Rules = byGadget.getOrPut(gadget) { Rules(given + given["gadgets"].asMap()[gadget.key].asMap()) }
+    val severalGadgets get() = given["gadgets"].asMap().size > 1
     /** Whether there is anything to choose from. */
     val severalBlasters get() = given["blasters"].asMap().size > 1
 }

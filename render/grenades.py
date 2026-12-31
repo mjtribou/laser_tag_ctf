@@ -9,6 +9,7 @@ from panda3d.core import (
     CardMaker, ColorBlendAttrib, LQuaternionf, Material, NodePath, PNMImage, TransparencyAttrib, Texture, Vec3,
 )
 
+from game.gadgets import BLAST, SENSOR, SMOKE
 from render.arena_theme import SHADOW_CAMERAS, Mesh, make_glow
 from render.tracers import vivid
 
@@ -23,6 +24,7 @@ TRAIL_STEP = 1.0 / 25.0  # seconds between the points of a trail
 MOST_SPIN = 14.0  # radians a second; any faster and it seems to stand still
 JUMP = 4.0  # metres between two updates that only a teleporter explains
 Point = Tuple[float, float, float]
+PAINT = {SMOKE: (0.80, 0.82, 0.86), SENSOR: (0.35, 0.95, 0.60)}  # a blast has the colour of its team
 
 
 def beat(age: float, fuse: float) -> float:
@@ -70,6 +72,7 @@ class _Flying:
         self.ribbon: Optional[NodePath] = None
         self.material: Optional[Material] = None
         self.color: Sequence[float] = (1.0, 1.0, 1.0)
+        self.kind = BLAST
 
 
 class Grenades:
@@ -77,7 +80,7 @@ class Grenades:
         self._parent, self._camera, self._template, self._skin = parent, camera, template, skin
         self._colors = {team: tuple(color)[:3] for team, color in colors.items()}
         if skin is not None:
-            for color in self._colors.values():  # build now, not when the first one is thrown
+            for color in (*self._colors.values(), *PAINT.values()):  # build now, not when the first one is thrown
                 skin.state_for(color)
         card = CardMaker("light")
         card.setFrame(-1, 1, -1, 1)
@@ -86,7 +89,7 @@ class Grenades:
         self.flying: Dict[int, _Flying] = {}
 
     def update(
-        self, now: float, dt: float, before: Mapping[str, Any], after: Mapping[str, Any], share: float, fuse: float,
+        self, now: float, dt: float, before: Mapping[str, Any], after: Mapping[str, Any], share: float, fuse: Callable[[str], float],
         drop: Callable[[Point], Optional[float]] = lambda at: None,
     ) -> None:
         """Show the grenades ``share`` of the way from one update of the server to the next.
@@ -106,17 +109,18 @@ class Grenades:
                     at = was + (at - was) * share
             one = self.flying.get(gid)
             if one is None:
-                one = self.flying[gid] = self._make(g.get("team"), now)
-            self._show(one, at, now, dt, fuse, drop)
+                one = self.flying[gid] = self._make(g.get("team"), now, g.get("kind", BLAST))
+            self._show(one, at, now, dt, fuse(one.kind), drop)
 
     def clear(self) -> None:
         for one in self.flying.values():
             self._remove(one)
         self.flying.clear()
 
-    def _make(self, team: Any, now: float) -> _Flying:
+    def _make(self, team: Any, now: float, kind: str = BLAST) -> _Flying:
         one = _Flying(now)
-        paint = self._colors.get(team, (1.0, 0.9, 0.25))
+        one.kind = kind
+        paint = PAINT.get(kind) or self._colors.get(team, (1.0, 0.9, 0.25))
         one.color = vivid(paint)
         one.model = self._parent.attachNewNode("grenade")
         if self._template is not None:

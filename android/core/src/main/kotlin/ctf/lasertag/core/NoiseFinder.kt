@@ -49,6 +49,7 @@ class NoiseFinder(private val blocks: Blocks, private val capturePoints: List<Ve
     private var wheels = HashMap<Int, Wheels>()
     private val reloading = HashSet<Int>()
     private var grenades = HashMap<Int, Flying>()
+    private var gadgets = HashSet<Pair<String, Int>>()  // the smoke and the sensors that were there last time
     private var count: Pair<String, Int>? = null
     private var beat: Triple<Int, Int, Int>? = null
     private val own = ArrayList<Own>()
@@ -141,6 +142,9 @@ class NoiseFinder(private val blocks: Blocks, private val capturePoints: List<Ve
         }
         grenades = flying
         for (e in s.explosions) if (e.id == null || new(now, "blast" to e.id)) out.add(Noise("blast", e.at))
+        val there = s.smoke.map { Triple("smoke", it.id, it.at) } + s.sensors.map { Triple("sensor", it.id, it.at) }
+        for ((kind, id, at) in there) if (kind to id !in gadgets) out.add(Noise(kind, at))
+        gadgets = there.mapTo(HashSet()) { it.first to it.second }
     }
 
     private fun feeds(s: Snapshot, now: Double, out: MutableList<Noise>) {
