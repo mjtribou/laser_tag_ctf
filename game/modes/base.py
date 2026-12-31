@@ -201,7 +201,7 @@ class GameMode:
             if brain is not None:
                 self.server.bot_brains[pid] = brain
 
-        print(f"[join] pid={pid} name={name} team={'RED' if team==TEAM_RED else 'BLUE'}")
+        print(f"[join] {'bot ' if is_bot else ''}pid={pid} name={name} team={'RED' if team==TEAM_RED else 'BLUE'}")
         return pid
 
     def create_bot_brain(self, player: "PlayerView"):
@@ -360,7 +360,11 @@ class GameMode:
 
         return False
 
-    def frozen(self) -> bool:
+    def may_shoot(self) -> bool:
+        """Return whether shots and grenades count at this moment."""
+        return True
+
+    def frozen(self, pid: Optional[int] = None) -> bool:
         """Return True while everyone has to wait where they are."""
 
         return False

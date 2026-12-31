@@ -95,12 +95,24 @@ class SameAsPythonTest {
     }
 
     @Test fun blocksShowTheSameTiles() {
-        val data = load("tiles").asMap()
-        val paint = Look(game.resolve("configs/defaults.json").readText()).blocks
-        for (row in data["tiles"].asList().map { r -> numbers(r).map { it.toInt() } })
-            assertEquals("$row", row[5], paint.tile(row[0], row[1], row[2], row[3], row[4]))
-        for (row in data["tints"].asList().map { numbers(it) })
-            paint.tintAt(row[0]).forEachIndexed { i, c -> assertEquals(row[i + 1], c.toDouble(), 1e-5) }
+        val all = Look(game.resolve("configs/defaults.json").readText())
+        for ((look, rows) in load("tiles").asMap()) {
+            val data = rows.asMap(); val paint = all.blocks(look)
+            for (row in data["tiles"].asList().map { r -> numbers(r).map { it.toInt() } })
+                assertEquals("$look $row", row[5], paint.tile(row[0], row[1], row[2], row[3], row[4]))
+            for (row in data["tints"].asList().map { numbers(it) })
+                paint.tintAt(row[0]).forEachIndexed { i, c -> assertEquals(row[i + 1], c.toDouble(), 1e-5) }
+        }
+    }
+
+    @Test fun aTownLooksLikeOneAndSaysWhoAttacks() {
+        val town = arena("saltmarket"); val look = Look(game.resolve("configs/defaults.json").readText())
+        assertTrue(town.assault && !arena("homestretch").assault && !arena("reactor").assault)
+        assertEquals(listOf("town", "blocks", "blocks"), listOf(look.sheet(town.look), look.sheet(), look.sheet("no such")))
+        assertEquals(listOf("blocks", "town"), look.sheets)
+        for (sheet in look.sheets) for (kind in listOf("base", "normal", "rough", "glow")) assertTrue(game.resolve("models/textures/${sheet}_$kind.jpg").exists())
+        assertTrue("attack" in Words.task(town, RED)!! && "defend" in Words.task(town, BLUE)!!)
+        assertEquals(null, Words.task(arena("homestretch"), RED))
     }
 
     @Test fun flagsWaveTheSame() {

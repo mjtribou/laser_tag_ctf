@@ -6,7 +6,8 @@
 
 Each arena is a function that places blocks on a 1 m grid. Everything is added
 twice, so both teams get the same arena: the second time turned half way around,
-or as a mirror image if it has capture points, which both teams share.
+or as a mirror image if it has capture points, which both teams share. The towns
+at the end are for one team to attack and the other to defend, and not doubled.
 Red is on the left (negative x). Heights are floor levels: a block from z=0 to
 z=1 is stood on at 1. What players can do, for spacing things out:
   - hop up 1 block, and jump gaps of up to 3 empty blocks
@@ -38,6 +39,9 @@ NAV_NODES = 110  # tactical points for the bots
 
 
 class Arena:
+    doubled = True  # everything is added twice, once for each team
+    look = ""  # what the blocks look like; see "looks" in configs/defaults.json
+
     def __init__(self, name: str, about: str, base: Tuple[float, float, float], flag: Tuple[float, float, float] = (0, 0, 0), reach: int = 50, nav_nodes: int = NAV_NODES,
                  path: Sequence[Tuple[float, float]] = (), path_width: float = 0.0,
                  flags: Sequence[Tuple[float, float, float]] = (), points: Sequence[Tuple[float, float, float]] = ()) -> None:
@@ -56,7 +60,9 @@ class Arena:
         self.portals: List[dict] = []
 
     def _other(self, x: int, y: int) -> Tuple[int, int]:
-        """Return the matching column on the other team's side."""
+        """Return the matching column on the other team's side, or the same if the sides are not alike."""
+        if not self.doubled:
+            return x, y
         return -1 - x, y if self.points else -1 - y
 
     @contextmanager
@@ -161,17 +167,20 @@ class Arena:
     # ---------- Features ----------
     def pad(self, x: int, y: int, z: int, speed: float) -> None:
         y = y if self.up > 0 else -1 - y
-        for px, py in {(x + 0.5, y + 0.5): None, (-x - 0.5, self.flip * (y + 0.5)): None}:
+        for px, py in {(x + 0.5, y + 0.5): None, **({(-x - 0.5, self.flip * (y + 0.5)): None} if self.doubled else {})}:
             self.pads.append({"pos": [px, py, z], "speed": speed})
 
     def portal(self, a: Tuple[int, int, int], b: Tuple[int, int, int]) -> None:
         ends = [(x + 0.5, y + 0.5, z) for x, y, z in (a, b)]
         turned = [(-x, self.flip * y, z) for x, y, z in ends]
         self.portals.append({"a": list(ends[0]), "b": list(ends[1])})
-        if set(turned) != set(ends):
+        if self.doubled and set(turned) != set(ends):
             self.portals.append({"a": list(turned[0]), "b": list(turned[1])})
 
     # ---------- Output ----------
+    def other_base(self) -> List[float]:
+        return [-self.base[0], self.flip * self.base[1], self.base[2]]
+
     def to_dict(self) -> dict:
         blocks = []
         for look in sorted(set(self.cells.values())):
@@ -181,8 +190,8 @@ class Arena:
         reach = [2 * max(max(c[i] + 1, -c[i]) for c in self.cells) for i in (0, 1)]
         bx, by, bz = self.base
         return {
-            "version": 1, "name": self.name, "about": self.about, "bounds": reach, "cube_size": 1, "agent_radius": 0.5,
-            "red_base": [bx, by, bz], "blue_base": [-bx, self.flip * by, bz], "neutral_flag_stand": list(self.flag),
+            "version": 1, "name": self.name, "about": self.about, **({"look": self.look} if self.look else {}), "bounds": reach, "cube_size": 1, "agent_radius": 0.5,
+            "red_base": [bx, by, bz], "blue_base": self.other_base(), "neutral_flag_stand": list(self.flag),
             "pads": self.pads, "portals": self.portals, "blocks": blocks,
             **({"flag_stands": [list(p) for p in self.flags], "capture_points": [list(p) for p in self.points]} if self.points else {}),
             **({"path": {"points": [list(p) for p in self.path], "half_width": self.path_width}} if self.path else {}),
@@ -1286,9 +1295,327 @@ def backstreets() -> Arena:
     return a
 
 
+# ---------- Towns, for one team to attack and the other to defend ----------
+# Block looks, see "looks" in configs/defaults.json
+STREET, PLASTER, FOOT, EAVES, BOXES, PLANKS, MARK_A, MARK_B, STONE, SQUARE, WINDOW, SHUTTERS = range(12)
+Rect = Tuple[int, int, int, int]
+
+
+class Town(Arena):
+    """Streets cut out of houses. The attackers come from the west (red), and the flag is outside their base."""
+
+    doubled, look = False, "town"
+
+    def __init__(self, name: str, about: str, base: Tuple[float, float, float], other: Tuple[float, float, float], flag: Tuple[float, float, float],
+                 points: Sequence[Tuple[float, float, float]], middle: Tuple[float, float], path_width: float, houses: int = 6) -> None:
+        super().__init__(name, about, base, flags=[flag], points=points, reach=64, nav_nodes=230, path_width=path_width)
+        self.path = [base[:2], middle, other[:2]]
+        self.other, self.houses = other, houses
+        self.levels: Dict[Tuple[int, int], int] = {}
+        self.paved: Dict[Tuple[int, int], int] = {}
+
+    def other_base(self) -> List[float]:
+        return list(self.other)
+
+    def street(self, x0: int, x1: int, y0: int, y1: int, z: int = 0, look: int = STREET) -> None:
+        for x in range(x0, x1):
+            for y in range(y0, y1):
+                self.levels[x, y], self.paved[x, y] = z, look
+
+    def steps(self, x0: int, x1: int, y0: int, y1: int, low: int, high: int, towards: str, look: int = STONE) -> None:
+        """Lay steps over a rectangle, from one height to another. ``towards`` is where the high end is: N, S, E or W."""
+        long = x1 - x0 if towards in "EW" else y1 - y0
+        for x in range(x0, x1):
+            for y in range(y0, y1):
+                along = {"E": x - x0, "W": x1 - 1 - x, "N": y - y0, "S": y1 - 1 - y}[towards]
+                self.levels[x, y], self.paved[x, y] = low + round((high - low) * (along + 0.5) / long + 0.01), look
+
+    def build(self) -> None:
+        """Turn what has been laid into ground, with houses everywhere else."""
+        levels = self.levels
+        near = [(dx, dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy]
+        for (x, y), h in levels.items():
+            low = min(levels.get((x + dx, y + dy), h) for dx, dy in near)
+            for z in range(min(low, h) - 2, h - 1):
+                self._put(x, y, z, STONE)
+            self._put(x, y, h - 1, self.paved[x, y])
+        rim = {(x + dx, y + dy) for x, y in levels for dx, dy in near} - set(levels)
+        deep = {(x + dx, y + dy) for x, y in rim for dx in range(-5, 6) for dy in range(-5, 6)} - set(levels)
+        for x, y in sorted(deep):
+            around = [levels[c] for c in ((x + dx, y + dy) for dx, dy in near) if c in levels]
+            wide = [levels[c] for c in ((x + dx, y + dy) for dx in range(-7, 8, 2) for dy in range(-7, 8, 2)) if c in levels]
+            top = max(around + wide) + self.houses + (x // 9 * 7 + y // 8 * 5) % 3
+            if not around:
+                self._put(x, y, top - 1, EAVES)  # just the roof
+                continue
+            foot = min(around)
+            for z in range(foot - 2, top):
+                self._put(x, y, z, self._wall(x, y, z, max(h for h in around if h <= z) if z >= foot else z + 9, top))
+
+    def _wall(self, x: int, y: int, z: int, floor: int, top: int) -> int:
+        """Return what a wall is made of at some height. Every house is built the same way."""
+        up = z - floor
+        if z == top - 1:
+            return EAVES
+        if up <= 0:
+            return FOOT if up == 0 else STONE
+        if up == 3:  # which point is this?
+            for (px, py, _), mark in zip(self.points, (MARK_A, MARK_B)):
+                if math.dist((x, y), (px, py)) < 21.0:
+                    return mark
+        if up in (2, 5) and z < top - 1 and (x + y) % 4 == 1:
+            return (WINDOW, SHUTTERS, SHUTTERS)[(x * 31 + y * 17 + z * 7) % 3]
+        return PLASTER
+
+    # ---------- Things in the streets ----------
+    def height_at(self, x: float, y: float) -> int:
+        return self.levels.get((math.floor(x), math.floor(y)), 0)
+
+    def boxes(self, *spots: Tuple[int, ...]) -> None:
+        """Stack crates: x, y, how wide, how deep, how high."""
+        for x, y, w, d, h in spots:
+            z = self.height_at(x, y)
+            self.box(x, x + w, y, y + d, z, z + h, BOXES)
+
+    def screen(self, x0: int, x1: int, y0: int, y1: int, high: int = 4, look: int = PLASTER) -> None:
+        """A piece of wall in the open, dressed like the houses."""
+        for x in range(x0, x1):
+            for y in range(y0, y1):
+                z0 = self.height_at(x, y)
+                for up in range(high):
+                    self._put(x, y, z0 + up, FOOT if up == 0 else EAVES if up == high - 1 and high > 2 else look)
+
+    def arch(self, x0: int, x1: int, y0: int, y1: int, clear: int = 3, thick: int = 2) -> None:
+        """Build over a street, so that nobody sees or throws far above it."""
+        for x in range(x0, x1):
+            for y in range(y0, y1):
+                if (x, y) in self.levels:
+                    z = self.levels[x, y] + clear
+                    for up in range(thick):
+                        self._put(x, y, z + up, PLANKS if up == 0 else EAVES if up == thick - 1 else PLASTER)
+
+    def plinth(self, x: float, y: float, r: float, look: int = SQUARE) -> None:
+        z = self.height_at(x, y)
+        self.disc(x, y, 0, r, z, z + 1, look)
+
+
+def saltmarket() -> Town:
+    a = Town("Saltmarket", "Two squares, and three streets to choose from. The market is in the north, the salt yard in the south, and a fountain in between where everybody meets sooner or later.",
+             base=(-47, 0, 0), other=(45, 0, 0), flag=(-41, 0, 1), points=[(15, 31, 1), (14, -31, 1)], middle=(-8, 0), path_width=36)
+    for rect in ((-46, -40, 9, 27), (-46, -17, 26, 33), (-22, -14, 31, 41), (-15, 5, 35, 41),  # the long way north
+                 (-38, -19, -3, 4), (-9, -3, 6, 25), (-9, 5, 20, 26),  # the middle, and the short way from it
+                 (-46, -40, -26, -9), (-46, -13, -33, -26), (-15, 4, -37, -30), (-20, -14, -27, -5),  # the south
+                 (-5, 1, -20, -5), (-5, 5, -24, -18),
+                 (6, 20, -3, 4), (19, 27, -16, 17), (26, 37, -3, 4), (19, 26, 16, 21), (19, 26, -20, -15),  # behind the points
+                 (40, 46, 8, 35), (26, 46, 29, 35), (40, 46, -36, -8), (25, 46, -36, -30)):
+        a.street(*rect)
+    for rect in ((-52, -37, -9, 10), (-20, 7, -7, 8), (4, 27, 20, 42), (3, 26, -42, -19), (36, 51, -9, 10)):
+        a.street(*rect, look=SQUARE)
+    a.build()
+    a.plinth(-41, 0, 2.5)
+    for x, y, _ in a.points:
+        a.plinth(x, y, 3.2)
+    # The fountain
+    a.disc(-7, 0.5, 0, 3.0, 0, 1, STONE)
+    a.disc(-7, 0.5, 0, 1.2, 1, 5, STONE)
+    a.screen(-1, 1, 3, 8)
+    a.screen(-1, 1, -7, -3)
+    a.boxes((-17, 5, 3, 2, 2), (-18, -6, 2, 2, 1), (3, 4, 2, 2, 2), (-25, 2, 2, 2, 2), (-34, -3, 2, 2, 1), (9, 2, 2, 2, 1), (16, -3, 2, 2, 1))
+    for x, y in ((-30, -3), (12, -3), (30, 0)):  # so that nobody sees from base to base
+        a.screen(x, x + 1, y, y + 4)
+    a.screen(-37, -36, -7, -3, 3)
+    a.screen(-37, -36, 4, 8, 3)
+    # The long way, and the short one
+    a.boxes((-43, 18, 2, 2, 2), (-33, 26, 2, 3, 2), (-26, 31, 2, 2, 1), (-22, 38, 3, 3, 2), (-8, 35, 2, 2, 2), (-9, 14, 2, 2, 1), (-2, 24, 2, 2, 2))
+    a.arch(-46, -40, 12, 15)
+    a.arch(1, 4, 35, 41)
+    a.arch(2, 4, 20, 26)
+    # The market: stalls round the point
+    for x, y, w, d in ((8, 24, 4, 2), (8, 37, 2, 3), (18, 36, 4, 2), (21, 25, 2, 4), (13, 25, 2, 1), (10, 30, 1, 3), (18, 31, 1, 2)):
+        a.boxes((x, y, w, d, 2))
+    a.screen(14, 18, 38, 39)
+    a.screen(23, 25, 32, 33, 3)
+    # The south
+    a.arch(-46, -13, -33, -27, 3, 3)
+    a.boxes((-44, -20, 2, 2, 2), (-35, -28, 2, 2, 1), (-26, -33, 2, 3, 2), (-18, -29, 2, 2, 2), (-8, -37, 2, 3, 2), (-19, -14, 2, 2, 2), (-5, -13, 2, 2, 1))
+    a.arch(0, 3, -37, -30)
+    a.arch(2, 4, -24, -18)
+    # The salt yard: heaps, and a shed one can look out of
+    a.disc(8, -24, 0, 1.8, 0, 2, SQUARE)
+    a.disc(20, -37, 0, 2.2, 0, 3, SQUARE)
+    a.disc(7, -38, 0, 1.6, 0, 2, SQUARE)
+    a.boxes((17, -28, 2, 3, 2), (10, -34, 2, 2, 2), (18, -33, 1, 2, 2), (11, -28, 3, 1, 1), (22, -25, 2, 2, 2))
+    a.screen(12, 16, -39, -38)
+    a.screen(11, 17, -25, -24, 3)
+    a.screen(20, 21, -35, -30, 3)
+    # Behind the points
+    a.screen(19, 23, 6, 7)
+    a.screen(23, 27, -7, -6)
+    a.boxes((22, 10, 2, 2, 2), (23, -12, 2, 2, 2), (33, -3, 2, 2, 1), (43, 20, 2, 2, 2), (34, 29, 2, 2, 2), (43, -22, 2, 2, 2), (33, -32, 2, 2, 2), (39, 4, 2, 2, 2), (39, -6, 2, 2, 2))
+    return a
+
+
+def terraces() -> Town:
+    a = Town("Terraces", "A town on a hill. One point is up on the highest terrace, the other down in the garden. The balcony between them sees a little of both, and there is a quick way up for those who do not mind being heard.",
+             base=(-47, 0, 0), other=(45, 0, 4), flag=(-41, 0, 1), points=[(14, 28, 7), (14, -29, 1)], middle=(-8, 0), path_width=36, houses=5)
+    a.street(-37, -30, -4, 4)
+    a.steps(-30, -16, -4, 4, 0, 4, "E")
+    a.steps(-12, -6, 9, 14, 4, 6, "N")
+    a.street(-12, 3, 14, 21, 6)
+    a.street(-46, -40, 9, 29)
+    a.street(-46, -20, 28, 35)
+    a.steps(-20, -3, 28, 34, 0, 6, "E")
+    a.street(-3, 3, 28, 34, 6)
+    a.street(-22, -10, 34, 42)  # below the ledge
+    a.street(-10, 3, 36, 42, 6, PLANKS)
+    a.street(-46, -40, -28, -8)
+    a.street(-46, -8, -35, -28)
+    a.street(-9, 4, -39, -31)
+    a.steps(-13, -7, -18, -9, 0, 4, "N")
+    a.street(-13, 4, -25, -18)
+    a.street(-1, 19, -3, 4, 4)
+    a.street(18, 27, -9, 12, 4)
+    a.street(26, 39, -4, 4, 4)
+    a.steps(19, 26, 11, 16, 4, 6, "N")
+    a.steps(19, 26, -18, -9, 0, 4, "N")
+    a.street(40, 46, 8, 34, 4)
+    a.steps(34, 40, 28, 34, 4, 6, "W")
+    a.street(26, 34, 28, 34, 6)
+    a.steps(40, 46, -17, -8, 0, 4, "N")
+    a.street(40, 46, -35, -17)
+    a.street(25, 46, -35, -29)
+    for x0, x1, y0, y1, z in ((-52, -36, -9, 9, 0), (-16, 0, -9, 9, 4), (2, 27, 16, 41, 6), (3, 26, -41, -18, 0), (38, 51, -8, 8, 4)):
+        a.street(x0, x1, y0, y1, z, SQUARE)
+    a.build()
+    a.plinth(-41, 0, 2.5)
+    for x, y, _ in a.points:
+        a.plinth(x, y, 3.2)
+    a.pad(-12, 38, 0, 12.0)
+    a.boxes((-19, 35, 2, 2, 2), (-6, 40, 2, 2, 2))
+    # The balcony
+    a.screen(-9, -5, 0, 1)
+    a.screen(-1, 0, 4, 8, 3)
+    a.screen(-1, 0, -8, -4, 3)
+    a.boxes((-15, 6, 2, 2, 2), (-15, -8, 2, 2, 1), (-4, -7, 2, 2, 2), (-34, 2, 2, 2, 2), (5, 2, 2, 2, 2), (13, -3, 2, 2, 1), (-4, 5, 2, 2, 1))
+    for x, y in ((9, -3), (32, 0)):  # so that nobody sees from base to base
+        a.screen(x, x + 1, y, y + 4)
+    a.arch(-30, -27, -4, 4, 4)
+    # Up to the high terrace
+    a.boxes((-43, 18, 2, 2, 2), (-33, 28, 2, 3, 2), (-26, 33, 2, 2, 1), (-9, 18, 2, 2, 2), (-2, 14, 2, 2, 1), (-2, 32, 2, 2, 1))
+    a.arch(-46, -40, 12, 15)
+    a.arch(0, 2, 28, 34, 4)
+    a.arch(0, 2, 14, 21, 4)
+    a.boxes((7, 21, 3, 2, 2), (6, 34, 2, 3, 2), (18, 33, 3, 2, 2), (20, 23, 2, 3, 2), (9, 28, 1, 3, 2), (13, 22, 2, 1, 1), (23, 37, 2, 2, 2))
+    a.screen(12, 16, 36, 37)
+    a.screen(4, 6, 26, 27, 3)
+    a.screen(20, 21, 27, 32, 3)
+    # Down in the garden: beds with a stone edge, and trees
+    a.arch(-46, -10, -35, -29, 3, 3)
+    a.boxes((-44, -18, 2, 2, 2), (-34, -30, 2, 2, 2), (-24, -35, 2, 3, 2), (-14, -30, 2, 2, 1), (-4, -39, 2, 3, 2), (-9, -24, 2, 2, 2))
+    a.arch(1, 3, -39, -31)
+    a.arch(1, 3, -25, -18)
+    for x0, x1, y0, y1 in ((6, 9, -24, -22), (6, 8, -38, -35), (18, 21, -37, -35), (19, 21, -27, -23), (9, 10, -31, -28), (18, 19, -31, -29)):
+        a.box(x0, x1, y0, y1, 0, 2, STONE)
+    a.disc(13, -22.5, 0, 1.2, 0, 5, PLANKS)
+    a.screen(12, 16, -38, -37)
+    # Behind the points
+    a.screen(18, 23, 4, 5)
+    a.screen(22, 27, -5, -4)
+    a.screen(29, 30, -35, -31)
+    a.screen(-29, -28, -32, -28, 3)
+    a.boxes((24, 6, 2, 2, 2), (18, -7, 2, 2, 2), (35, -4, 2, 2, 1), (43, 18, 2, 2, 2), (30, 28, 2, 2, 2), (43, -26, 2, 2, 2), (34, -31, 2, 2, 2), (41, 4, 2, 2, 2), (41, -6, 2, 2, 2))
+    return a
+
+
+def quayside() -> Town:
+    a = Town("Quayside", "They have drained the canal. Cross it by one of three bridges, or go along the bottom and come up where nobody looks. One point is in the boathouse, the other out on the quay.",
+             base=(-50, 0, 0), other=(46, 0, 0), flag=(-44, 0, 1), points=[(19, 29, 1), (19, -30, 1)], middle=(-9, 0), path_width=36)
+    a.street(-41, -33, -34, 35)
+    for y0, y1 in ((24, 31), (-4, 4), (-33, -26)):
+        a.street(-34, -20, y0, y1)
+    a.street(-21, -14, -37, 38)
+    a.street(-14, -4, -37, 38, -4, STONE)
+    a.street(-4, 3, -37, 38)
+    a.steps(-14, -11, 6, 15, -4, 0, "S")
+    a.steps(-14, -11, -14, -5, -4, 0, "N")
+    a.steps(-7, -4, 13, 22, -4, 0, "N")
+    a.steps(-7, -4, -21, -12, -4, 0, "S")
+    a.street(3, 16, -4, 4)
+    a.street(15, 23, -13, 13)
+    a.street(15, 21, 12, 19)
+    a.street(15, 21, -19, -12)
+    a.street(22, 38, -4, 4)
+    a.street(38, 44, 9, 35)
+    a.street(30, 44, 29, 35)
+    a.street(38, 44, -36, -9)
+    a.street(30, 44, -36, -30)
+    a.street(2, 9, 24, 31)
+    a.street(2, 9, -33, -26)
+    a.street(-56, -40, -9, 9, look=SQUARE)
+    a.street(8, 31, 18, 41, look=PLANKS)
+    a.street(8, 31, -42, -18, look=SQUARE)
+    a.street(36, 51, -9, 9, look=SQUARE)
+    a.build()
+    a.plinth(-44, 0, 2.5)
+    a.plinth(19, 29, 3.2, STONE)
+    a.plinth(19, -30, 3.2, STONE)
+    for y0, y1 in ((25, 30), (-3, 3), (-32, -27)):  # bridges
+        a.box(-14, -4, y0, y1, -1, 0, PLANKS)
+        for y in (y0, y1 - 1):
+            for x in (-14, -10, -5):
+                a.box(x, x + 1, y, y + 1, 0, 1, STONE)
+    a.portal((-37, 32, 0), (-37, -32, 0))
+    # Kiosks along the banks, so that nobody sees all the way down
+    for y in (14, -15):
+        a.screen(-21, -17, y, y + 1)
+        a.screen(-1, 3, y - 2, y - 1)
+    for y in (20, -21):
+        a.screen(-18, -14, y, y + 1)
+        a.screen(-4, 0, y + 1, y + 2)
+    a.screen(-18, -14, 7, 8, 3)
+    a.screen(-4, 0, -9, -8, 3)
+    a.boxes((-20, 34, 3, 2, 2), (-20, -36, 3, 2, 2), (-3, 34, 3, 2, 2), (-2, -36, 3, 2, 2), (-3, 5, 2, 2, 2), (-19, -7, 2, 2, 2), (0, -6, 2, 2, 1))
+    a.boxes((-12, 33, 3, 2, 2), (-9, 17, 2, 2, 2), (-10, 5, 3, 2, 1), (-9, -9, 2, 3, 2), (-12, -19, 2, 2, 2), (-9, -35, 3, 2, 2))
+    a.screen(-39, -37, 12, 13)
+    a.screen(-36, -34, 18, 19)
+    a.screen(-39, -37, -13, -12)
+    a.screen(-36, -34, -19, -18)
+    a.boxes((-29, 24, 2, 2, 2), (-23, 2, 2, 2, 2), (-29, -28, 2, 2, 2), (-36, 6, 2, 2, 1), (-36, -8, 2, 2, 1))
+    for x, y in ((-25, 27), (-26, -4), (-25, -33), (9, 0), (29, -4)):  # so that nobody sees from street to street
+        a.screen(x, x + 1, y, y + 4)
+    a.arch(-30, -27, 24, 31)
+    a.arch(-30, -27, -4, 4)
+    a.arch(-30, -27, -33, -26)
+    # The boathouse, with a roof on posts and a boat being mended
+    a.arch(4, 7, 24, 31)
+    a.arch(15, 21, 15, 18)
+    a.where(lambda x, y: 8 <= x < 31 and 18 <= y < 41 and not (15 <= x < 23 and 25 <= y < 33), 6, 7, PLANKS)
+    for x in (11, 27):
+        for y in (22, 36):
+            a.box(x, x + 1, y, y + 1, 0, 6, PLANKS)
+    a.box(10, 13, 27, 34, 0, 2, PLANKS)
+    a.box(11, 12, 34, 36, 0, 2, PLANKS)
+    a.boxes((16, 21, 3, 2, 2), (23, 33, 2, 3, 2), (24, 24, 2, 2, 2), (15, 36, 3, 2, 2), (22, 28, 1, 3, 2), (16, 33, 2, 1, 1), (28, 38, 2, 2, 2))
+    # The quay: bollards, nets and a crane
+    a.arch(4, 7, -33, -26)
+    a.arch(15, 21, -18, -15)
+    a.box(10, 12, -40, -38, 0, 9, PLANKS)
+    a.box(10, 20, -39, -38, 8, 9, PLANKS)
+    a.boxes((11, -26, 2, 3, 2), (15, -36, 3, 2, 2), (23, -28, 2, 3, 2), (22, -33, 1, 2, 2), (15, -31, 1, 3, 2), (26, -39, 3, 3, 2), (26, -22, 2, 2, 2))
+    a.screen(18, 22, -38, -37)
+    a.screen(14, 21, -24, -23, 3)
+    a.screen(25, 26, -34, -28, 3)
+    # Behind the points
+    a.screen(15, 19, 6, 7)
+    a.screen(19, 23, -7, -6)
+    a.boxes((18, 9, 2, 2, 2), (19, -10, 2, 2, 2), (33, 2, 2, 2, 1), (41, 20, 2, 2, 2), (34, 29, 2, 2, 2), (41, -22, 2, 2, 2), (34, -32, 2, 2, 2), (39, 4, 2, 2, 2), (39, -6, 2, 2, 2))
+    return a
+
+
 ARENAS = {f.__name__: f for f in (
     reactor, skyline, ziggurat, pinball, trench, warp_works, frontier, switchback, canyon, dockyard,
     crossroads, carousel, bearpit, stockyard, wormhole, longreach, homestretch, orbit, undertow, backstreets,
+    saltmarket, terraces, quayside,
 )}
 
 
@@ -1336,10 +1663,11 @@ def add_tactical_points(path: Path, count: int = NAV_NODES) -> None:
         if (nav.cell_at((n["pos"][0], n["pos"][1], math.floor(n["pos"][2])))) in nav.reachable
     ]
     # Choose them on the red side and copy them for blue, so neither side has better ones.
-    nodes = [n for n in nodes if n["pos"][0] < 0]
+    alike = not mapdata.assault
+    nodes = [n for n in nodes if n["pos"][0] < 0 or not alike]
     random.Random(1).shuffle(nodes)
-    nodes = sorted(_spread_out([n for n in nodes if "cover" in n["tags"]] or nodes, count // 2), key=lambda n: n["id"])
-    data["nav"] = {"nodes": nodes + [matching(n, bool(mapdata.capture_points)) for n in nodes]}
+    nodes = sorted(_spread_out([n for n in nodes if "cover" in n["tags"]] or nodes, count // 2 if alike else count), key=lambda n: n["id"])
+    data["nav"] = {"nodes": nodes + [matching(n, bool(mapdata.capture_points)) for n in nodes if alike]}
     path.write_text(json.dumps(data, separators=(",", ":")).replace("},{", "},\n{") + "\n")
 
 

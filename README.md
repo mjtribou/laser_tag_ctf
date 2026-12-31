@@ -66,6 +66,9 @@ Key sections in `configs/defaults.json`:
 - `colors`, `hud`, `cosmetics`: team tinting, killfeed TTL, nameplates
 - `ragdoll`, `laser_visual`: tweak knockback, beam rendering
 
+### Bot names
+Each bot gets a name at random from `configs/bot_names.json`, never one that somebody else has. Edit the list as you like. `server.bot.names` points to it; without a list, bots have numbers.
+
 ### Arenas
 Start the server with `python server.py --map skyline` to choose one. Players' games load the same arena by themselves. With several names, like `--map crossroads bearpit wormhole`, each match is on the next one, and in the next kind of light: `--theme night dawn` picks which take turns. Players' games follow along. Add `--commanders learned` to have only trained commanders lead the bots, or `--commanders Viper Comet` to pick red's and blue's.
 
@@ -106,6 +109,16 @@ Beside each flag in `wormhole` is a portal to the hall at the other end. It save
 Green rings are launch pads, and columns of light are portals: step in, and you come out of the one in the same colour. Falling off the arena counts as being tagged, and a flag that falls goes back to its stand.
 
 After a capture, the flag is away for as long as it takes to run from a base to the middle, so that the team that scored can be there when it returns. `server.flag_rest_seconds` in `configs/defaults.json` sets a fixed time instead.
+
+Three towns are for one team to attack and the other to defend, which is an experiment. Red has the only flag, right outside its base, and wins a round by holding it at point A or B for six seconds, or by tagging everyone in the blue team. Blue wins if that has not happened when time runs out, or if no attacker is left. Defenders cannot touch the flag. It stays where it is dropped, and any attacker can pick it up again. Defenders may walk to their posts during the countdown, but nobody can shoot yet. Teams keep their parts for the whole match, and the first to win four rounds has won. `server.assault` has the numbers.
+
+| Arena | Point A | Point B | In between |
+| --- | --- | --- | --- |
+| `saltmarket` | A market square, between the stalls | The salt yard | A square with a fountain |
+| `terraces` | The highest terrace, up the steps or by launch pad | The garden, at the foot of the hill | A balcony that sees a little of both |
+| `quayside` | A boathouse with a hole in its roof | An open quay | A drained canal with three bridges, and a portal between the outer streets |
+
+The halves of a town are not alike. A town has a look of its own (`looks` in `configs/defaults.json`, painted by `tools/make_town_textures.py`), and the walls around its points have a band of tiles: ochre near A, teal near B. Every commander has a way to attack and a way to defend (`game/commander/assault.py`); none of them has learned it yet.
 
 The arenas are built by `tools/make_arenas.py`. Each is a short function there; edit it, or add your own, and run `python tools/make_arenas.py`.
 

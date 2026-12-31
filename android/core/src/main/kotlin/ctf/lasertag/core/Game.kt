@@ -272,6 +272,9 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
     }
 
     // ---------- Shooting ----------
+    /** Before a round starts, some can walk already, but nobody can shoot. */
+    private val waiting get() = timeline.latest?.rounds?.phase == "ready"
+
     private fun fire(
         now: Double, dt: Double, firing: Boolean, taps: List<Aim>,
         view: Timeline.Pair, data: MutableMap<String, Any?>,
@@ -281,7 +284,7 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
         spread = predictor.velocity().let { Shooting.spreadDegrees(rules, hypot(it.x, it.y), predictor.onGround, recoil) }
         val reloading = now < reloadUntil
         if (!reloading && ammo == 0 && own != null && lastShot <= own!!.lastShot) ammo = rules.magazine
-        val shooting = (firing || taps.isNotEmpty()) && predictor.active && !reloading && ammo > 0
+        val shooting = (firing || taps.isNotEmpty()) && predictor.active && !waiting && !reloading && ammo > 0
         if (!shooting) climb *= exp(-rules.get("recoil_decay_hz", 7.5) * dt)
         data["fire"] = false
         if (!shooting) return false
@@ -351,7 +354,7 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
     /** A grenade goes further the longer it is held. It is thrown on letting go. */
     private fun holdGrenade(now: Double, data: MutableMap<String, Any?>): Boolean {
         val since = grenadeSince
-        if (!predictor.active || !hasGrenade) {
+        if (!predictor.active || waiting || !hasGrenade) {
             grenadeSince = null
             return false
         }

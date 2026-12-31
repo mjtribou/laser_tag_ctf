@@ -145,12 +145,17 @@ class BlockTextures:
         return (r, g, b, 1.0)
 
 
-def load_block_textures(cfg: Dict[str, Any]) -> Optional[BlockTextures]:
+def look_of(cfg: Dict[str, Any], name: str = "") -> Dict[str, Any]:
+    """Return what blocks look like in arenas that ask for this look, or as usual."""
+    return {**cfg.get("cube_atlas", {}), **cfg.get("looks", {}).get(name, {})}
+
+
+def load_block_textures(cfg: Dict[str, Any], look: str = "") -> Optional[BlockTextures]:
     """Load block textures, or return None so the map still draws untextured."""
     try:
         colors = cfg.get("colors", {})
         return BlockTextures(
-            cfg.get("cube_atlas", {}),
+            look_of(cfg, look),
             (colors.get("team_red", (0.85, 0.2, 0.1)), colors.get("team_blue", (0.15, 0.45, 0.95))),
         )
     except Exception as exc:

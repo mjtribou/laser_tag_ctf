@@ -15,6 +15,7 @@ class Theme(m: Map<String, Any?>) {
     val skyTop = color(sky["top"]); val skyMiddle = color(sky["middle"]); val skyHorizon = color(sky["horizon"]); val skyBelow = color(sky["below"])
     val stars = sky.int("stars")
     private val trim = m["trim"].asMap().mapValues { color(it.value) }
+    fun hasTrim(name: String) = name in trim
     fun trim(name: String) = trim[name] ?: floatArrayOf(1f, 1f, 1f)
 
     companion object {
@@ -36,7 +37,15 @@ class Look(defaults: String) {
     val gameplay = config["gameplay"].asMap()
     val team = listOf(color(colors["team_red"]), color(colors["team_blue"]))
     val neutral = color(colors["neutral_flag"])
-    val blocks = BlockPaint(config["cube_atlas"].asMap(), team)
+    private val looks = config["looks"].asMap()
+    /** All the sets of textures for blocks: models/textures/<name>_base.jpg and so on. */
+    val sheets = (listOf("") + looks.keys).map { sheet(it) }.distinct()
+
+    private fun atlas(look: String) = config["cube_atlas"].asMap() + looks[look].asMap()
+    fun blocks(look: String = "") = BlockPaint(atlas(look), team)
+    fun sheet(look: String = "") = atlas(look).text("images", "models/textures/blocks").substringAfterLast('/')
+    /** The name of the only colour for the edges of blocks, or empty if they show whose side it is. */
+    fun trim(look: String = "") = atlas(look).text("trim")
 }
 
 /** Which texture each side of a block shows. Matches render/block_textures.py. */

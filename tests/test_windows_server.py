@@ -58,7 +58,7 @@ def test_everything_it_needs_is_packed(tmp_path):
 
 
 @pytest.mark.parametrize("line, shown", [
-    ("[join] pid=11 name=Ann team=RED", "Ann joined the red team"), ("[join] pid=3 name=BotR3 team=RED", None), ("[leave] pid=11 name=Ann", "Ann left"), ("[leave] pid=3 name=BotB12", None),
+    ("[join] pid=11 name=Ann team=RED", "Ann joined the red team"), ("[join] bot pid=3 name=Sprocket team=RED", None), ("[leave] pid=11 name=Ann", "Ann left"), ("[leave] bot pid=3 name=BotB12", None),
     ("[match] on to bearpit", "Next arena: Bearpit"), ("[task:game_loop] crashed: ValueError('x')", "Something went wrong: ValueError('x')"), ("[net] 'Ann': 30 updates/s", None), ("", None),
 ])
 def test_the_window_shows_what_people_want_to_know(line, shown):

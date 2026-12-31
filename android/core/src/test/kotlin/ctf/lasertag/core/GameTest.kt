@@ -112,7 +112,7 @@ class GameTest {
     @Test fun edgesOfTheMeshAreClosed() {
         val look = Look(game.resolve("configs/defaults.json").readText())
         val arena = flat()
-        val mesh = BlockMesh(arena.blocks, look.blocks)
+        val mesh = BlockMesh(arena.blocks, look.blocks())
         assertEquals(mesh.faceCount * 6, mesh.chunks.sumOf { it.indexCount })
         assertEquals(mesh.faceCount * 4 * BlockMesh.STRIDE, mesh.vertices.limit())
         // Around every corner of every triangle, the sides must face outwards: the volume is then that of the blocks.

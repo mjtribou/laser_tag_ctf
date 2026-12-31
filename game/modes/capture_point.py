@@ -25,10 +25,11 @@ class CapturePointMode(GameMode):
     """
 
     uses_commanders = True
+    wins_ties: Optional[int] = None  # who wins a round that nobody has won
 
     def __init__(self, server, cfg: Dict[str, Any]) -> None:
         super().__init__(server, cfg)
-        rounds = server.cfg.get("server", {}).get("rounds", {})
+        rounds = self._rules()
         self.to_win = int(rounds.get("to_win", 5))
         self.hold_seconds = float(rounds.get("hold_seconds", 5.0))
         self.round_seconds = float(rounds.get("round_seconds", 100.0))
@@ -43,6 +44,9 @@ class CapturePointMode(GameMode):
         self.at: Optional[int] = None  # which capture point that is, from 0
         self.blasters_fixed = False  # for rounds that begin in the middle of things, see training.drills
         self._playing: Set[int] = set()  # teams that had anyone when the round went live
+
+    def _rules(self) -> Dict[str, Any]:
+        return self.server.cfg.get("server", {}).get("rounds", {})
 
     # ---------- Rounds ----------
     def setup(self) -> None:
@@ -93,9 +97,9 @@ class CapturePointMode(GameMode):
             carrier.captures += 1
             self._end(carrier.team, "capture")
         elif len(self._playing) == 2 and len(left) < 2:
-            self._end(next(iter(left), None), "elimination")
+            self._end(next(iter(left), self.wins_ties), "elimination")
         elif time.time() >= self.ends_at:
-            self._end(None, "time")
+            self._end(self.wins_ties, "time")
 
     def _end(self, team: Optional[int], why: str) -> None:
         self.result = {"team": team, "why": why}
@@ -128,7 +132,10 @@ class CapturePointMode(GameMode):
         return self.phase != "live" or any(f.carried_by is not None for f in self.server.gs.flags.values())
 
     # ---------- Players ----------
-    def frozen(self) -> bool:
+    def may_shoot(self) -> bool:
+        return self.phase != "ready"
+
+    def frozen(self, pid: Optional[int] = None) -> bool:
         return self.phase == "ready"
 
     def may_change_blaster(self, pid: int) -> bool:

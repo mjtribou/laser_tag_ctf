@@ -170,7 +170,7 @@ abstract class Match(protected val session: Session, val timeline: Timeline = Ti
 
     /** Returns what to write about the match itself, in the colour of [team]. */
     protected fun matchHud(now: Double, s: Snapshot, team: Int): HudState {
-        val (banner, bannerTeam) = Words.banner(s, arena.capturePoints.size)
+        val (banner, bannerTeam) = Words.banner(s, arena.capturePoints.size, if (this is Game) Words.task(arena, team) else null)
         val (timer, below, hurry) = Words.clock(s)
         return HudState(
             team = team, score = s.rounds?.wins ?: s.captures, commanders = s.commanders, timer = timer, hurry = hurry, below = below,

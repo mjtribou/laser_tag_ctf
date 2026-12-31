@@ -91,14 +91,21 @@ object Words {
         }
     }
 
-    /** Returns the lines in the middle of the screen, and the team whose colour they take. */
-    fun banner(s: Snapshot, points: Int): kotlin.Pair<List<String>, Int?> {
+    /** Says what a team has to do where one attacks and the other defends. */
+    fun task(arena: Arena, team: Int?): String? = when {
+        !arena.assault || team !in 0..1 -> null
+        team == RED -> "You attack: hold the flag at A or B"
+        else -> "You defend: keep them off A and B"
+    }
+
+    /** Returns the lines in the middle of the screen, and the team whose colour they take. [task] is shown before a round. */
+    fun banner(s: Snapshot, points: Int, task: String? = null): kotlin.Pair<List<String>, Int?> {
         if (s.matchOver) {
             val lines = listOf(if (s.winner in 0..1) "${side(s.winner!!)} TEAM WINS" else "MATCH OVER")
             return lines + listOfNotNull(s.restartIn?.let { "Next match in ${ceil(it).toInt()}" }) to s.winner
         }
         val rounds = s.rounds ?: return emptyList<String>() to null
-        if (rounds.phase == "ready") return listOf("Round ${rounds.round}", ceil(rounds.seconds).toInt().toString()) to null
+        if (rounds.phase == "ready") return listOfNotNull("Round ${rounds.round}", ceil(rounds.seconds).toInt().toString(), task) to null
         rounds.result?.let {
             val how = when (it.why) {
                 "capture" -> "Flag captured"

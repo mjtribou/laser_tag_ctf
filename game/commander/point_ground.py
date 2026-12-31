@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 from enum import IntEnum
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from game.bot_vision import open_between
 from game.constants import CAPTURE_POINT_RADIUS, PLAYER_HEIGHT, TEAM_RED
@@ -93,6 +93,8 @@ def flag_job(job: Job, end: End, stance: Stance = Stance.RUSH, by: Route = Route
 
 
 class PointGround:
+    WORDS: Mapping[str, str] = {}  # what to call places here, where that is different
+
     def __init__(self, nav: Any, mapdata: Any, cover: Iterable[Sequence[float]], name: str = "") -> None:
         self.nav, self.path, self.name = nav, nav.path, name
         self.base = tuple(float(v) for v in mapdata.red_base)

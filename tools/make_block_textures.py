@@ -14,6 +14,7 @@ import io
 import json
 import struct
 from pathlib import Path
+from typing import Sequence
 
 import numpy as np
 from PIL import Image
@@ -277,25 +278,30 @@ def original_tiles():
     return images["base"], images["normal"], images["roughness"]
 
 
-def main() -> None:
+def save_atlas(prefix: str, tiles: Sequence[Tile], first: int = 0, originals: Sequence[Image.Image] = ()) -> None:
+    """Write a sheet for each kind of map. ``tiles`` count from ``first``; the original images fill the four before that."""
     sheets = {name: Image.new("RGB", (GRID * N, GRID * N)) for name in ("base", "normal", "rough", "glow")}
 
     def put(name, tile, image):
         sheets[name].paste(image, ((tile % GRID) * N, (GRID - 1 - tile // GRID) * N))
 
-    for name, sheet in zip(("base", "normal", "rough"), original_tiles()):
+    for name, sheet in zip(("base", "normal", "rough"), originals):
         for tile in range(4):
             x, y = (tile % 2) * N, (1 - tile // 2) * N
             put(name, tile, sheet.crop((x, y, x + N, y + N)))
-    for tile, draw in enumerate(DRAWN, start=4):
-        for name, data in zip(("base", "normal", "rough", "glow"), draw().maps()):
-            put(name, tile, Image.fromarray((data * 255 + 0.5).astype(np.uint8)))
+    for number, tile in enumerate(tiles, start=first):
+        for name, data in zip(("base", "normal", "rough", "glow"), tile.maps()):
+            put(name, number, Image.fromarray((data * 255 + 0.5).astype(np.uint8)))
 
     OUT.mkdir(parents=True, exist_ok=True)
     for name, sheet in sheets.items():
-        path = OUT / f"blocks_{name}.jpg"
+        path = OUT / f"{prefix}_{name}.jpg"
         sheet.save(path, quality=92, subsampling=0)
         print(f"{path.relative_to(ROOT)}: {path.stat().st_size // 1024} KB")
+
+
+def main() -> None:
+    save_atlas("blocks", [draw() for draw in DRAWN], 4, original_tiles())
 
 
 if __name__ == "__main__":

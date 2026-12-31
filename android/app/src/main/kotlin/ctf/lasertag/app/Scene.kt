@@ -19,8 +19,10 @@ import kotlin.math.sin
 
 /** Everything about an arena that can be worked out before joining, away from the graphics thread. */
 class Scene(val arena: Arena, look: Look, val theme: Theme) {
-    val blocks = BlockMesh(arena.blocks, look.blocks)
-    val trim = Trim.build(arena, theme)
+    val blocks = BlockMesh(arena.blocks, look.blocks(arena.look))
+    val trim = Trim.build(arena, theme, look.trim(arena.look))
+    /** Which set of textures its blocks have. */
+    val sheet = look.sheet(arena.look)
     val beacons = GlowMesh()
     val rings = GlowMesh()
 

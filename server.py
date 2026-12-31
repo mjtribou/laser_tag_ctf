@@ -24,6 +24,7 @@ from game.rewind import SentUpdates
 from game.surface_nav import SurfaceNav
 from game.transform import wrap_pi, deg_to_rad, rad_to_deg, forward_vector, heading_forward_xy
 from game.blasters import BLASTERS
+from game.bot_names import BotNames
 from game.bot_ai import Lookout, SimpleBotBrain, forget_all_enemies, report_enemy
 from game.bot_coordination import SquadCoordinator
 from game.bot_grenades import Grenade
@@ -54,7 +55,7 @@ from game.ecs import (
 from game.ecs.replication import SnapshotBuilder
 from game.ecs.systems import whole
 from game.ecs.views import GameStateView, PlayerView, FlagView, TeamView
-from game.modes import CapturePointMode, GameMode, NeutralFlagGameMode
+from game.modes import AssaultMode, CapturePointMode, GameMode, NeutralFlagGameMode
 
 # --- Panda3D / Bullet (headless) ---
 from panda3d.core import Vec3, Point3, NodePath, BitMask32, LPoint3, TransformState
@@ -187,6 +188,7 @@ class LaserTagServer:
         self.clients: Dict[int, asyncio.StreamWriter] = {}
         self.inputs: Dict[int, Dict[str, Any]] = {}
         self.bot_brains: Dict[int, SimpleBotBrain] = {}
+        self.bot_names = BotNames(self.cfg.get("server", {}).get("bot", {}).get("names"))
         self.links: Dict[asyncio.StreamWriter, Link] = {}
         forget_all_enemies()
         self.squad_coordinators: Dict[int, SquadCoordinator] = {
@@ -261,7 +263,7 @@ class LaserTagServer:
         if isinstance(mode_spec, str) and mode_spec.strip():
             mode_cls = self._resolve_game_mode_class(mode_spec.strip())
         elif self.mapdata.capture_points:  # the arena decides
-            mode_cls = CapturePointMode
+            mode_cls = AssaultMode if self.mapdata.assault else CapturePointMode
         else:
             mode_cls = NeutralFlagGameMode
         return mode_cls(self, server_cfg)
@@ -539,7 +541,7 @@ class LaserTagServer:
             self.ecs.remove_entity(entity)
         player_view = self.player_views.pop(pid, None)
         if player_view is not None:
-            print(f"[leave] pid={pid} name={player_view.name}")
+            print(f"[leave] {'bot ' if player_view.is_bot else ''}pid={pid} name={player_view.name}")
 
     def _remove_spectator(self, writer: asyncio.StreamWriter) -> None:
         try:
@@ -844,8 +846,9 @@ class LaserTagServer:
             self.game_mode.hand_out_blaster(pid)
 
     def _sync_inputs_to_ecs(self):
-        now_t, frozen = now(), self.game_mode.frozen()
+        now_t, holds_fire = now(), not self.game_mode.may_shoot()
         for pid, entity in list(self.pid_to_entity.items()):
+            frozen = self.game_mode.frozen(pid)
             comp = self.ecs.get_component(entity, ECSPlayerInput)
             if comp is None:
                 comp = ECSPlayerInput()
@@ -866,8 +869,10 @@ class LaserTagServer:
             if comp.grenade_charge:
                 data["grenade"] = 0.0  # one throw, whether or not there is a grenade for it
             if frozen:
-                comp.mx = comp.mz = comp.grenade_charge = 0.0
-                comp.fire = comp.jump = False
+                comp.mx = comp.mz = 0.0
+                comp.jump = False
+            if frozen or holds_fire:
+                comp.grenade_charge, comp.fire = 0.0, False
                 comp.shots.clear()
 
     def _process_system_events(self) -> None:
@@ -1167,7 +1172,7 @@ class LaserTagServer:
         """Return what a client needs to predict its own player, or None while they cannot move."""
         entity = self.pid_to_entity.get(pid)
         comp = self.ecs.get_component(entity, ECSPlayerInput) if entity is not None else None
-        if comp is None or comp.moves is None or not self.gs.players[pid].alive or self.game_mode.frozen():
+        if comp is None or comp.moves is None or not self.gs.players[pid].alive or self.game_mode.frozen(pid):
             return None
         weapon = self.ecs.get_component(entity, Weapon)
         return {
@@ -1326,7 +1331,7 @@ class LaserTagServer:
         if not bool(bot_cfg.get("fill", True)) or not self.game_mode.bots_may_change():
             return
         per_team = int(bot_cfg.get("per_team_target", 5))
-        for team, prefix in ((TEAM_RED, "BotR"), (TEAM_BLUE, "BotB")):
+        for team in (TEAM_RED, TEAM_BLUE):
             members = [p for p in self.gs.players.values() if p.team == team]
             bots = [p for p in members if p.is_bot]
             excess = min(len(bots), len(members) - per_team)
@@ -1335,12 +1340,8 @@ class LaserTagServer:
                 bots.sort(key=lambda p: (p.alive, p.carrying_flag is not None, -p.pid))
                 for bot in bots[:excess]:
                     self.remove_player(bot.pid)
-            elif len(members) < per_team:
-                used = {p.name for p in bots}
-                names = (f"{prefix}{i}" for i in range(1, per_team + len(bots) + 1))
-                free = [name for name in names if name not in used]
-                for name in free[:per_team - len(members)]:
-                    self.add_player(name=name, is_bot=True, team=team)
+            for _ in range(per_team - len(members)):
+                self.add_player(name=self.bot_names.pick(team, {p.name for p in self.gs.players.values()}), is_bot=True, team=team)
 
     def _look_for_people(self, tnow: float) -> None:
         """Let teams know whom the people in them can see, ten times a second, as with bots."""
@@ -1607,6 +1608,8 @@ async def main_async(args, arena: Optional[str] = None, only: bool = True, theme
         cfg["server"]["join_code"] = join_code(args.code_file)
     if getattr(args, "name", None):
         cfg["server"]["name"] = args.name
+    if getattr(args, "port", None):
+        cfg["server"]["port"] = args.port
     if getattr(args, "no_discovery", False):
         cfg["server"]["lan_discovery_port"] = 0
     server = LaserTagServer(cfg)
@@ -1677,6 +1680,7 @@ def main():
     ap.add_argument("--commanders", nargs="+", metavar="NAME", help="who commands the bots: one for both teams, or red's and then blue's. A name, random, scripted, learned or none")
     ap.add_argument("--theme", nargs="+", metavar="NAME", choices=theme_names(), help="the lighting: %(choices)s. With several, each match has the next one. With several arenas and none given, all of them take turns")
     ap.add_argument("--name", help="what to call this server in lists of servers. The name of the computer if left out")
+    ap.add_argument("--port", type=int, help="where to listen, if not on the usual port. For a second server on one computer")
     ap.add_argument("--code-file", metavar="FILE", help="only let in players who give the join code that is in this file")
     ap.add_argument("--no-discovery", action="store_true", help="do not answer those who look for servers on the local network. For a server on the internet")
     args = ap.parse_args()

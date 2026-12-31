@@ -8,6 +8,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Set
 
 from game.constants import TEAM_BLUE, TEAM_RED
 
+from .assault import AssaultCommander, AssaultGround
 from .hints import Adviser
 from .orders import Ground, Order, turns
 from .point_ground import PointGround
@@ -26,12 +27,13 @@ NOBODY = ("", "none", None)  # every bot for itself
 Watcher = Callable[[Situation, Commander, Mapping[int, Order]], None]
 
 
-def make_commander(name: str, seed: Optional[float] = None, rounds: bool = False) -> Commander:
+def make_commander(name: str, seed: Optional[float] = None, rounds: bool = False, assault: bool = False) -> Commander:
     """Return a commander by name, whatever the case. "random" picks any, "scripted" and "learned" any of those.
 
-    ``rounds`` is for arenas with a capture point, which have commanders of their own.
+    ``rounds`` is for arenas with a capture point, which have commanders of their own. ``assault`` is for those
+    where one team attacks. Nobody has learned that yet, so any rules will do for "learned".
     """
-    people, files = POINT_PERSONALITIES if rounds else PERSONALITIES, learned(rounds)
+    people, files = POINT_PERSONALITIES if rounds else PERSONALITIES, {} if assault else learned(rounds)
     known = {n.lower(): p for n, p in people.items()}
     trained = {n.lower(): p for n, p in files.items()}
     key = str(name).lower()
@@ -43,7 +45,7 @@ def make_commander(name: str, seed: Optional[float] = None, rounds: bool = False
         return command(trained[key].stem, weights, about["version"], seed, warmth=about.get("warmth", 1.0), about=about.get("about", ""))
     if key not in known:
         raise ValueError(f"There is no commander '{name}'. Choose from: random, scripted, learned, none, {', '.join([*people, *files])}")
-    return (PointCommander if rounds else ScriptedCommander)(known[key], seed)
+    return (AssaultCommander if assault else PointCommander if rounds else ScriptedCommander)(known[key], seed)
 
 
 class CommanderDesk:
@@ -74,7 +76,7 @@ class CommanderDesk:
         """Pick commanders afresh. One given as an object, rather than a name, stays."""
         self.adviser.forget()
         for team, choice in self._chosen.items():
-            commander = None if choice in NOBODY else make_commander(choice, rounds=self._rounds) if isinstance(choice, str) else choice
+            commander = None if choice in NOBODY else make_commander(choice, rounds=self._rounds, assault=self._server.mapdata.assault) if isinstance(choice, str) else choice
             self.commanders[team], self.orders[team] = commander, {}
             self._next[team], self._last[team], self._news[team] = 0.0, -1e9, []
             if commander is not None:
@@ -99,7 +101,8 @@ class CommanderDesk:
             m = self._server.mapdata
             cover = [n.pos for n in (m.nav_nodes or ()) if "cover" in getattr(n, "tags", ())]
             nav = self._server.nav
-            self._ground = nav.make_once(lambda: PointGround(nav, m, cover, Path(str(self._server.cfg.get("map", {}).get("file", ""))).stem) if self._rounds else Ground(
+            kind = AssaultGround if m.assault else PointGround
+            self._ground = nav.make_once(lambda: kind(nav, m, cover, Path(str(self._server.cfg.get("map", {}).get("file", ""))).stem) if self._rounds else Ground(
                 nav, m.red_base, m.blue_base, m.neutral_flag_stand, cover))
         return self._ground
 

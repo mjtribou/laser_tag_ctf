@@ -203,17 +203,21 @@ def make_trim(
     cube: float,
     theme: Dict[str, Any],
     rings: Iterable[Tuple[Point, float, str]] = (),
+    only: str = "",
 ) -> NodePath:
-    """Attach glowing strips along block edges, and rings of (centre, radius, colour name)."""
+    """Attach glowing strips along block edges, and rings of (centre, radius, colour name).
+
+    The strips show whose side it is, unless ``only`` names a colour. If the theme does not have that, there are none.
+    """
     colors = theme["trim"]
     mesh = Mesh("trim")
     gap = 0.015  # keeps strips clear of the surface so they do not flicker
-    for (ax, ay, top), (bx, by, _), (dx, dy), side in find_top_edges(solid, cube):
+    for (ax, ay, top), (bx, by, _), (dx, dy), side in find_top_edges(solid, cube) if not only or only in colors else ():
         ox, oy = dx * gap, dy * gap
         low, high = top - 0.17, top - 0.08
         mesh.quad(
             ((ax + ox, ay + oy, low), (bx + ox, by + oy, low), (bx + ox, by + oy, high), (ax + ox, ay + oy, high)),
-            [colors[side]] * 4,
+            [colors[only or side]] * 4,
         )
     steps = 48
     for (cx, cy, cz), radius, side in rings:

@@ -94,7 +94,7 @@ class GameRenderer(
         textures.clear(); signs.clear()
         sceneShapes = null
         pictures?.stop()
-        pictures = PictureLoader(assets)
+        pictures = PictureLoader(assets, look.sheets)
         last = 0.0
     }
 
@@ -176,7 +176,7 @@ class GameRenderer(
             speaker.listening?.update(now, g)
         } else speaker.listening?.stop()
         Sounds.musicFor(g?.view?.after).let { if (it != song) { song = it; speaker.playMusic(it) } }
-        val ready = g?.view != null && textures.size == PictureLoader.COUNT
+        val ready = g?.view != null && textures.size == pictures?.count
         if (!ready) {
             glClearColor(0.04f, 0.04f, 0.11f, 1f)
             glClear(GL_COLOR_BUFFER_BIT)
@@ -351,7 +351,7 @@ class GameRenderer(
         light(blockProgram, scene, camera, eye)
         blockProgram.set("uCube", scene.scene.arena.blocks.cube.toFloat())
         for ((unit, name) in listOf("base", "normal", "glow").withIndex()) {
-            bind(unit, GL_TEXTURE_2D_ARRAY, textures["blocks.$name"]!!)
+            bind(unit, GL_TEXTURE_2D_ARRAY, textures["${scene.scene.sheet}.$name"]!!)
             blockProgram.set(listOf("uBase", "uNormal", "uGlow")[unit], unit)
         }
         glEnable(GL_CULL_FACE)
@@ -433,7 +433,7 @@ class GameRenderer(
     private fun drawFlags(g: Match, dt: Double) {
         val view = g.view!!
         val carried = view.after.flags.any { it.carriedBy != null }
-        wear(flagSkin, look.neutral)
+        wear(flagSkin, if (g.arena.assault) color(RED) else look.neutral)
         // The faint ones last, as they are see-through.
         for (f in view.after.flags.sortedBy { it.backIn > 0 || carried && it.carriedBy == null }) {
             val before = view.before.flags.firstOrNull { it.key == f.key } ?: f
