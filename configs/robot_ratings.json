@@ -1,30 +1,30 @@
 {
-  "about": "A guess, until python -m training.levels has run.",
+  "about": "Written by python -m training.levels. ratings: of levels 1 to 10, 200 more wins 76% of rounds. unsure: give or take. attackers: how much easier they have it. duels: what a difference counts for when two robots meet, as a share.",
   "ratings": [
-    600,
-    780,
-    930,
-    1060,
-    1180,
-    1300,
-    1420,
-    1530,
-    1630,
-    1700
+    631,
+    822,
+    952,
+    1113,
+    1247,
+    1259,
+    1500,
+    1650,
+    1766,
+    1892
   ],
   "unsure": [
+    113,
+    101,
+    89,
+    75,
+    61,
+    56,
     0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0
+    52,
+    58,
+    72
   ],
-  "attackers": 0,
-  "duels": 0.6,
-  "rounds": 0
+  "attackers": -41,
+  "duels": 0.509,
+  "rounds": 427
 }

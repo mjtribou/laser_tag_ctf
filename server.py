@@ -1270,6 +1270,10 @@ class LaserTagServer:
         finally:
             self.links.pop(writer, None)
 
+    def _let_in(self, hello: Dict[str, Any], name: str) -> Optional[int]:
+        """Make a player for someone at the door, and return their number, or None if they have no business here."""
+        return self.add_player(name, is_bot=False)
+
     async def _play_or_watch(self, listener: Listener, link: Link, hello: Dict[str, Any], name: str, spectator: bool) -> None:
         writer = link.writer
         addr = writer.get_extra_info("peername")
@@ -1294,7 +1298,11 @@ class LaserTagServer:
                     pass
             return
 
-        pid = self.add_player(name, is_bot=False)
+        pid = self._let_in(hello, name)
+        if pid is None:
+            link.write(json.dumps({"type": "refused", "why": "code"}))
+            writer.close()
+            return
         self.clients[pid] = writer
         try:
             self.ecs.get_component(self.pid_to_entity[pid], PlayerInfo).hat = clean_choice(hello.get("hat"))

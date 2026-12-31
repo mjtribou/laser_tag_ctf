@@ -110,25 +110,29 @@ def test_codes():
 
 def test_accounts(tmp_path):
     path = str(tmp_path / "players.db")
-    known = acc.digest(acc.read_code(acc.new_code()))
+    secret = acc.read_code(acc.new_code())
+    who, known = acc.label(secret), acc.digest(secret)
     book = acc.Accounts(path)
     name = acc.draw_name(random.Random(1))
-    me = book.open(known, name, young=True)
+    me = book.open(who, known, name, young=True)
     assert me.name == name and me.young and me.new and me.skill == fresh(True)
-    assert book.open(known, "Other Name").number == me.number  # the same one again
-    assert book.check(known, "q1", acc.answer(known, "q1")) == me
-    assert book.check(known, "q2", acc.answer(known, "q1")) is None and book.check(known, "q1", None) is None
-    assert book.check("0" * 64, "q1", acc.answer("0" * 64, "q1")) is None
+    assert book.set_young(me, False).skill == fresh() and book.set_young(me, True) == me
+    assert book.open(who, known, "Other Name").number == me.number  # the same one again
+    with pytest.raises(ValueError):
+        book.open(who, "0" * 64, name)  # knowing whose it is does not open it
+    assert book.check(who, "q1", acc.answer(known, "q1")) == me
+    assert book.check(who, "q2", acc.answer(known, "q1")) is None and book.check(who, "q1", None) is None and book.check(who, "q1", acc.answer("0" * 64, "q1")) is None
+    assert book.check("0" * 32, "q1", acc.answer("0" * 64, "q1")) is None and book.check(None, "q1", "") is None
     for i in range(acc.KEEPS + 20):
         me = book.played(me, Skill(900 + i, 80), i % 3 == 0)
     book.close()
-    again = acc.Accounts(path).find(known)
-    assert again == me and again.rounds == acc.KEEPS + 20 and again.best >= 1
     book = acc.Accounts(path)
+    again = book.find(who)
+    assert again == me and again.rounds == acc.KEEPS + 20 and again.best >= 1
     assert len(book.history(me)) <= acc.KEEPS
     assert set(me.shown()) == {"name", "young", "rounds", "won", "league", "number", "stars", "of", "progress"}  # and not the rating
     book.forget(me)
-    assert book.find(known) is None and book.history(me) == []
+    assert book.find(who) is None and book.history(me) == []
 
 
 def test_names_are_only_made_of_words_from_the_list(tmp_path):
@@ -137,9 +141,9 @@ def test_names_are_only_made_of_words_from_the_list(tmp_path):
     assert all(acc.fitting(acc.draw_name()) for _ in range(50))
     assert not any(map(acc.fitting, ("Peter Pan", "", None, 5, "Brave", "Brave Badger Fox", "brave badger")))
     book = acc.Accounts(str(tmp_path / "p.db"))
-    assert acc.fitting(book.open("a" * 64, "Something rude").name)
+    assert acc.fitting(book.open("b" * 32, "a" * 64, "Something rude").name)
     with pytest.raises(ValueError):
-        book.open("not a digest", "Brave Badger")
+        book.open("b" * 32, "not a digest", "Brave Badger")
 
 
 def test_level_ratings_can_be_found_from_results():

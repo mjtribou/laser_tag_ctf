@@ -50,7 +50,17 @@ def read_code(code: str) -> Optional[bytes]:
 
 
 def digest(secret: bytes) -> str:
+    """Return what the server keeps to check answers with. It is told once, when an account is made."""
     return hashlib.sha256(b"laser tag ladder" + secret).hexdigest()
+
+
+def label(secret: bytes) -> str:
+    """Return what a device says to tell whose account it means. Knowing it is of no use to anyone else."""
+    return hashlib.sha256(b"laser tag player" + secret).hexdigest()[:32]
+
+
+def _is_hex(text: Any, length: int) -> bool:
+    return isinstance(text, str) and len(text) == length and all(c in "0123456789abcdef" for c in text)
 
 
 def answer(known: str, question: str) -> str:
@@ -103,7 +113,7 @@ class Accounts:
         self._db = sqlite3.connect(path)
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.executescript("""
-            CREATE TABLE IF NOT EXISTS players (number INTEGER PRIMARY KEY, digest TEXT UNIQUE NOT NULL, name TEXT NOT NULL, young INTEGER NOT NULL,
+            CREATE TABLE IF NOT EXISTS players (number INTEGER PRIMARY KEY, label TEXT UNIQUE NOT NULL, digest TEXT NOT NULL, name TEXT NOT NULL, young INTEGER NOT NULL,
                 rating REAL NOT NULL, unsure REAL NOT NULL, best INTEGER NOT NULL, rounds INTEGER NOT NULL, won INTEGER NOT NULL, lost INTEGER NOT NULL, seen REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS rounds (player INTEGER NOT NULL, at REAL NOT NULL, about TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS rounds_by_player ON rounds (player, at);
@@ -112,28 +122,43 @@ class Accounts:
     def close(self) -> None:
         self._db.close()
 
-    def open(self, known: str, name: str, young: bool = False) -> Account:
-        """Make an account for a new digest, or return the one there is."""
-        if len(known) != 64 or any(c not in "0123456789abcdef" for c in known):
-            raise ValueError("This is not a digest")
-        there = self.find(known)
+    def open(self, who: str, known: str, name: str, young: bool = False) -> Account:
+        """Make an account for a new label and digest. If there is one with that label, only its own digest will do."""
+        if not _is_hex(who, 32) or not _is_hex(known, 64):
+            raise ValueError("This is not a label and a digest")
+        there = self.find(who)
         if there is not None:
-            return there
+            if hmac.compare_digest(self._digest(who), known):
+                return there
+            raise ValueError("Someone else has this label")
         start = fresh(young)
         with self._db:
-            self._db.execute("INSERT INTO players (digest, name, young, rating, unsure, best, rounds, won, lost, seen) VALUES (?, ?, ?, ?, ?, 0, 0, 0, 0, ?)",
-                             (known, name if fitting(name) else draw_name(), int(young), start.rating, start.unsure, time.time()))
-        return self.find(known)
+            self._db.execute("INSERT INTO players (label, digest, name, young, rating, unsure, best, rounds, won, lost, seen) VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?)",
+                             (who, known, name if fitting(name) else draw_name(), int(young), start.rating, start.unsure, time.time()))
+        return self.find(who)
 
-    def find(self, known: str) -> Optional[Account]:
-        row = self._db.execute("SELECT number, name, young, rating, unsure, best, rounds, won, lost FROM players WHERE digest = ?", (known,)).fetchone()
+    def _digest(self, who: str) -> str:
+        row = self._db.execute("SELECT digest FROM players WHERE label = ?", (who,)).fetchone()
+        return row[0] if row else ""
+
+    def find(self, who: Any) -> Optional[Account]:
+        if not _is_hex(who, 32):
+            return None
+        row = self._db.execute("SELECT number, name, young, rating, unsure, best, rounds, won, lost FROM players WHERE label = ?", (who,)).fetchone()
         return None if row is None else Account(row[0], row[1], bool(row[2]), Skill(row[3], row[4]), *row[5:])
 
-    def check(self, known: str, question: str, given: Any) -> Optional[Account]:
+    def check(self, who: str, question: str, given: Any) -> Optional[Account]:
         """Return whose account it is, if the answer to the question is right."""
-        account = self.find(known)
-        right = answer(known, question) if account is not None else ""
+        account = self.find(who)
+        right = answer(self._digest(who), question) if account is not None else ""
         return account if account is not None and isinstance(given, str) and hmac.compare_digest(right.encode(), given.encode()) else None
+
+    def set_young(self, account: Account, young: bool) -> Account:
+        """Young players get easier matches. Whoever has not played yet also starts lower."""
+        skill = account.skill if account.rounds else fresh(young)
+        with self._db:
+            self._db.execute("UPDATE players SET young = ?, rating = ?, unsure = ? WHERE number = ?", (int(young), skill.rating, skill.unsure, account.number))
+        return replace(account, young=young, skill=skill)
 
     def rename(self, account: Account, name: str) -> Account:
         if not fitting(name):
