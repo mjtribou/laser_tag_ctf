@@ -1302,7 +1302,11 @@ Rect = Tuple[int, int, int, int]
 
 
 class Town(Arena):
-    """Streets cut out of houses. The attackers come from the west (red), and the flag is outside their base."""
+    """Streets cut out of houses. The attackers come from the west (red), and the flag is outside their base.
+
+    Point A is the one that defenders reach sooner, and it is in the north. A town that was drawn the other
+    way round is turned over with ``turn_over`` at the end.
+    """
 
     doubled, look = False, "town"
 
@@ -1316,6 +1320,16 @@ class Town(Arena):
 
     def other_base(self) -> List[float]:
         return list(self.other)
+
+    def turn_over(self) -> "Town":
+        """Swap north and south of all there is."""
+        over = lambda p: (p[0], -p[1], *p[2:])
+        self.cells = {(x, -1 - y, z): look for (x, y, z), look in self.cells.items()}
+        self.base, self.other, self.flag = over(self.base), over(self.other), over(self.flag)
+        self.flags, self.points, self.path = ([over(p) for p in places] for places in (self.flags, self.points, self.path))
+        self.pads = [{**pad, "pos": list(over(pad["pos"]))} for pad in self.pads]
+        self.portals = [{end: list(over(at)) for end, at in portal.items()} for portal in self.portals]
+        return self
 
     def street(self, x0: int, x1: int, y0: int, y1: int, z: int = 0, look: int = STREET) -> None:
         for x in range(x0, x1):
@@ -1457,7 +1471,7 @@ def saltmarket() -> Town:
 
 def terraces() -> Town:
     a = Town("Terraces", "A town on a hill. One point is up on the highest terrace, the other down in the garden. The balcony between them sees a little of both, and there is a quick way up for those who do not mind being heard.",
-             base=(-47, 0, 0), other=(54, -10, 4), flag=(-41, 0, 1), points=[(14, 28, 7), (14, -29, 1)], middle=(-8, 0), path_width=36, houses=5)
+             base=(-47, 0, 0), other=(54, -9, 4), flag=(-41, 0, 1), points=[(16, -29, 1), (11, 28, 7)], middle=(-8, 0), path_width=36, houses=5)
     a.street(-37, -30, -4, 4)
     a.steps(-30, -16, -4, 4, 0, 4, "E")
     a.steps(-12, -6, 9, 14, 4, 6, "N")
@@ -1484,7 +1498,7 @@ def terraces() -> Town:
     a.steps(40, 46, -17, -8, 0, 4, "N")
     a.street(40, 46, -35, -17)
     a.street(25, 46, -35, -29)
-    for x0, x1, y0, y1, z in ((-52, -36, -9, 9, 0), (-16, 0, -9, 9, 4), (2, 27, 16, 41, 6), (3, 26, -41, -18, 0), (38, 49, -8, 8, 4), (48, 60, -18, -2, 4)):
+    for x0, x1, y0, y1, z in ((-52, -36, -9, 9, 0), (-16, 0, -9, 9, 4), (2, 27, 16, 41, 6), (3, 26, -41, -18, 0), (38, 49, -8, 8, 4), (48, 60, -17, -1, 4)):
         a.street(x0, x1, y0, y1, z, SQUARE)
     a.build()
     a.plinth(-41, 0, 2.5)
@@ -1505,7 +1519,7 @@ def terraces() -> Town:
     a.arch(-46, -40, 12, 15)
     a.arch(0, 2, 28, 34, 4)
     a.arch(0, 2, 14, 21, 4)
-    a.boxes((7, 21, 3, 2, 2), (6, 34, 2, 3, 2), (18, 33, 3, 2, 2), (20, 23, 2, 3, 2), (9, 28, 1, 3, 2), (13, 22, 2, 1, 1), (23, 37, 2, 2, 2))
+    a.boxes((7, 21, 3, 2, 2), (6, 34, 2, 3, 2), (18, 33, 3, 2, 2), (20, 23, 2, 3, 2), (6, 28, 1, 3, 2), (13, 22, 2, 1, 1), (23, 37, 2, 2, 2))
     a.screen(12, 16, 36, 37)
     a.screen(4, 6, 26, 27, 3)
     a.screen(20, 21, 27, 32, 3)
@@ -1514,7 +1528,7 @@ def terraces() -> Town:
     a.boxes((-44, -18, 2, 2, 2), (-34, -30, 2, 2, 2), (-24, -35, 2, 3, 2), (-14, -30, 2, 2, 1), (-4, -39, 2, 3, 2), (-9, -24, 2, 2, 2))
     a.arch(1, 3, -39, -31)
     a.arch(1, 3, -25, -18)
-    for x0, x1, y0, y1 in ((6, 9, -24, -22), (6, 8, -38, -35), (18, 21, -37, -35), (19, 21, -27, -23), (9, 10, -31, -28), (18, 19, -31, -29)):
+    for x0, x1, y0, y1 in ((6, 9, -24, -22), (6, 8, -38, -35), (18, 21, -37, -35), (19, 21, -27, -23), (9, 10, -31, -28), (20, 21, -31, -29)):
         a.box(x0, x1, y0, y1, 0, 2, STONE)
     a.disc(13, -22.5, 0, 1.2, 0, 5, PLANKS)
     a.screen(12, 16, -38, -37)
@@ -1524,12 +1538,12 @@ def terraces() -> Town:
     a.screen(29, 30, -35, -31)
     a.screen(-29, -28, -32, -28, 3)
     a.boxes((24, 6, 2, 2, 2), (18, -7, 2, 2, 2), (35, -4, 2, 2, 1), (43, 18, 2, 2, 2), (30, 28, 2, 2, 2), (43, -26, 2, 2, 2), (34, -31, 2, 2, 2), (41, 4, 2, 2, 2), (41, -6, 2, 2, 2))
-    return a
+    return a.turn_over()
 
 
 def quayside() -> Town:
     a = Town("Quayside", "They have drained the canal. Cross it by one of three bridges, or go along the bottom and come up where nobody looks. One point is in the boathouse, the other out on the quay.",
-             base=(-50, 0, 0), other=(54, -10, 0), flag=(-44, 0, 1), points=[(19, 29, 1), (19, -30, 1)], middle=(-9, 0), path_width=36)
+             base=(-50, 0, 0), other=(54, -10, 0), flag=(-44, 0, 1), points=[(19, -30, 1), (19, 29, 1)], middle=(-9, 0), path_width=36)
     a.street(-41, -33, -34, 35)
     for y0, y1 in ((24, 31), (-4, 4), (-33, -26)):
         a.street(-34, -20, y0, y1)
@@ -1610,7 +1624,7 @@ def quayside() -> Town:
     a.screen(15, 19, 6, 7)
     a.screen(19, 23, -7, -6)
     a.boxes((18, 9, 2, 2, 2), (19, -10, 2, 2, 2), (33, 2, 2, 2, 1), (41, 20, 2, 2, 2), (34, 29, 2, 2, 2), (41, -22, 2, 2, 2), (34, -32, 2, 2, 2), (39, 4, 2, 2, 2), (39, -6, 2, 2, 2))
-    return a
+    return a.turn_over()
 
 
 ARENAS = {f.__name__: f for f in (

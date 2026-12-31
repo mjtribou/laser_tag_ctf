@@ -149,9 +149,10 @@ def test_a_town_gives_both_teams_a_chance(make_server, town):
     assert seconds(m.red_base, flag) < 2.0, "the flag is right outside the attackers' base"
     ways = [seconds(flag, p) for p in points]
     assert 8.0 < min(ways) and max(ways) < 1.25 * min(ways) < 18.0, "either point is worth it"
-    # Defenders get there first, but cannot be at both, and one is a little further away for them than the other.
+    assert points[0][1] > 0.0 > points[1][1], "A is in the north"
+    # Defenders get there first, but cannot be at both. A is a little closer to them than B.
     lead = [seconds(m.red_base, flag) + way - seconds(m.blue_base, point) for way, point in zip(ways, points)]
-    assert 1.5 < min(lead) and max(lead) < 5.5 and 0.5 < abs(lead[0] - lead[1]) < 1.5
+    assert 1.5 < min(lead) and max(lead) < 5.5 and 0.5 < lead[0] - lead[1] < 2.0 and seconds(m.blue_base, points[0]) < seconds(m.blue_base, points[1])
     assert seconds(*points) > 7.0
     eyes = [nav.point(c) for c in nav.reachable]
     ours, theirs = ([(x, y, z + 1.5) for x, y, z in eyes if math.dist((x, y), base[:2]) < 6.0][::3] for base in (m.red_base, m.blue_base))
