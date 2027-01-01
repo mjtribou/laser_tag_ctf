@@ -16,6 +16,9 @@ from panda3d.core import KeyboardButton, MouseButton, PNMImage, Point3, getModel
 
 loadPrcFileData("", "win-size 640 360\naudio-library-name null\nsync-video false")
 getModelPath().prependDirectory(str(ROOT))
+import menu.memory
+
+menu.memory.STATE_FILE = os.path.join(os.path.dirname(sys.argv[2]), "state.json")  # what whoever runs this has chosen stays
 import client
 
 port, config = int(sys.argv[1]), sys.argv[2]
@@ -121,13 +124,32 @@ out["tracers_cleared"] = run_until(lambda: not app.tracers.shots, 3)
 keyboard.buttonDown(KeyboardButton.tab())
 run_until(lambda: app.scoreboard.nodes, 3)
 out["scoreboard"] = [n.getText() for n in app.scoreboard.nodes]
-client.keep_in_state = lambda *what: None  # what whoever runs this has chosen stays
 app.on_key("r", True)
 run_until(lambda: False, 0.2)
 out["scoreboard_switched"] = [n.getText() for n in app.scoreboard.nodes]
 keyboard.buttonUp(KeyboardButton.tab())
 run_until(lambda: not app.scoreboard.nodes, 3)
 out["scoreboard_hides"] = not app.scoreboard.nodes
+
+# The menu during a match: it takes the mouse and the keys, and what is set there counts at once.
+app.let_change(menu.memory.Choices(app.settings))
+app.pause()
+run_until(lambda: False, 0.5)
+app.on_key("w", True)
+keyboard.buttonDown(MouseButton.one())
+before = me()
+run_until(lambda: False, 1.0)
+out["still_in_menu"] = not app.keys and (before["x"], before["y"]) == (me()["x"], me()["y"]) and me()["shots"] == before["shots"]
+keyboard.buttonUp(MouseButton.one())
+app.choices.set("controls.fov", 100)
+app.choices.set("controls.invert_y", True)
+around = app.mini_map.around
+app.choices.watchers[-1]("mini_map.around", not around)
+out["set_at_once"] = abs(app.camLens.getFov()[0] - 100) < 0.1 and app._invert_y and app.mini_map.around != around
+if len(sys.argv) > 3:
+    app.win.saveScreenshot(sys.argv[3])
+app.pause()
+out["menu_closed"] = app.paused is None and app.mouse_locked and menu.memory.recall("settings") == {"controls.fov": 100, "controls.invert_y": True}
 
 app.taskMgr.remove("update")
 out["chunks"] = app.chunk_manager.total_chunks

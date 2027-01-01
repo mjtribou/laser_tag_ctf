@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
-from typing import Dict, List, Optional
+import socket
+from typing import Any, Dict, List, Optional
+
+from common.net import lan_discovery_broadcast
 
 
 KNOWN_SERVERS_FILE = os.path.join("configs", "known_servers.json")
@@ -86,3 +90,93 @@ def _safe_int(value: object) -> int:
         return int(value or 0)
     except Exception:
         return 0
+
+
+def ask_server(host: str, port: int, timeout: float = 3.0) -> Dict[str, Any]:
+    """Return what a server says about itself, which is nothing if it does not answer."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout) as conn:
+            conn.sendall(b'{"type": "info"}\n')
+            about = json.loads(conn.makefile("rb").readline() or b"{}")
+    except (OSError, ValueError) as exc:
+        print(f"[net] the server does not answer: {exc}")
+        return {}
+    return about if isinstance(about, dict) else {}
+
+
+async def gather_servers(known: List[Dict[str, Any]], default_port: int, discovery_port: int, timeout: float) -> List[Dict[str, Any]]:
+    """Return the servers on the local network and those the player has saved, with what each says about itself."""
+    results: Dict[str, Dict[str, Any]] = {}
+    saved_lookup: Dict[str, Dict[str, Any]] = {}
+    for item in known:
+        host = item.get("host")
+        if not host:
+            continue
+        port = int(item.get("port", 0) or 0)
+        key = f"{host}:{port if port else default_port}"
+        saved_lookup[key] = item
+
+    try:
+        discovered = await lan_discovery_broadcast(discovery_port, timeout=timeout)
+    except Exception:
+        discovered = []
+
+    remaining_saved = dict(saved_lookup)
+    for entry in discovered:
+        host = entry.get("addr")
+        port = int(entry.get("tcp_port", default_port))
+        key = f"{host}:{port}"
+        stats = entry.get("stats", {}) or {}
+        saved = remaining_saved.pop(key, None)
+        name = entry.get("name") or stats.get("name") or host or "Server"
+        data = {
+            "key": key,
+            "name": name,
+            "host": host,
+            "port": port,
+            "discovery_port": int(entry.get("discovery_port", discovery_port)),
+            "info": stats,
+            "online": True,
+            "manual": bool(saved),
+            "source": "lan" if not saved else "saved+lan",
+        }
+        if saved:
+            data["saved_host"] = saved.get("host")
+            data["saved_port"] = int(saved.get("port", 0) or default_port)
+            label = saved.get("label")
+            if label:
+                data["name"] = label
+        results[key] = data
+
+    # The saved ones may be on the internet, where servers only answer those who connect.
+    answers = await asyncio.gather(*(
+        asyncio.to_thread(ask_server, saved["host"], int(key.rpartition(":")[2]), timeout) for key, saved in remaining_saved.items()
+    ))
+    for (key, saved), about in zip(remaining_saved.items(), answers):
+        port = int(key.rpartition(":")[2])
+        online = about.get("type") == "info"
+        stats = about.get("stats") if isinstance(about.get("stats"), dict) else {}
+        if stats.get("id"):  # the same one may be near, and have answered under another address
+            results = {k: entry for k, entry in results.items() if entry["info"].get("id") != stats["id"]}
+        results[key] = {
+            "key": key,
+            "name": saved.get("label") or str(about.get("name") or saved["host"]),
+            "host": saved["host"],
+            "port": port,
+            "discovery_port": int(saved.get("discovery_port", 0) or discovery_port),
+            "info": stats,
+            "online": online,
+            "manual": True,
+            "source": "manual" if online else "manual_offline",
+            "saved_host": saved["host"],
+            "saved_port": port,
+        }
+
+    def sort_key(item: Dict[str, Any]):
+        return (
+            0 if item.get("online") else 1,
+            0 if item.get("manual") else 1,
+            str(item.get("name", "")).lower(),
+        )
+
+    return sorted(results.values(), key=sort_key)

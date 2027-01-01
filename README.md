@@ -33,19 +33,25 @@ python server.py --config configs/defaults.json
 
 ### Run a client
 ```bash
-python client.py --name "Player"
+python client.py
 ```
-To join a specific host:
+opens the menu: play or watch on a server, play on the [ladder](#ladder), add servers, and settings for the mouse, the view, sound and the screen. `Esc` opens it during a match.
+To join a specific host at once:
 ```bash
 python client.py --host 192.168.1.50 --port 50007 --name "Player"
 ```
 To play on an Android phone, build the app in [`android/`](android/README.md).
 
-Spectator mode (free-fly camera, no gameplay interaction) is available for development:
+`--spectator` watches with a camera that flies freely, and `--ladder [HOST[:PORT]]` goes straight to the ladder.
+
+If the game runs slowly, turn off shadows in the settings. What you set is kept in `configs/client_state.json`, together with the last server and the code of your account on the ladder, and goes on top of `configs/client_settings.json`, which has more to set.
+
+### Ladder
+Matches against robots that are about as good as you are, alone or with up to three friends on your side. You rise through leagues and never drop out of one.
 ```bash
-python client.py --spectator
+python -m game.ladder.lobby --players players.db
 ```
-Additional preferences (FOV, HUD scale, audio, keybinds, etc.) can be set in `configs/client_settings.json`. If the game runs slowly, set `video.shadows` to `false` there. The client will remember the last server in `configs/client_state.json`.
+opens one on port 50008, with a port after it for each match. Players come in from the menu or the Android app, without a password or an e-mail address: the account belongs to a code that stays on their device. They can type it in on another one to go on as the same player.
 
 ## Controls (default)
 - `1`, `2`, `3` choose a blaster for the next round
@@ -55,7 +61,7 @@ Additional preferences (FOV, HUD scale, audio, keybinds, etc.) can be set in `co
 - `Mouse` to aim, `LMB` fire, hold for continuous shots
 - `Tab` shows the scores, `R` adds to them how strong each player and robot is (MMR) or leaves that out, `M` turns the sound off and on
 
-Mouse sensitivity, invert-Y, and similar controls tweaks live under `controls` in the config.
+- `Esc` opens the menu: settings, or leave the match
 
 ## Configuration Overview
 Key sections in `configs/defaults.json`:

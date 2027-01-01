@@ -3,7 +3,7 @@ import random
 
 import pytest
 
-from game.ladder import accounts as acc
+from game.ladder import accounts as acc, secret as sec
 from game.ladder.choice import choose, near, wanted
 from game.ladder.leagues import LEAGUES, STARS, floors, standing
 from game.ladder.levels import chance, levels, rating_of
@@ -112,18 +112,18 @@ def test_leagues_only_go_up():
 
 
 def test_codes():
-    code = acc.new_code()
-    secret = acc.read_code(code)
-    assert len(code) == 19 and len(secret) == acc.BYTES and acc.write_code(secret) == code
-    assert acc.read_code(code.lower().replace("-", " ")) == secret
-    assert acc.read_code("") is None and acc.read_code(code[:-1]) is None and acc.read_code(code[:-1] + "*") is None
-    assert len({acc.new_code() for _ in range(100)}) == 100
+    code = sec.new_code()
+    secret = sec.read_code(code)
+    assert len(code) == 19 and len(secret) == sec.BYTES and sec.write_code(secret) == code
+    assert sec.read_code(code.lower().replace("-", " ")) == secret
+    assert sec.read_code("") is None and sec.read_code(code[:-1]) is None and sec.read_code(code[:-1] + "*") is None
+    assert len({sec.new_code() for _ in range(100)}) == 100
 
 
 def test_accounts(tmp_path):
     path = str(tmp_path / "players.db")
-    secret = acc.read_code(acc.new_code())
-    who, known = acc.label(secret), acc.digest(secret)
+    secret = sec.read_code(sec.new_code())
+    who, known = sec.label(secret), sec.digest(secret)
     book = acc.Accounts(path)
     name = acc.draw_name(random.Random(1))
     me = book.open(who, known, name, young=True)
@@ -132,9 +132,9 @@ def test_accounts(tmp_path):
     assert book.open(who, known, "Other Name").number == me.number  # the same one again
     with pytest.raises(ValueError):
         book.open(who, "0" * 64, name)  # knowing whose it is does not open it
-    assert book.check(who, "q1", acc.answer(known, "q1")) == me
-    assert book.check(who, "q2", acc.answer(known, "q1")) is None and book.check(who, "q1", None) is None and book.check(who, "q1", acc.answer("0" * 64, "q1")) is None
-    assert book.check("0" * 32, "q1", acc.answer("0" * 64, "q1")) is None and book.check(None, "q1", "") is None
+    assert book.check(who, "q1", sec.answer(known, "q1")) == me
+    assert book.check(who, "q2", sec.answer(known, "q1")) is None and book.check(who, "q1", None) is None and book.check(who, "q1", sec.answer("0" * 64, "q1")) is None
+    assert book.check("0" * 32, "q1", sec.answer("0" * 64, "q1")) is None and book.check(None, "q1", "") is None
     for i in range(acc.KEEPS + 20):
         me = book.played(me, Skill(900 + i, 80), i % 3 == 0)
     book.close()

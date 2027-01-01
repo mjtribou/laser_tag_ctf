@@ -84,6 +84,7 @@ def test_client_connects_plays_and_draws_the_world(tmp_path):
     assert "Smoke" in seen["scoreboard"]
     assert ("MMR" in seen["scoreboard"]) != ("MMR" in seen["scoreboard_switched"])
     assert seen["scoreboard_hides"]
+    assert seen["still_in_menu"] and seen["set_at_once"] and seen["menu_closed"]
 
     assert seen["chunks"] == 30
     red, blue = _mean(seen["red_floor"]), _mean(seen["blue_floor"])

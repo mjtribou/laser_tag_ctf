@@ -5,7 +5,7 @@ import socket
 
 import pytest
 
-from game.ladder import accounts as acc
+from game.ladder import accounts as acc, secret as sec
 from game.ladder.host import LadderMatch
 from game.ladder.levels import levels
 from game.ladder.lobby import Lobby
@@ -25,7 +25,7 @@ def free_ports(n):
 
 class Device:
     def __init__(self, port, code=None):
-        self.port, self.secret = port, acc.read_code(code or acc.new_code())
+        self.port, self.secret = port, sec.read_code(code or sec.new_code())
 
     async def say(self, **message):
         self.writer.write((json.dumps(message) + "\n").encode())
@@ -42,13 +42,13 @@ class Device:
 
     async def come_in(self, name="Brave Badger", young=False, lie=False):
         self.reader, self.writer = await asyncio.open_connection("127.0.0.1", self.port, limit=2**20)
-        await self.say(type="ladder", who=acc.label(self.secret))
+        await self.say(type="ladder", who=sec.label(self.secret))
         asked = await self.hear("question")
         if asked["known"]:
-            await self.say(type="answer", answer=acc.answer(acc.digest(b"x" if lie else self.secret), asked["question"]))
+            await self.say(type="answer", answer=sec.answer(sec.digest(b"x" if lie else self.secret), asked["question"]))
         else:
             assert asked["names"]["first"]
-            await self.say(type="new", digest=acc.digest(self.secret), name=name, young=young)
+            await self.say(type="new", digest=sec.digest(self.secret), name=name, young=young)
         return await self.hear("home", "sorry")
 
     async def play(self, go):
@@ -92,7 +92,7 @@ def test_a_player_comes_back_and_nobody_else_gets_in(tmp_path):
         assert (await me.hear("home"))["you"]["name"] == "Brave Badger"
         await me.say(type="rename", name="Clever Otter")
         assert (await me.hear("home"))["you"]["name"] == "Clever Otter"
-        again = Device(port, acc.write_code(me.secret))
+        again = Device(port, sec.write_code(me.secret))
         assert (await again.come_in())["you"]["name"] == "Clever Otter"
         assert (await me.hear("gone"))["type"] == "gone"  # one device at a time
         assert (await again.come_in(lie=True)) == {"type": "sorry", "why": "account"}
@@ -100,7 +100,7 @@ def test_a_player_comes_back_and_nobody_else_gets_in(tmp_path):
         await again.come_in()
         await again.say(type="forget")
         await again.hear("forgotten")
-        assert lobby.accounts.find(acc.label(again.secret)) is None
+        assert lobby.accounts.find(sec.label(again.secret)) is None
 
     with_lobby(tmp_path, story)
 
@@ -109,7 +109,7 @@ def test_a_match_changes_what_is_known_about_a_player(tmp_path):
     async def story(lobby, port):
         me = Device(port)
         await me.come_in()
-        before = lobby.accounts.find(acc.label(me.secret))
+        before = lobby.accounts.find(sec.label(me.secret))
         await me.say(type="play")
         assert (await me.hear("wait", "sorry"))["type"] == "wait"
         go = await me.hear("go", "sorry", patience=60.0)
@@ -126,7 +126,7 @@ def test_a_match_changes_what_is_known_about_a_player(tmp_path):
         mine = next(p for p in last["players"] if p["pid"] == welcome["pid"])
         assert mine["name"] == "Brave Badger" and len(last["players"]) == 10 and all(p["rating"] for p in last["players"])
         home = await me.hear("home", patience=20.0)
-        now = lobby.accounts.find(acc.label(me.secret))
+        now = lobby.accounts.find(sec.label(me.secret))
         assert now.rounds >= 1 and now.skill != before.skill and home["last"]["won"] + home["last"]["lost"] == now.rounds == home["you"]["rounds"]
         assert mine["rating"] == home["last"]["after"]["rating"] != home["last"]["before"]["rating"]  # the scores keep up with every round
         assert len(lobby.accounts.history(now)) == now.rounds and not lobby.playing
@@ -156,7 +156,7 @@ def test_friends_play_together(tmp_path):
         assert a["team"] == b["team"] and len(last["players"]) == 10
         assert (await parent.hear("home", patience=20.0))["last"] is not None
         for d, n in ((parent, "Wise Owl"), (child, "Tiny Yeti")):
-            assert lobby.accounts.find(acc.label(d.secret)).rounds >= 1
+            assert lobby.accounts.find(sec.label(d.secret)).rounds >= 1
 
     with_lobby(tmp_path, story)
 

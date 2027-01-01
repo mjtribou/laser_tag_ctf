@@ -26,11 +26,13 @@ from common.door import Door, Listener
 from common.net import lan_discovery_server, send_json
 from game.constants import TEAM_BLUE, TEAM_RED
 
-from .accounts import ALPHABET, Account, Accounts, names
+from .accounts import Account, Accounts, names
 from .choice import choose, wanted
 from .host import MARK
 from .levels import levels
 from .rating import Round, after
+from .secret import ALPHABET
+from .visit import PORT
 
 ROOT = Path(__file__).resolve().parents[2]
 VERSION = 1
@@ -362,7 +364,7 @@ async def serve(args: argparse.Namespace) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--port", type=int, default=50008)
+    parser.add_argument("--port", type=int, default=PORT)
     parser.add_argument("--players", default="players.db", help="the file with the accounts, which is made if there is none")
     parser.add_argument("--matches", type=int, default=max(1, (os.cpu_count() or 2) // 4), help="how many may go on at once. Each needs a port of its own, from the one after this")
     parser.add_argument("--name", default="Ladder")

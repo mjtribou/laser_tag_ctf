@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PARTS = ROOT / "tools" / "windows_client"
 PACKAGES = ("panda3d==1.10.15", "panda3d-gltf==1.3.0", "panda3d-simplepbr==0.13.1", "typing_extensions==4.16.0", "numpy==2.6.0", "pillow==12.2.0")
 TOP = "LaserTag"
-CODE = ("common", "config", "engine", "game", "render", "tools", "world")
+CODE = ("common", "config", "engine", "game", "menu", "render", "tools", "world")
 NEEDED = {f"panda3d/{name}" for name in ("core.cp313-win_amd64.pyd", "libpandagl.dll", "libpandaegg.dll", "libp3openal_audio.dll", "etc/Config.prc", "models/misc/sphere.egg.pz")}
 # Of Panda3D: what is for video, other makers' tools, Direct3D 9, or building programs.
 LEFT_OUT = ("avcodec", "avformat", "avutil", "swscale", "swresample", "libp3ffmpeg", "libp3tinydisplay", "d3dx9", "cgD3D9", "libpandadx9",

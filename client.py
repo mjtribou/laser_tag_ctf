@@ -1,5 +1,5 @@
 # client.py
-import sys, asyncio, json, time, math, argparse, threading, random, os, queue, re, socket, subprocess, tempfile
+import sys, asyncio, json, time, math, argparse, threading, random, os, re, subprocess, tempfile
 from pathlib import Path
 from typing import Dict, Any, List, Tuple, Optional, Set
 from bisect import bisect, bisect_right
@@ -7,14 +7,6 @@ from collections import deque
 
 from direct.showbase.ShowBase import ShowBase
 from direct.gui.OnscreenText import OnscreenText
-from direct.gui.DirectGui import (
-    DirectButton,
-    DirectEntry,
-    DirectLabel,
-    DirectFrame,
-    DirectScrolledFrame,
-)
-from direct.gui import DirectGuiGlobals as DGG
 from panda3d.core import Vec3, Point3, LVector3f, KeyboardButton, ModifierButtons, WindowProperties, ClockObject
 from panda3d.core import LColor, MouseButton, LineSegs, TextNode
 from panda3d.core import TextNode, TransparencyAttrib, NodePath, LVecBase4f, CullFaceAttrib
@@ -81,7 +73,11 @@ from panda3d.core import loadPrcFileData
 
 from common.link import PackedReader
 from common.net import send_json, read_json, lan_discovery_broadcast
-from server_browser_utils import (KNOWN_SERVERS_FILE, format_uptime, load_known_servers, save_known_servers)
+from menu.app import MenuApp, fill_screen, split_address
+from menu.look import sharp_letters
+from menu.memory import STATE_FILE, Choices, load_state as _load_client_state, recall as from_state, remember as keep_in_state, save_state as _save_client_state
+from menu.pause import PauseMenu
+from server_browser_utils import ask_server
 from game.constants import (
     TEAM_RED, TEAM_BLUE, TEAM_NEUTRAL, PLAYER_HEIGHT, BASE_CAPTURE_RADIUS, CAPTURE_POINT_RADIUS, POINT_NAMES, FLAG_CARRY_HEIGHT, FLAG_PICKUP_RADIUS,
 )
@@ -91,6 +87,7 @@ from game.arena_features import ArenaFeatures
 from game import gadgets
 from game.floor_plan import floor_plan, starts_of
 from game.hats import choose_hat
+from game.ladder.visit import PORT as LADDER_PORT
 from game.player_movement import PlayerMover
 from game.prediction import CROUCH, JUMP, WALK, Move, Predictor
 from game.map_gen import load_from_file as load_map_from_file
@@ -407,498 +404,15 @@ class AsyncRunner:
 
 
 
-class ServerBrowserApp(ShowBase):
-    """Simple UI for browsing and selecting known or discovered servers."""
-
-    def __init__(self, cfg, settings, default_port: int, known_path: str, name: str = "", codes: Optional[Dict[str, str]] = None):
-        ShowBase.__init__(self)
-        self.name, self.codes = name, dict(codes or {})  # join codes by "host:port"
-        self.set_background_color(0.05, 0.05, 0.07, 1)
-        self.disableMouse()
-
-        self.cfg = cfg
-        self.settings = settings or {}
-        self.default_port = int(default_port)
-        self.discovery_port = int(cfg.get("server", {}).get("lan_discovery_port", 50000))
-        self.known_path = known_path
-        self.known_servers = load_known_servers(known_path)
-
-        self.servers: List[Dict[str, Any]] = []
-        self.selected_index: Optional[int] = None
-        self.selected_key: Optional[str] = None
-        self.selected_server: Optional[Dict[str, Any]] = None
-        self.cancelled = True
-
-        self._dialog: Optional[DirectFrame] = None
-        self._dialog_name: Optional[DirectEntry] = None
-        self._dialog_host: Optional[DirectEntry] = None
-        self._refresh_inflight = False
-        self._shutting_down = False
-
-        self.net_runner = AsyncRunner()
-        self._result_queue: "queue.Queue" = queue.Queue()
-        browser_settings = self.settings.get("server_browser", {}) if isinstance(self.settings, dict) else {}
-        self._auto_refresh_interval = float(browser_settings.get("auto_refresh_seconds", 6.0))
-
-        self.sound_board = SoundBoard(self.settings.get("audio", {}))
-        self.sound_board.play_music("menu")
-        self.taskMgr.add(self._play_music, "server_browser_music")
-
-        self._build_ui()
-        self.accept("escape", self._on_cancel)
-        self._poll_task = self.taskMgr.add(self._poll_updates, "server_browser_poll")
-        self._auto_refresh_task = None
-        if self._auto_refresh_interval > 0:
-            self._auto_refresh_task = self.taskMgr.doMethodLater(
-                self._auto_refresh_interval, self._auto_refresh, "server_browser_auto_refresh"
-            )
-        self.refresh(initial=True)
-
-    def _play_music(self, task):
-        self.sound_board.update(ClockObject.getGlobalClock().getDt())
-        return task.cont
-
-    # ------------------------------------------------------------------ ShowBase overrides
-    def finalizeExit(self):
-        """Override default ShowBase behavior to avoid sys.exit()."""
-        try:
-            self.taskMgr.stop()
-        except Exception:
-            pass
-
-    # ------------------------------------------------------------------ UI helpers
-    def _build_ui(self):
-        self.title = OnscreenText(
-            text="Select a server", pos=(0, 0.87), fg=(1, 1, 1, 1), align=TextNode.ACenter, scale=0.09
-        )
-        self.status_text = OnscreenText(
-            text="", pos=(-1.25, -0.92), fg=(0.8, 0.8, 0.8, 1), align=TextNode.ALeft, scale=0.045, mayChange=True
-        )
-
-        self.list_frame = DirectScrolledFrame(
-            frameSize=(-1.3, 1.3, -0.65, 0.6),
-            canvasSize=(-1.2, 1.2, -0.1, 0.1),
-            frameColor=(0.02, 0.02, 0.05, 0.85),
-            pos=(0, 0, 0.06),
-            scrollBarWidth=0.06,
-        )
-        self.row_widgets: List[DirectButton] = []
-        self._fields: Dict[str, DirectEntry] = {}
-        for label, x, wide, value in (("Your name", -1.25, 14, self.name), ("Join code, if it asks for one", 0.05, 12, "")):
-            OnscreenText(text=label, pos=(x, 0.77), fg=(0.7, 0.7, 0.75, 1), align=TextNode.ALeft, scale=0.04)
-            self._fields[label.split()[0]] = DirectEntry(
-                pos=(x, 0, 0.69), scale=0.055, width=wide, numLines=1, initialText=value,
-                frameColor=(0.15, 0.15, 0.2, 1), text_fg=(1, 1, 1, 1),
-            )
-
-        btn_y = -0.8
-        self.join_btn = DirectButton(
-            text="Join", pos=(-0.9, 0, btn_y), scale=0.07, command=self._on_join, relief=DGG.FLAT,
-            frameColor=(0.25, 0.45, 0.25, 1), text_fg=(1, 1, 1, 1)
-        )
-        self.refresh_btn = DirectButton(
-            text="Refresh", pos=(-0.3, 0, btn_y), scale=0.07, command=self.refresh, relief=DGG.FLAT,
-            frameColor=(0.25, 0.25, 0.45, 1), text_fg=(1, 1, 1, 1)
-        )
-        self.add_btn = DirectButton(
-            text="Add", pos=(0.3, 0, btn_y), scale=0.07, command=self._open_add_dialog, relief=DGG.FLAT,
-            frameColor=(0.35, 0.35, 0.2, 1), text_fg=(1, 1, 1, 1)
-        )
-        self.delete_btn = DirectButton(
-            text="Delete", pos=(0.9, 0, btn_y), scale=0.07, command=self._delete_selected, relief=DGG.FLAT,
-            frameColor=(0.45, 0.25, 0.25, 1), text_fg=(1, 1, 1, 1)
-        )
-        self.cancel_btn = DirectButton(
-            text="Cancel", pos=(0, 0, -0.92), scale=0.06, command=self._on_cancel, relief=DGG.FLAT,
-            frameColor=(0.2, 0.2, 0.2, 1), text_fg=(1, 1, 1, 1)
-        )
-        self._update_buttons()
-
-    def _set_status(self, text: str):
-        if self.status_text:
-            self.status_text.setText(text)
-
-    def _update_buttons(self):
-        if self.selected_index is None or self.selected_index >= len(self.servers):
-            self.join_btn["state"] = DGG.DISABLED
-            self.delete_btn["state"] = DGG.DISABLED
-        else:
-            self.join_btn["state"] = DGG.NORMAL
-            entry = self.servers[self.selected_index]
-            self.delete_btn["state"] = DGG.NORMAL if entry.get("manual") else DGG.DISABLED
-
-    # ------------------------------------------------------------------ Data refresh
-    def refresh(self, initial: bool = False):
-        if self._shutting_down:
-            return
-        if self._refresh_inflight:
-            return
-        self._refresh_inflight = True
-        timeout = float(self.settings.get("server_browser", {}).get("discovery_timeout", 1.0)) if isinstance(self.settings, dict) else 1.0
-
-        async def _collect():
-            return await self._collect_servers(timeout)
-
-        future = self.net_runner.run_coro(_collect())
-
-        def _done(fut):
-            try:
-                data = fut.result()
-                self._result_queue.put({"servers": data, "timestamp": time.time()})
-            except Exception as e:
-                self._result_queue.put({"error": str(e)})
-            finally:
-                self._refresh_inflight = False
-
-        future.add_done_callback(_done)
-        if initial:
-            self._set_status("Discovering servers...")
-
-    async def _collect_servers(self, timeout: float) -> List[Dict[str, Any]]:
-        results: Dict[str, Dict[str, Any]] = {}
-        saved_lookup: Dict[str, Dict[str, Any]] = {}
-        for item in self.known_servers:
-            host = item.get("host")
-            if not host:
-                continue
-            port = int(item.get("port", 0) or 0)
-            key = f"{host}:{port if port else self.default_port}"
-            saved_lookup[key] = item
-
-        try:
-            discovered = await lan_discovery_broadcast(self.discovery_port, timeout=timeout)
-        except Exception:
-            discovered = []
-
-        remaining_saved = dict(saved_lookup)
-        for entry in discovered:
-            host = entry.get("addr")
-            port = int(entry.get("tcp_port", self.default_port))
-            key = f"{host}:{port}"
-            stats = entry.get("stats", {}) or {}
-            saved = remaining_saved.pop(key, None)
-            name = entry.get("name") or stats.get("name") or host or "Server"
-            data = {
-                "key": key,
-                "name": name,
-                "host": host,
-                "port": port,
-                "discovery_port": int(entry.get("discovery_port", self.discovery_port)),
-                "info": stats,
-                "online": True,
-                "manual": bool(saved),
-                "source": "lan" if not saved else "saved+lan",
-            }
-            if saved:
-                data["saved_host"] = saved.get("host")
-                data["saved_port"] = int(saved.get("port", 0) or self.default_port)
-                label = saved.get("label")
-                if label:
-                    data["name"] = label
-            results[key] = data
-
-        # The saved ones may be on the internet, where servers only answer those who connect.
-        answers = await asyncio.gather(*(
-            asyncio.to_thread(ask_server, saved["host"], int(key.rpartition(":")[2]), timeout) for key, saved in remaining_saved.items()
-        ))
-        for (key, saved), about in zip(remaining_saved.items(), answers):
-            port = int(key.rpartition(":")[2])
-            online = about.get("type") == "info"
-            stats = about.get("stats") if isinstance(about.get("stats"), dict) else {}
-            if stats.get("id"):  # the same one may be near, and have answered under another address
-                results = {k: entry for k, entry in results.items() if entry["info"].get("id") != stats["id"]}
-            results[key] = {
-                "key": key,
-                "name": saved.get("label") or str(about.get("name") or saved["host"]),
-                "host": saved["host"],
-                "port": port,
-                "discovery_port": int(saved.get("discovery_port", 0) or self.discovery_port),
-                "info": stats,
-                "online": online,
-                "manual": True,
-                "source": "manual" if online else "manual_offline",
-                "saved_host": saved["host"],
-                "saved_port": port,
-            }
-
-        def sort_key(item: Dict[str, Any]):
-            return (
-                0 if item.get("online") else 1,
-                0 if item.get("manual") else 1,
-                str(item.get("name", "")).lower(),
-            )
-
-        return sorted(results.values(), key=sort_key)
-
-    # ------------------------------------------------------------------ Task helpers
-    def _poll_updates(self, task):
-        try:
-            while True:
-                payload = self._result_queue.get_nowait()
-                self._handle_payload(payload)
-        except queue.Empty:
-            pass
-        return task.cont
-
-    def _handle_payload(self, payload: Dict[str, Any]):
-        if "servers" in payload:
-            prev_key = self.selected_key
-            self.servers = payload["servers"]
-            self._rebuild_list()
-            if prev_key:
-                for idx, entry in enumerate(self.servers):
-                    if entry.get("key") == prev_key:
-                        self.selected_index = idx
-                        self.selected_key = prev_key
-                        self.selected_server = entry
-                        break
-                else:
-                    self.selected_index = None
-                    self.selected_key = None
-                    self.selected_server = None
-            if "timestamp" in payload:
-                ts = time.strftime("%H:%M:%S", time.localtime(payload["timestamp"]))
-                self._set_status(f"Updated {len(self.servers)} servers at {ts}")
-            self._update_buttons()
-        elif "error" in payload:
-            self._set_status(f"Refresh failed: {payload['error']}")
-
-    def _rebuild_list(self):
-        for btn in self.row_widgets:
-            try:
-                btn.destroy()
-            except Exception:
-                pass
-        self.row_widgets = []
-        canvas = self.list_frame.getCanvas()
-        row_h = 0.22
-        total_h = max(len(self.servers) * row_h + 0.1, 0.4)
-        self.list_frame["canvasSize"] = (-1.2, 1.2, -total_h, 0.2)
-        for idx, entry in enumerate(self.servers):
-            text = self._format_entry(entry)
-            btn = DirectButton(
-                parent=canvas,
-                text=text,
-                pos=(-1.15, 0, 0.08 - idx * row_h),
-                scale=0.05,
-                text_align=TextNode.ALeft,
-                textMayChange=True,
-                command=self._select_row,
-                extraArgs=[idx],
-                frameColor=self._row_frame_color(entry.get("key") == self.selected_key),
-                relief=DGG.FLAT,
-                text_fg=(0.88, 0.88, 0.88, 1) if entry.get("online") else (0.6, 0.6, 0.6, 1),
-            )
-            self.row_widgets.append(btn)
-
-    def _row_frame_color(self, selected: bool):
-        return (0.35, 0.35, 0.5, 1) if selected else (0.15, 0.15, 0.2, 1)
-
-    def _select_row(self, idx: int):
-        if idx < 0 or idx >= len(self.servers):
-            return
-        self.selected_index = idx
-        entry = self.servers[idx]
-        self.selected_key = entry.get("key")
-        self.selected_server = entry
-        self._fields["Join"].enterText(self.codes.get(str(self.selected_key), ""))
-        self._update_buttons()
-        for i, btn in enumerate(self.row_widgets):
-            btn["frameColor"] = self._row_frame_color(i == idx)
-
-    def _auto_refresh(self, task):
-        if self._shutting_down:
-            return task.done
-        self.refresh()
-        return task.again
-
-    # ------------------------------------------------------------------ Actions
-    def _on_join(self):
-        if self.selected_index is None or self.selected_index >= len(self.servers):
-            self._set_status("Select a server to join.")
-            return
-        self.selected_server = self.servers[self.selected_index]
-        self.name = self._fields["Your"].get().strip()[:24]
-        code = self._fields["Join"].get().strip()
-        self.codes.pop(str(self.selected_key), None)
-        if code:
-            self.codes[str(self.selected_key)] = code
-        self.cancelled = False
-        self._shutting_down = True
-        self.userExit()
-
-    def _on_cancel(self):
-        self.cancelled = True
-        self.selected_server = None
-        self._shutting_down = True
-        self.userExit()
-
-    def _open_add_dialog(self):
-        if self._dialog is not None:
-            return
-        self._dialog = DirectFrame(frameSize=(-0.7, 0.7, -0.35, 0.35), frameColor=(0.05, 0.05, 0.08, 0.95))
-        DirectLabel(parent=self._dialog, text="Add Server", pos=(0, 0, 0.26), scale=0.07)
-        DirectLabel(parent=self._dialog, text="Name (optional)", pos=(-0.6, 0, 0.12), scale=0.05, text_align=TextNode.ALeft)
-        self._dialog_name = DirectEntry(parent=self._dialog, pos=(-0.6, 0, 0.04), scale=0.05, width=18, numLines=1, focus=1)
-        DirectLabel(parent=self._dialog, text="Address (host or host:port)", pos=(-0.6, 0, -0.08), scale=0.05, text_align=TextNode.ALeft)
-        self._dialog_host = DirectEntry(parent=self._dialog, pos=(-0.6, 0, -0.16), scale=0.05, width=18, numLines=1)
-        DirectButton(parent=self._dialog, text="Add", pos=(-0.2, 0, -0.28), scale=0.05, command=self._confirm_add, relief=DGG.FLAT,
-                     frameColor=(0.25, 0.45, 0.25, 1), text_fg=(1, 1, 1, 1))
-        DirectButton(parent=self._dialog, text="Cancel", pos=(0.2, 0, -0.28), scale=0.05, command=self._close_dialog, relief=DGG.FLAT,
-                     frameColor=(0.4, 0.25, 0.25, 1), text_fg=(1, 1, 1, 1))
-
-    def _close_dialog(self):
-        if self._dialog is not None:
-            try:
-                self._dialog.destroy()
-            except Exception:
-                pass
-        self._dialog = None
-        self._dialog_name = None
-        self._dialog_host = None
-
-    def _confirm_add(self):
-        if self._dialog_host is None:
-            return
-        address = self._dialog_host.get().strip()
-        label = self._dialog_name.get().strip() if self._dialog_name else ""
-        if not address:
-            self._set_status("Enter a server address.")
-            return
-        host = address
-        port = self.default_port
-        if ":" in address:
-            host_part, port_part = address.rsplit(":", 1)
-            if host_part:
-                host = host_part.strip()
-            try:
-                port = int(port_part.strip())
-            except Exception:
-                port = self.default_port
-        entry = {
-            "host": host,
-            "port": port,
-            "discovery_port": self.discovery_port,
-            "added_at": time.time(),
-        }
-        if label:
-            entry["label"] = label
-        replaced = False
-        for existing in self.known_servers:
-            if existing.get("host") == host and int(existing.get("port", 0) or self.default_port) == port:
-                existing.update(entry)
-                replaced = True
-                break
-        if not replaced:
-            self.known_servers.append(entry)
-        save_known_servers(self.known_path, self.known_servers)
-        self._set_status("Saved server entry.")
-        self._close_dialog()
-        self.refresh()
-
-    def _delete_selected(self):
-        if self.selected_index is None or self.selected_index >= len(self.servers):
-            self._set_status("Select a server to delete.")
-            return
-        entry = self.servers[self.selected_index]
-        if not entry.get("manual"):
-            self._set_status("Only saved servers can be deleted.")
-            return
-        host = entry.get("saved_host") or entry.get("host")
-        port = int(entry.get("saved_port") or entry.get("port") or self.default_port)
-        before = len(self.known_servers)
-        self.known_servers = [
-            s for s in self.known_servers
-            if not (s.get("host") == host and int(s.get("port", 0) or self.default_port) == port)
-        ]
-        if len(self.known_servers) == before:
-            self._set_status("Server not found in saved list.")
-            return
-        save_known_servers(self.known_path, self.known_servers)
-        self._set_status("Removed saved server.")
-        self.selected_index = None
-        self.selected_key = None
-        self.selected_server = None
-        self.refresh()
-
-    def _format_entry(self, entry: Dict[str, Any]) -> str:
-        status = "ONLINE" if entry.get("online") else "OFFLINE"
-        stats = entry.get("info", {}) or {}
-        players = stats.get("players", {}) if isinstance(stats, dict) else {}
-        total = players.get("total")
-        max_p = players.get("max")
-        humans = players.get("humans")
-        bots = players.get("bots")
-        parts = []
-        if total is not None and max_p:
-            parts.append(f"Players: {total}/{max_p}")
-        elif total is not None:
-            parts.append(f"Players: {total}")
-        if humans is not None:
-            parts.append(f"{humans} human")
-        if bots:
-            parts.append(f"{bots} bot")
-        players_line = ", ".join(parts) if parts else "Players: ?"
-        match = stats.get("match", {}) if isinstance(stats, dict) else {}
-        caps = match.get("captures", {}) if isinstance(match, dict) else {}
-        cap_line = f"Caps R:{caps.get('red', 0)} B:{caps.get('blue', 0)}"
-        if caps.get("to_win"):
-            cap_line += f" / {caps.get('to_win')}"
-        uptime = stats.get("uptime")
-        uptime_line = f"Uptime {format_uptime(uptime)}" if uptime is not None else "Uptime ?"
-        source_key = entry.get("source", "LAN")
-        if source_key == "manual_offline":
-            source = "Saved"
-        elif source_key == "manual":
-            source = "Saved"
-        elif source_key == "saved+lan":
-            source = "Saved+LAN"
-        else:
-            source = "LAN"
-        return (
-            f"{entry.get('name', 'Server')} [{status}]\n"
-            f"{entry.get('host', '?')}:{entry.get('port', '?')}  |  {players_line}\n"
-            f"{cap_line}  |  {uptime_line}  |  {source}"
-        )
-
-    def _format_uptime(self, seconds: Optional[float]) -> str:
-        return format_uptime(seconds)
-
-    def cleanup(self):
-        self._shutting_down = True
-        self.taskMgr.remove("server_browser_music")
-        self.sound_board.close()
-        try:
-            if getattr(self, '_auto_refresh_task', None) is not None:
-                self.taskMgr.remove(self._auto_refresh_task)
-                self._auto_refresh_task = None
-            self.taskMgr.remove('server_browser_auto_refresh')
-        except Exception:
-            pass
-        try:
-            if getattr(self, '_poll_task', None) is not None:
-                self.taskMgr.remove(self._poll_task)
-                self._poll_task = None
-            self.taskMgr.remove('server_browser_poll')
-        except Exception:
-            pass
-        try:
-            self.net_runner.shutdown()
-        except Exception:
-            pass
-        try:
-            self._close_dialog()
-        except Exception:
-            pass
-
 class Refused(ConnectionError):
     """The server does not want us. The message says why."""
 
 
 class NetworkClient:
-    def __init__(self, cfg, name="Player", team_pref: str = "auto", spectator: bool = False, hat: Any = None, code: str = ""):
+    def __init__(self, cfg, name="Player", team_pref: str = "auto", spectator: bool = False, hat: Any = None, code: str = "", ticket: str = ""):
         self.cfg = cfg
         self.code = code  # that the server may ask for
+        self.ticket = ticket  # for a match on the ladder
         self.name = name
         self.team_pref = team_pref
         self.hat = hat  # shown to everyone else
@@ -926,6 +440,7 @@ class NetworkClient:
                 "spectator": self.spectator,
                 "packed": True,
                 **({"code": self.code} if self.code else {}),
+                **({"ticket": self.ticket} if self.ticket else {}),
             },
         )
         self.reader = PackedReader(self.reader)
@@ -1018,7 +533,7 @@ class PlayerRole(ClientRole):
         # No shots while out, or before the start, or they would be drawn but never happen.
         waiting = ((latest_snapshot or {}).get("rounds") or {}).get("phase") == "ready"
         out = waiting or (app.predictor is not None and not app.predictor.active)
-        fire_pressed = app.mouseWatcherNode.is_button_down(MouseButton.one()) and not out
+        fire_pressed = app.held(MouseButton.one()) and not out
         rules = app.blaster_rules()
         self._recoil = recoil_after_time(rules, self._recoil, dt)
         speed, on_ground = app.own_motion()
@@ -1083,7 +598,7 @@ class PlayerRole(ClientRole):
             data["fire"] = False
         app.ammo_text.setText(str(app.shots_left))
 
-        if app.mouseWatcherNode.is_button_down(MouseButton.three()):
+        if app.held(MouseButton.three()):
             if app._grenade_hold_start is None:
                 app._grenade_hold_start = app.render_time
         elif app._grenade_hold_start is not None:
@@ -1111,18 +626,6 @@ class SpectatorRole(ClientRole):
     def update_post_render(self, dt: float, latest_snapshot: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         self.app._update_spectator_controls(dt)
         return None
-
-
-def ask_server(host: str, port: int, timeout: float = 3.0) -> Dict[str, Any]:
-    """Return what a server says about itself, which is nothing if it does not answer."""
-    try:
-        with socket.create_connection((host, port), timeout=timeout) as conn:
-            conn.sendall(b'{"type": "info"}\n')
-            about = json.loads(conn.makefile("rb").readline() or b"{}")
-    except (OSError, ValueError) as exc:
-        print(f"[net] the server does not answer: {exc}")
-        return {}
-    return about if isinstance(about, dict) else {}
 
 
 def arena_from_server(host: str, port: int, timeout: float = 3.0) -> Tuple[Optional[str], Optional[str]]:
@@ -1162,8 +665,10 @@ class GameApp(ShowBase):
         team_pref: str = "auto",
         manual_host: bool = False,
         spectator: bool = False,
+        ticket: str = "",
     ):
         ShowBase.__init__(self)
+        sharp_letters()
         self.set_background_color(0.05, 0.05, 0.07, 1)
         self.disableMouse()
 
@@ -1186,8 +691,12 @@ class GameApp(ShowBase):
         self.cfg = cfg
         self.client = NetworkClient(
             cfg, name=name, team_pref=team_pref, spectator=self.spectator, hat=self.settings.get("profile", {}).get("headgear"),
-            code=str(self.settings.get("network", {}).get("join_code") or ""),
+            code=str(self.settings.get("network", {}).get("join_code") or ""), ticket=ticket,
         )
+        self.choices: Optional[Choices] = None  # what the player has set, if it can be changed from here
+        self.paused: Optional[PauseMenu] = None  # the menu, while it is open
+        self.over = False  # a match on the ladder after which there is nothing more here, or one that the player has left
+        self.left = False  # the player wants to go back to the menu
         self.host, self.port = host, port
         self.manual_host = bool(manual_host)
         self.yaw, self.pitch = 0.0, 0.0
@@ -1534,7 +1043,8 @@ class GameApp(ShowBase):
         for key in ["w", "a", "s", "d", "space", "control", "shift", "e", "tab", "m", "n", "r", "-", "=", *CHOOSE, *CHOOSE_GADGET]:
             self.accept(key, self.on_key, [key, True])
             self.accept(key + "-up", self.on_key, [key, False])
-        self.accept("escape", sys.exit)
+        self.accept("escape", self.pause)
+        self.accept("aspectRatioChanged", lambda: self.paused.sheet.fit() if self.paused else None)
         self.accept("f8", self._toggle_nav_debug_overlay)
 
         # mouse update
@@ -1559,6 +1069,53 @@ class GameApp(ShowBase):
         wp.setCursorHidden(True)
         self.win.requestProperties(wp)
         self.mouse_locked = True
+
+    # ---------- The menu during a match ----------
+    def pause(self) -> None:
+        """Open the menu, or close it again. The match does not wait."""
+        if self.paused is not None:
+            self.paused.remove()
+            self.paused = None
+            self.center_mouse()
+            self.win.movePointer(0, self.win.getXSize() // 2, self.win.getYSize() // 2)  # where it was says nothing about where to look
+            return
+        self.mouse_locked = False
+        self.keys.clear()
+        wp = WindowProperties()
+        wp.setCursorHidden(False)
+        self.win.requestProperties(wp)
+        self.paused = PauseMenu(self, self.choices or Choices(self.settings), self.pause, self.leave, "Leave the match")
+
+    def leave(self) -> None:
+        self.left = self.over = True
+
+    def held(self, button) -> bool:
+        """Return whether a mouse button is held down, other than in the menu."""
+        return self.paused is None and self.mouseWatcherNode.is_button_down(button)
+
+    def let_change(self, choices: Choices) -> None:
+        """Have what the player sets in the menu take effect at once."""
+        self.choices = choices
+        choices.watchers.append(self._set)
+
+    def _set(self, name: str, value: Any) -> None:
+        part, _, rest = name.partition(".")
+        if name == "controls.fov":
+            self.camLens.setFov(float(value))
+        elif part == "controls":
+            self._controls[rest] = value
+            self._invert_y = bool(self._controls.get("invert_y", False))
+        elif part == "audio" and rest in ("muted", "effects", "music"):
+            setattr(self.sound_board, rest, value)
+        elif name == "video.show_fps":
+            self.setFrameRateMeter(bool(value))
+        elif name == "video.fullscreen":
+            fill_screen(self, bool(value), self.choices)
+        elif name == "mini_map.around" and bool(value) != self.mini_map.around:
+            self.mini_map.switch()
+            self.msg_feed.move_to(self._below_mini_map())
+        elif name == "show_ratings":
+            self.show_ratings = bool(value)
 
     def _build_chunked_world(self, map_file: str) -> None:
         try:
@@ -2380,6 +1937,8 @@ class GameApp(ShowBase):
     # --- Input handling ---------------------------------------------------
 
     def on_key(self, key, down):
+        if self.paused is not None and down:
+            return  # it is for the menu
         # Support toggle crouch via settings
         if key == "control" and self._toggle_crouch:
             if down:
@@ -2862,7 +2421,7 @@ class GameApp(ShowBase):
 
     def _watch_a_teammate(self, me: Dict[str, Any], latest: Dict[str, Any]) -> None:
         """Look over a teammate's shoulder while out of a round. The fire button moves on to the next."""
-        pressed = self.mouseWatcherNode.is_button_down(MouseButton.one())
+        pressed = self.held(MouseButton.one())
         pid = self.watching.update(time.time(), me, latest.get("players", []), pressed) if latest.get("rounds") else None
         node = self.player_nodes.get(pid)
         if node is not None:
@@ -2910,9 +2469,11 @@ class GameApp(ShowBase):
     # legacy helpers replaced by HudFeed
 
     def update_task(self, task):
-        if self.server_is_back:
+        if self.server_is_back or self.over:
             self.taskMgr.stop()  # ends run(), so that main() can go on
             return task.cont
+        if self.paused is not None:
+            self.paused.update()
         if self.notice_text.getText() != self.notice:
             self.notice_text.setText(self.notice)
         # Update camera orientation based on relative mouse input
@@ -3336,7 +2897,9 @@ class GameApp(ShowBase):
                         self.host, self.port = alt_host, alt_port
                         self._initiate_connection(alt_host, alt_port, skip_last=True)
                         return
-                if isinstance(e, Refused):
+                if self.client.ticket:
+                    self.over = True  # the ladder knows what to do
+                elif isinstance(e, Refused):
                     self.notice = str(e)
                 else:
                     self.net_runner.run_coro(self._look_for_next_match("Cannot reach the server. Trying again..."))
@@ -3347,9 +2910,16 @@ class GameApp(ShowBase):
             if self._bot_debug_enabled:
                 self.net_runner.run_coro(self.client.ask_for_bot_debug(True))
             receiving = self.net_runner.run_coro(self.client.recv_state_loop(self.on_state))
-            receiving.add_done_callback(lambda _: self.net_runner.run_coro(self._look_for_next_match()))
+            receiving.add_done_callback(lambda _: self._hung_up())
 
         future.add_done_callback(_after_connect)
+
+    def _hung_up(self) -> None:
+        """The match is over, or the connection was lost."""
+        if self.client.ticket:
+            self.over = True
+        else:
+            self.net_runner.run_coro(self._look_for_next_match())
 
     async def _look_for_next_match(self, notice: str = "Waiting for the server...") -> None:
         """Wait for the server to come back after it hung up. It does so to go on to another arena."""
@@ -3360,59 +2930,6 @@ class GameApp(ShowBase):
             if arena:
                 self.server_is_back = True
                 return
-
-
-STATE_FILE = os.path.join("configs", "client_state.json")
-
-
-def from_state(name: str, default: Any) -> Any:
-    """Return something the client remembered."""
-    return _load_client_state(STATE_FILE).get(name, default)
-
-
-def keep_in_state(name: str, value: Any) -> None:
-    """Remember something for the next time."""
-    _save_client_state(STATE_FILE, {**_load_client_state(STATE_FILE), name: value})
-
-
-def _load_client_state(path: str) -> Dict[str, Any]:
-    try:
-        with open(path, "r") as f:
-            return json.load(f)
-    except Exception:
-        return {}
-
-
-def _save_client_state(path: str, state: Dict[str, Any]):
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as f:
-            json.dump(state, f, indent=2)
-    except Exception as e:
-        print(f"[settings] failed to save client state: {e}")
-
-
-def run_server_browser(cfg: Dict[str, Any], settings: Dict[str, Any], default_port: int, state: Dict[str, Any], name: str) -> Optional[Dict[str, Any]]:
-    """Let the player choose a server. Remembers their name and join codes in ``state``. Returns None if they would rather not play."""
-    codes = state.get("join_codes")
-    browser = ServerBrowserApp(cfg, settings, default_port=default_port, known_path=KNOWN_SERVERS_FILE, name=name, codes=codes if isinstance(codes, dict) else {})
-    try:
-        browser.run()
-    finally:
-        try:
-            browser.cleanup()
-        except Exception:
-            pass
-        try:
-            browser.destroy()
-        except Exception:
-            pass
-    if browser.cancelled:
-        return None
-    state["join_codes"] = browser.codes
-    if browser.name:
-        state["name"] = browser.name
-    return browser.selected_server
 
 
 def pick_server(settings: Dict[str, Any], shared_cfg: Dict[str, Any], skip_last: bool = False):
@@ -3510,8 +3027,8 @@ def main() -> None:
                     pass  # the match hears it too, and ends
             if code != GO_ON:
                 break
-            server = json.loads(note.read_text(encoding="utf-8"))
-            where = ["--host", server["host"], "--port", str(server["port"])]
+            then = json.loads(note.read_text(encoding="utf-8"))
+            where = ["--menu"] if then.get("menu") else ["--host", then["host"], "--port", str(then["port"]), *(["--spectator"] if then.get("spectator") else [])]
     sys.exit(code)
 
 
@@ -3537,53 +3054,29 @@ def play() -> None:
         default=0.0,
         help="Seconds of render-time prediction/extrapolation",
     )
+    ap.add_argument("--menu", action="store_true", help="Show the menu, whatever else is given")
+    ap.add_argument("--ladder", nargs="?", const="", metavar="HOST[:PORT]", help="Go straight to the ladder, where you play against robots that are as good as you")
+    ap.add_argument("--ticket", default="", help=argparse.SUPPRESS)  # for a match that the ladder has started
     args = ap.parse_args()
     cfg = load_config(args.config)
-    settings = load_settings(args.settings)
-    state_file = os.path.join("configs", "client_state.json")
-    state = _load_client_state(state_file)
+    choices = Choices(load_settings(args.settings))
+    settings = choices.settings()
+    apply_prc_from_settings(settings)  # window, vsync and audio device, before there is a window
 
-    # Apply PRC (window, vsync, audio device) before engine init
-    apply_prc_from_settings(settings)
-
-    # Name and team preference
-    prof = settings.get("profile", {}) if settings else {}
-    profile_name = args.name or state.get("name") or prof.get("name", "Player")
-    team_pref = str(prof.get("team_preference", "auto")) if prof else "auto"
-
-    # Choose server
-    host, port = args.host, args.port
+    team_pref = str((settings.get("profile") or {}).get("team_preference", "auto"))
+    profile_name = args.name or from_state("name", None) or (settings.get("profile") or {}).get("name", "Player")
     default_port = int(cfg.get("server", {}).get("port", 50007))
-    selection = None
-    if host is None or host == "":
-        try:
-            selection = run_server_browser(cfg, settings, default_port, state, profile_name)
-            if selection is None:
-                return  # they closed the window
-        except Exception as e:
-            print(f"[browser] failed to open server browser: {e}")
-        if selection:
-            profile_name = args.name or state.get("name") or profile_name
-            host = selection.get("host") or host
-            sel_port = selection.get("port")
-            if sel_port is not None:
-                try:
-                    port = int(sel_port)
-                except Exception:
-                    port = sel_port
-    if host is None or host == "":
-        host2, port2 = pick_server(settings, cfg)
-        host = host2 or host
-        port = port2 or port
-        if not host:
-            print("No server available. Provide --host/--port or enable discovery.")
-            sys.exit(1)
-    if not port:
-        port = default_port
-
-    manual_host_flag = (args.host is not None and args.host != "")
-    if selection and selection.get("manual"):
-        manual_host_flag = True
+    host, port, spectator = args.host, args.port or default_port, args.spectator
+    manual_host_flag = bool(host)
+    if (args.menu or not host) and not args.ticket:
+        wanted = choose_in_menu(cfg, choices, profile_name, None if args.menu else args.ladder)
+        if wanted is None:
+            return  # they would rather not play
+        host, port, spectator, manual_host_flag = wanted["host"], int(wanted["port"]), wanted["spectator"] or args.spectator, True
+        profile_name = args.name or from_state("name", None) or profile_name
+        settings = choices.settings()
+        apply_prc_from_settings(settings)
+    state = _load_client_state(STATE_FILE)
 
     # Interp delay: CLI overrides settings; only use settings if CLI default used
     if args.interp_delay == 0.10:
@@ -3596,10 +3089,9 @@ def play() -> None:
     if code:
         settings.setdefault("network", {})["join_code"] = code
 
-    # Remember the name, the codes and the last server
-    if bool((settings.get("server_prefs") or {}).get("remember_last_server", True)):
+    if not args.ticket and bool((settings.get("server_prefs") or {}).get("remember_last_server", True)):
         state["last_server"] = {"host": host, "port": int(port)}
-    _save_client_state(state_file, state)
+        _save_client_state(STATE_FILE, state)
 
     arena, theme = arena_from_server(host, port)
     if arena:
@@ -3616,13 +3108,36 @@ def play() -> None:
         settings=settings,
         team_pref=team_pref,
         manual_host=manual_host_flag,
-        spectator=args.spectator,
+        spectator=spectator,
+        ticket=args.ticket,
     )
+    app.let_change(choices)
     _limit_frames(app, settings)
     app.run()
-    if app.server_is_back:
-        Path(os.environ[NEXT_SERVER]).write_text(json.dumps({"host": app.host, "port": app.port}), encoding="utf-8")
+    if app.server_is_back or app.left and not args.ticket:
+        then = {"menu": True} if app.left else {"host": app.host, "port": app.port, "spectator": spectator}
+        Path(os.environ[NEXT_SERVER]).write_text(json.dumps(then), encoding="utf-8")
         sys.exit(GO_ON)
+
+
+def choose_in_menu(cfg: Dict[str, Any], choices: Choices, name: str, ladder: Optional[str]) -> Optional[Dict[str, Any]]:
+    """Let the player choose where to play, or play on the ladder. Returns None if they would rather not play."""
+    place = None
+    if ladder is not None:
+        known = from_state("ladder", None)
+        place = split_address(ladder, LADDER_PORT) if ladder else (str(known[0]), int(known[1])) if known else None
+    menu = MenuApp(cfg, choices, name, ladder_match, page="home" if ladder is None else "ladder", ladder=place)
+    try:
+        menu.run()
+    finally:
+        menu.cleanup()
+        menu.destroy()
+    return menu.wanted
+
+
+def ladder_match(host: str, go: Dict[str, Any]) -> subprocess.Popen:
+    """Play a match on the ladder in a window of its own. The one with the ladder stays, and with it the connection to friends."""
+    return subprocess.Popen([sys.executable, *sys.orig_argv[1:], "--host", host, "--port", str(go["port"]), "--ticket", go["ticket"]], env=dict(os.environ))
 
 
 def _limit_frames(app: GameApp, settings: Optional[Dict[str, Any]]) -> None:
