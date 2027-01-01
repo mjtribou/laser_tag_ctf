@@ -155,5 +155,6 @@ out["home_again"] = until(lambda: reads("LASER TAG"))
 press("Play")
 out["wanted"] = m.wanted
 m.cleanup()
+out["gone"] = not m.taskMgr.hasTaskNamed("menu")  # or it would go on during the match, and fall over its own music
 print("RESULT " + json.dumps(out), flush=True)
 os._exit(0)

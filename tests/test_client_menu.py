@@ -82,5 +82,6 @@ def test_a_walk_through_the_menu_and_a_match_on_the_ladder(tmp_path):
     assert seen.pop("look_kept") == {"type": "crown", "skin": "circuit", "blaster_skin": "lightning", "blaster": "white", "wheels": "bee"}
     assert seen.pop("settings_kept") == {"controls.invert_y": True, "audio.muted": True}
     assert seen.pop("wanted") == {"host": "127.0.0.1", "port": server, "spectator": False}
+    assert seen.pop("gone")
     assert len(seen.pop("code_kept")) == 19
     assert all(seen.values()), (seen, (tmp_path / "match.log").read_text()[-2000:] if (tmp_path / "match.log").exists() else "")

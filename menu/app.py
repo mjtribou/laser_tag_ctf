@@ -110,6 +110,7 @@ class MenuApp(ShowBase):
         self.taskMgr.stop()  # ends run(), rather than the whole program
 
     def cleanup(self) -> None:
+        self.taskMgr.remove("menu")  # all apps share one task manager, and this would go on during the match
         self.choices.watchers.remove(self._changed)
         if self.ladder is not None:
             self.ladder.close()

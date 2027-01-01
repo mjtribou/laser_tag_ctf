@@ -221,6 +221,8 @@ class SoundBoard:
 
     def update(self, dt: float) -> None:
         """Move on. Call once a frame."""
+        if self._closed:
+            return
         for sound, key in [p for p in self._playing if p[0].status() != AudioSound.PLAYING]:
             self._free[key].append(sound)
         self._playing = [p for p in self._playing if p[0].status() == AudioSound.PLAYING]
@@ -249,6 +251,7 @@ class SoundBoard:
             self._preparing.join(2.0)
         self.manager.stopAllSounds()
         self._songs.clear()
+        self._loud.clear()
         self._free.clear()
         self._playing.clear()
         self.manager.shutdown()

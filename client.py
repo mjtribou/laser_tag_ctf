@@ -3042,7 +3042,11 @@ def play() -> None:
         state["last_server"] = {"host": host, "port": int(port)}
         _save_client_state(STATE_FILE, state)
 
-    arena, theme = arena_from_server(host, port)
+    for _ in range(8):  # it may be on its way to another arena, and this one would be the wrong one
+        arena, theme = arena_from_server(host, port)
+        if arena:
+            break
+        time.sleep(1.0)
     if arena:
         cfg.setdefault("map", {})["file"] = arena
     if theme:
