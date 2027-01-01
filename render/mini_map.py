@@ -16,6 +16,8 @@ from panda3d.core import (
 from game.constants import POINT_NAMES
 from game.floor_plan import WALL, FloorPlan
 
+from .canvas import FRIEND
+
 WIDTH, TALLEST = 0.62, 0.52  # of half the screen's height
 RADIUS = 0.25  # of the round one
 NEAREST, FARTHEST, STEP = 10.0, 60.0, 5.0  # metres from the middle to the edge of the round one
@@ -24,7 +26,7 @@ WALLS = (0.04, 0.05, 0.10, 0.55)
 LOW, HIGH = (0.36, 0.41, 0.51), (0.80, 0.84, 0.90)  # the colours of the lowest and the highest ground
 FADES = 3.0  # seconds after which an enemy nobody sees any more is gone. The server sends no older ones
 FLAG_COLOUR = (1.0, 0.84, 0.25, 1.0)
-ROBOT, YOU = 0.017, 0.026
+ROBOT, PERSON, YOU = 0.017, 0.023, 0.026
 ON_TOP = "gui-popup"  # drawn after everything else on the screen
 
 
@@ -201,23 +203,23 @@ class MiniMap:
         across, up = (x / plan.cube - plan.low_x) * self._scale, (y / plan.cube - plan.low_y) * self._scale
         return min(max(across, 0.0), self.width), min(max(up, 0.0), self.height) - self.height, True
 
-    def _robot(self, pid: int, team: int, you: bool, facing: bool) -> NodePath:
+    def _robot(self, pid: int, team: int, you: bool, facing: bool, friend: bool = False) -> NodePath:
         """Return the mark for a robot. It is made again when what it should look like changes."""
-        look = (team, you, facing)
+        look = (team, you, facing, friend)
         node, was = self._robots.get(pid, (None, None))
         if was != look:
             if node is not None:
                 node.removeNode()
             node = self.root.attachNewNode("robot")
-            size = YOU if you else ROBOT
+            size = YOU if you else PERSON if friend else ROBOT
             shape = _pointer if facing else lambda s: _circle(0.8 * s)
             edge = _fan(shape(1.4 * size))
-            edge.setColor(1, 1, 1, 1) if you else edge.setColor(0.03, 0.03, 0.08, 1)
+            edge.setColor(1, 1, 1, 1) if you or friend else edge.setColor(0.03, 0.03, 0.08, 1)
             edge.reparentTo(node)
             inner = _fan(shape(size))
-            inner.setColor(*self._colours[team])
+            inner.setColor(*(FRIEND if friend else self._colours[team]))
             inner.reparentTo(node)
-            node.setBin(ON_TOP, 20 if you else 10)
+            node.setBin(ON_TOP, 20 if you else 15 if friend else 10)
             self._robots[pid] = node, look
         return node
 
@@ -245,7 +247,7 @@ class MiniMap:
             across, up, on_map = self._place(x, y)
             if not on_map:
                 continue
-            node = self._robot(pid, p["team"], pid == you, ours)
+            node = self._robot(pid, p["team"], pid == you, ours, ours and team is not None and bool(p.get("human")) and not (playing and pid == you))
             node.setPos(across, 0, up)
             if ours:
                 node.setR((view[2] if self.around else 0.0) - yaw)
@@ -283,7 +285,8 @@ class MiniMap:
         discs += [(s, s["reach"], (*tuple(self._colours[s["team"]])[:3], 0.45 if s["sees"] else 0.2)) for s in sensors] + [(s, 0.012 / metre, (0.35, 0.95, 0.60, 1.0)) for s in sensors]
         for at, size, colour in discs:
             x, y, on_map = self._place(at["x"], at["y"])
-            if on_map:
+            across, up = at["x"] / self._plan.cube - self._plan.low_x, at["y"] / self._plan.cube - self._plan.low_y
+            if on_map and 0 <= across <= self._plan.width and 0 <= up <= self._plan.height:  # some are thrown out of the arena
                 node = _fan(_circle(size * metre, 20))
                 node.reparentTo(self.root, -1)  # before the marks, as this bin goes by the order in the scene
                 node.setPos(x, 0, y)

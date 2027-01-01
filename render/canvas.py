@@ -15,9 +15,20 @@ from .icons import HEAVY, LONG, MEDIUM, icon, rounded
 
 Color = Tuple[float, float, float, float]
 WHITE, PALE, DIM = (1.0, 1.0, 1.0, 1.0), (0.80, 0.80, 0.87, 1.0), (0.60, 0.60, 0.70, 1.0)
+EXPOSURE = 2 ** -0.5  # as the client sets it
 PLATE = (0.025, 0.025, 0.08, 0.5)
 RED, BLUE = (1.0, 0.37, 0.28, 1.0), (0.40, 0.62, 1.0, 1.0)
+FRIEND = (1.0, 0.45, 0.92, 1.0)  # a person on your side, among all the robots. Nothing else has it
 LIME, GOLD, GREEN, ORANGE = (0.84, 1.0, 0.28, 1.0), (1.0, 0.84, 0.25, 1.0), (0.43, 0.94, 0.55, 1.0), (1.0, 0.67, 0.16, 1.0)
+
+
+def in_the_scene(color: Sequence[float]) -> Color:
+    """Return what to draw among the arena's things to get this colour on the screen, as the light there is corrected. See simplepbr's tonemap.frag."""
+    def undone(y: float) -> float:
+        y = min(y, 0.93)
+        a, b, c = 6.2 * (1 - y), 0.5 - 1.7 * y, -0.06 * y
+        return ((-b + math.sqrt(b * b - 4 * a * c)) / (2 * a) + 0.004) / EXPOSURE
+    return (*map(undone, color[:3]), color[3])
 
 
 @lru_cache(maxsize=None)

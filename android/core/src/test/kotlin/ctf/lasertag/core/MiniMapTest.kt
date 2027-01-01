@@ -28,6 +28,13 @@ class MiniMapTest {
         assertEquals(4, marks(snapshot(), null).count { it.team != null })
     }
 
+    @Test fun peopleOnYourSideStandOut() {
+        fun friends(team: Int?) = marks(Snapshot.parse(Json.parseObject("""{"time": 1, "players": [{"pid": 1, "team": 0, "human": true}, {"pid": 2, "team": 0, "x": 3, "human": true},
+            {"pid": 3, "team": 0, "x": 4}, {"pid": 4, "team": 1, "x": 9, "human": true}], "flags": [], "seen": [[4, 9.0, 0.0, 0.1]]}""")), team).filter { it.friend }.map { it.x }
+        assertEquals(listOf(3.0), friends(RED))
+        assertTrue(friends(null).isEmpty())  // who only watches needs the colours of the teams
+    }
+
     @Test fun theFlagDoesNotGiveItsCarrierAway() {
         fun flag(s: Snapshot, team: Int?) = marks(s, team).any { it.team == null }
         assertTrue(flag(snapshot(), RED) && flag(snapshot("1"), RED) && flag(snapshot("3"), null) && flag(snapshot("3"), BLUE))

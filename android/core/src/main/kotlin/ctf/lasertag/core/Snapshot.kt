@@ -23,6 +23,8 @@ class PlayerState(
     val gadget: Gadget = Gadget.BLAST,
     /** How strong they are, or null if the server does not know. */
     val rating: Rating? = null,
+    /** Whether this is a person, and not a robot. Older servers do not say. */
+    val human: Boolean = false,
 )
 
 /** How strong someone is, as a number. While it is a [guess], much about them is not known yet. */
@@ -158,7 +160,7 @@ class Snapshot(
                 grenades = m.intOrNull("grenades"), grenadeIn = m.num("grenade_in"),
                 crouching = m.bool("crouching"),
                 health = m.num("hp", 1.0), mostHealth = m.int("max_hp", 1), landed = m.intOrNull("landed"),
-                blaster = Blaster.of(m["blaster"] as? String), gadget = Gadget.of(m["gadget"] as? String), rating = Rating.parse(m),
+                blaster = Blaster.of(m["blaster"] as? String), gadget = Gadget.of(m["gadget"] as? String), rating = Rating.parse(m), human = m.bool("human"),
             )
         }
 

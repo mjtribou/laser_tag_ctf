@@ -238,6 +238,13 @@ def test_defenders_all_go_to_where_the_flag_is_seen():
     assert {ground.end_of(o.place) for o in orders.values()} == {End.A, End.B}
 
 
+def test_updates_say_who_is_a_person(make_server, run_ticks):
+    server = make_server(server={"rounds": ROUNDS, "assault": RULES}, bots=3, map_file=_town("terraces"))
+    me = server.add_player("Red", team=TEAM_RED)
+    run_ticks(server, 0.2)
+    assert [p["pid"] for p in server.build_snapshot()["players"] if p.get("human")] == [me]
+
+
 def test_scores_say_how_strong_robots_are(make_server, run_ticks):
     server = make_server(server={"rounds": ROUNDS, "assault": RULES}, bots=3, map_file=_town("terraces"))
     me = server.add_player("Red", team=TEAM_RED)

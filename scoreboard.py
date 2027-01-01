@@ -4,7 +4,7 @@ from direct.showbase.ShowBase import ShowBase
 from game.blasters import known
 from game.constants import TEAM_BLUE, TEAM_RED
 from game.ladder.rating import strength
-from render.canvas import BLUE, DIM, GOLD, PALE, RED, WHITE, Canvas, Part, width_of
+from render.canvas import BLUE, DIM, FRIEND, GOLD, PALE, RED, WHITE, Canvas, Part, width_of
 
 COLUMNS = (("crosshair", "tags", 0.60), ("cross", "outs", 0.73), ("flag", "captures", 0.86), ("shield", "defences", 0.99), ("signal", "ping", 1.13))
 RATING = 1.27
@@ -61,7 +61,7 @@ class Scoreboard:
             mine = team == self.app.local_team and bool(rounds)  # what the others have, you find out by looking
             teams.append((
                 team, points, (state.get("commanders") or {}).get(str(team)), round(strength(ratings)) if ratings else None,
-                tuple((p.get("pid") == me, p.get("name", "?"), bool(p.get("alive", True)), known(p.get("blaster")) if mine else None,
+                tuple((p.get("pid") == me, bool(p.get("human")), p.get("name", "?"), bool(p.get("alive", True)), known(p.get("blaster")) if mine else None,
                        tuple(p.get(key, 0) for _, key, _ in COLUMNS), rating_text(p) if rated else None) for p in players),
             ))
         wide = (RATING if rated else COLUMNS[-1][2]) + 0.1
@@ -93,12 +93,13 @@ class Scoreboard:
             about = [*([(":people", DIM), (leader, WHITE)] if leader else []), *([(":star", GOLD), (str(rating), WHITE)] if rating is not None else [])]
             if about:
                 c.row(about, left + wide - 0.03, top - 0.09, 0.05, "right", plate=(0, 0, 0, 0))
-            for i, (me, name, alive, blaster, numbers, strong) in enumerate(players):
+            for i, (me, human, name, alive, blaster, numbers, strong) in enumerate(players):
                 y = top - 0.28 - LINE * i
                 if me:
                     c.plate(middle, y, wide - 0.04, LINE - 0.01, (1, 1, 1, 0.16), 0.02)
-                c.icon("robot", left + 0.065, y, 0.05, color if alive else (1, 1, 1, 0.2))
-                c.text(fitting(name, 0.05, 0.27 if blaster else 0.4), left + 0.11, y, 0.05, WHITE if alive else DIM, "left")
+                shown = FRIEND if human and team == self.app.local_team and not me else color
+                c.icon("person" if human else "robot", left + 0.065, y, 0.05, shown if alive else (1, 1, 1, 0.2))
+                c.text(fitting(name, 0.05, 0.27 if blaster else 0.4), left + 0.11, y, 0.05, (shown if shown == FRIEND else WHITE) if alive else DIM, "left")
                 if blaster:
                     c.icon(blaster, left + 0.47, y, 0.062, PALE if alive else DIM)
                 for (_, _, x), number in zip(COLUMNS, numbers):

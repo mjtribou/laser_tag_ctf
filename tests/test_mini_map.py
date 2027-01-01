@@ -152,3 +152,12 @@ def test_switch_and_zoom():
     assert mini.reach == NEAREST
     mini.switch()
     assert not mini.around and mini.height == tall
+
+
+def test_a_friend_stands_out_among_robots():
+    """But not for those who only watch, who need the colours of the teams."""
+    _, mini = mini_map()
+    people = [{**p, "human": True} if p["pid"] in (1, 2) else p for p in PLAYERS]
+    for team, friends in ((TEAM_RED, {2}), (None, set())):
+        mini.update({"players": people, "seen": [], "flags": []}, team, 1, (0.0, 0.0, 30.0), playing=team is not None)
+        assert {pid for pid, (_, look) in mini._robots.items() if look[-1]} == friends

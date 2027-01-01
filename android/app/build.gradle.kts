@@ -47,8 +47,8 @@ android {
         applicationId = "ctf.lasertag.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 21
-        versionName = "2.10"
+        versionCode = 22
+        versionName = "2.11"
         buildConfigField("String", "SERVER", "\"${address("laserTag.server")}\"")
         buildConfigField("String", "CODE", "\"${address("laserTag.code")}\"")
         buildConfigField("String", "FORMER_SERVER", "\"${address("laserTag.formerServer")}\"")

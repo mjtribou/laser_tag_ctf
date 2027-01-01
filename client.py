@@ -25,7 +25,7 @@ from game.constants import (
     TEAM_RED, TEAM_BLUE, TEAM_NEUTRAL, PLAYER_HEIGHT, BASE_CAPTURE_RADIUS, CAPTURE_POINT_RADIUS, POINT_NAMES, FLAG_CARRY_HEIGHT, FLAG_PICKUP_RADIUS,
 )
 from scoreboard import Scoreboard
-from render.canvas import Canvas, letters
+from render.canvas import FRIEND, WHITE, Canvas, in_the_scene, letters
 from render.hud import TEAMS, Banner, Hud
 from render.icons import icon
 from render.watching import Watching, camera_behind
@@ -103,7 +103,7 @@ class CosmeticsManager:
                 print(f"[cosmetics] Could not load the hats: {e}")
 
     # ---------- Public API ----------
-    def attach(self, pid, player_np, name, team, hat_choice=None):
+    def attach(self, pid, player_np, name, team, hat_choice=None, human=False):
         """Create cosmetic nodes for a player."""
         if pid in self.by_pid:
             self.detach(pid)
@@ -140,7 +140,7 @@ class CosmeticsManager:
         if self.cfg.get("nameplates", {}).get("enabled", True):
             show_for = self.cfg.get("nameplates", {}).get("for", "all")
             if show_for == "all" or (show_for == "team_only" and self._is_teammate(team)):
-                name_np = self._make_nameplate(head_anchor, name, team)
+                name_np = self._make_nameplate(head_anchor, name, FRIEND if human else TEAMS.get(team, WHITE))
                 name_np.setZ(top + 0.08)
 
         # Teammate caret (always-on-top)
@@ -149,6 +149,8 @@ class CosmeticsManager:
         if tm_cfg.get("enabled", True) and self._is_teammate(team):
             caret_np = self._make_caret(head_anchor, tm_cfg.get("style", "caret"))
             caret_np.setZ(top + 0.24)
+            if human:
+                caret_np.setColor(*in_the_scene(FRIEND))
 
         self.by_pid[pid] = {
             "root": root,
@@ -158,6 +160,7 @@ class CosmeticsManager:
             "caret_np": caret_np,
             "team": team,
             "name": name,
+            "human": human,
         }
 
     def detach(self, pid):
@@ -192,19 +195,20 @@ class CosmeticsManager:
 
             # Nameplate fade
             watched = pid == self.client.watching.pid  # the screen has their name
-            near = READABLE * max(dist, 0.1)  # so that names do not fill the screen up close
+            friend = d["human"] and self._is_teammate(d["team"])  # as easy to find from afar as from nearby
+            near = (1.4 if friend else 1.0) * READABLE * max(dist, 0.1)  # so that names do not fill the screen up close
             name_np = d.get("name_np")
             if name_np is not None:
-                self._apply_fade(name_np, dist, np_fade, np_maxd, 1.0)
-                name_np.setScale(min(float(np_cfg.get("scale", 0.6)), near))
+                self._apply_fade(name_np, 0.0 if friend else dist, np_fade, np_maxd, 1.0)
+                name_np.setScale(near if friend else min(float(np_cfg.get("scale", 0.6)), near))
                 if watched:
                     name_np.hide()
 
             # Caret fade (with base alpha)
             caret_np = d.get("caret_np")
             if caret_np is not None:
-                self._apply_fade(caret_np, dist, tm_fade, tm_maxd, tm_alpha)
-                caret_np.setScale(min(float(tm_cfg.get("scale", 0.5)), 0.6 * near))
+                self._apply_fade(caret_np, 0.0 if friend else dist, tm_fade, tm_maxd, tm_alpha)
+                caret_np.setScale(0.8 * near if friend else min(float(tm_cfg.get("scale", 0.5)), 0.6 * near))
                 if name_np is not None:
                     caret_np.setZ(name_np.getZ() + 1.15 * name_np.getScale().x)
                 if watched:
@@ -242,7 +246,7 @@ class CosmeticsManager:
         np.setColorScale(1, 1, 1, a)
 
     # ---------- Builders ----------
-    def _make_nameplate(self, parent, name, team):
+    def _make_nameplate(self, parent, name, color):
         cfg = self.cfg.get("nameplates", {})
         scale = float(cfg.get("scale", 0.6))
         tn = TextNode(f"name-{name}")
@@ -251,7 +255,7 @@ class CosmeticsManager:
         tn.setAlign(TextNode.ACenter)
         tn.setShadow(0.04, 0.05)
         tn.setShadowColor(0, 0, 0, 0.9)
-        tn.setTextColor(*TEAMS.get(team, (1, 1, 1, 1)))
+        tn.setTextColor(*in_the_scene(color))
         np = parent.attachNewNode(tn)
         np.setBillboardPointEye()
         np.setScale(scale)
@@ -2510,7 +2514,7 @@ class GameApp(ShowBase):
 
                 # attach cosmetics (headgear, nameplate, teammate caret)
                 name = (p1 or p0).get("name", f"PID{pid}")
-                self.cosmetics.attach(pid, node, name, team, (p1 or p0).get("hat"))
+                self.cosmetics.attach(pid, node, name, team, (p1 or p0).get("hat"), bool((p1 or p0).get("human")))
 
             node.setPos(px, py, pz)
             # Animate articulated parts if present; else rotate whole node

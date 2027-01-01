@@ -1210,6 +1210,8 @@ class LaserTagServer:
         self.sent_updates.add(now_t, snapshot["players"])
         for p in snapshot["players"]:
             p.update(self.rating(p["pid"]))
+            if not self.gs.players[p["pid"]].is_bot:
+                p["human"] = True  # so that friends find each other
         if self._match_restart_at is not None:
             snapshot["match_restart_in"] = max(0.0, self._match_restart_at - now_t)
         snapshot["effects"] = self.take_effects()

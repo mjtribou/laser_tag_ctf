@@ -730,7 +730,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
                 var name = if (t == hud.team && hud.blaster != null) "${p.name} (${p.blaster.label})" else p.name
                 text.textSize = dp(13f); text.typeface = bold
                 while (name.length > 1 && text.measureText(name) > w * (if (rated) 0.41f else 0.44f)) name = name.dropLast(1)
-                write(c, name, x, y, 13f, if (p.alive) color(t) else Color.GRAY, Paint.Align.LEFT)
+                write(c, name, x, y, 13f, if (!p.alive) Color.GRAY else if (p.human && t == hud.team && p.pid != me) FRIEND_LIGHT else color(t), Paint.Align.LEFT)
                 for ((value, column) in (listOfNotNull(if (rated) p.rating ?: "–" else null) + listOf(p.tags, p.outs, p.captures, p.ping)).zip(columns)) write(c, "$value", x + w * column.second, y, 13f, heavy = false)
             }
         }

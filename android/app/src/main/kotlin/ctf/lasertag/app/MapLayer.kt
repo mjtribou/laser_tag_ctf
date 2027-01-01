@@ -141,10 +141,10 @@ class MapLayer(context: Context, private val settings: Settings) : View(context)
             val y = if (m.carried && at.onMap) at.y - dp(6.5f) else at.y
             diamond(c, at.x, y, dp(6.2f), DARK); diamond(c, at.x, y, dp(4.5f), FLAG_LIGHT)
         } else if (at.onMap) {
-            val size = dp(if (m.you) 6f else 4f)
+            val size = dp(if (m.you) 6f else if (m.friend) 5.5f else 4f)
             val yaw = m.yaw?.let { frame.turn(it) }
-            robot(c, m, yaw, at.x, at.y, 1.4f * size, if (m.you) Color.WHITE else DARK)
-            robot(c, m, yaw, at.x, at.y, size, teamLight(team))
+            robot(c, m, yaw, at.x, at.y, 1.4f * size, if (m.you || m.friend) Color.WHITE else DARK)
+            robot(c, m, yaw, at.x, at.y, size, if (m.friend) FRIEND_LIGHT else teamLight(team))
         }
     }
 

@@ -61,8 +61,8 @@ class FloorPlan private constructor(val lowX: Int, val lowY: Int, val width: Int
 /** An enemy whom your team sees, or did [age] seconds ago, when they were at [x] and [y]. */
 class Sighting(val pid: Int, val x: Double, val y: Double, val age: Double)
 
-/** Someone on the mini map, or a flag if there is no [team]. [yaw] is null where you cannot tell. */
-data class MapMark(val x: Double, val y: Double, val team: Int?, val yaw: Double?, val you: Boolean = false, val strength: Float = 1f, val carried: Boolean = false)
+/** Someone on the mini map, or a flag if there is no [team]. [yaw] is null where you cannot tell. A [friend] is a person on your side. */
+data class MapMark(val x: Double, val y: Double, val team: Int?, val yaw: Double?, val you: Boolean = false, val strength: Float = 1f, val carried: Boolean = false, val friend: Boolean = false)
 
 /** The middle of the round map, and which way is up there, in degrees. */
 data class MapView(val x: Double, val y: Double, val yaw: Double)
@@ -127,7 +127,7 @@ object MiniMap {
             if (!p.alive) continue
             val at = now[p.pid]?.at ?: p.at
             if (playing && p.pid == you) out.add(MapMark(view.x, view.y, p.team, view.yaw, true))
-            else if (team == null || p.team == team) out.add(MapMark(at.x, at.y, p.team, now[p.pid]?.yaw ?: p.yaw, p.pid == you))
+            else if (team == null || p.team == team) out.add(MapMark(at.x, at.y, p.team, now[p.pid]?.yaw ?: p.yaw, p.pid == you, friend = p.human && team != null))
             else seen[p.pid]?.let {
                 val fresh = it.age < 0.25
                 out.add(MapMark(if (fresh) at.x else it.x, if (fresh) at.y else it.y, p.team, null, strength = (1.0 - it.age / FADES).coerceAtLeast(0.15).toFloat()))
@@ -142,6 +142,6 @@ object MiniMap {
             val at = carrier?.let { now[it.pid]?.at } ?: f.at
             out.add(MapMark(if (yours) view.x else at.x, if (yours) view.y else at.y, null, null, carried = carrier != null))
         }
-        return out.sortedBy { if (it.team == null) 2 else if (it.you) 1 else 0 }
+        return out.sortedBy { if (it.team == null) 3 else if (it.you) 2 else if (it.friend) 1 else 0 }
     }
 }

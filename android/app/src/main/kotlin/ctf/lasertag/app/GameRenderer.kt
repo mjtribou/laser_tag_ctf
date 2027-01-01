@@ -683,7 +683,7 @@ class GameRenderer(
             Place(at.x * right.x + at.y * right.y, at.x * up.x + at.y * up.y + at.z * up.z, wide, high, pid)
         val taken = order.filter { it.state.alive }.mapTo(ArrayList()) { place(it.at, 0.8 * size, 0.8 * size, it.state.pid) }
         for (p in order.reversed()) if (p.state.alive) {
-            val name = sign("map ${p.state.name}") { marks.word(p.state.name, Color.WHITE) }
+            val name = sign("map ${p.state.name}") { marks.word(p.state.name, if (p.state.human) FRIEND_LIGHT else Color.WHITE) }
             val high = 13 * dp
             val at = p.at - up * (0.45 * size * (if (p.state.pid in carriers) 1.5 else 1.0) + high)
             val here = place(at + up * (0.5 * high), high * name.shape, high, p.state.pid)
@@ -711,10 +711,12 @@ class GameRenderer(
             val key = if (g is Game) p.state.name else "${p.state.team} ${p.state.name}"
             names.add(key)
             val far = (p.at - eye).length()
-            val alpha = ((90.0 - far) / 40.0).coerceIn(0.0, 0.9).toFloat()
+            // People are bigger, and as clear from afar as from nearby.
+            val friend = g is Game && p.state.human
+            val alpha = if (friend) 1f else ((90.0 - far) / 40.0).coerceIn(0.0, 0.9).toFloat()
             if (alpha <= 0f) continue
-            val sign = signs.getOrPut(key) { Sign(p.state.name, if (g is Game) 0 else teamLight(p.state.team), 44f, true) }
-            hang(sign, p.at + Vec(0.0, 0.0, 1.35), max(0.45, 0.034 * far), alpha, right, up)
+            val sign = signs.getOrPut(key) { Sign(p.state.name, if (friend) FRIEND_LIGHT else if (g is Game) 0 else teamLight(p.state.team), 44f, true, if (friend) 8f else 0f) }
+            hang(sign, p.at + Vec(0.0, 0.0, 1.35), max(0.45, (if (friend) 0.05 else 0.034) * far), alpha, right, up)
         }
         forgetSigns(names)
         endSigns()

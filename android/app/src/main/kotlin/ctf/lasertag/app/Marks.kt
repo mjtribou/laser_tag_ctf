@@ -12,6 +12,9 @@ val FLAG_LIGHT = Color.rgb(255, 214, 64)
 
 fun teamLight(team: Int) = when (team) { 0 -> RED_LIGHT; 1 -> BLUE_LIGHT; else -> Color.WHITE }
 
+/** A person on your side, among all the robots. Nothing else has it. */
+val FRIEND_LIGHT = Color.rgb(255, 115, 235)
+
 /** For what the commander says. Neither team has it, and nor does anything in the arenas. */
 val HINT_LIGHT = Color.rgb(214, 255, 72)
 

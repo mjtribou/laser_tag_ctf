@@ -112,6 +112,13 @@ def test_a_hit_taken_shows_red_edges_and_a_hit_landed_a_mark(hud):
     assert hud._edge.isHidden() and hud.hit.at.isHidden()
 
 
+def test_colours_in_the_scene_come_out_as_meant():
+    from render.canvas import EXPOSURE, FRIEND, in_the_scene
+    for meant, drawn in zip(FRIEND[:3], in_the_scene(FRIEND)):
+        c = drawn * EXPOSURE - 0.004
+        assert c * (6.2 * c + 0.5) / (c * (6.2 * c + 1.7) + 0.06) == pytest.approx(min(meant, 0.93))
+
+
 def test_every_picture_can_be_drawn():
     from render.icons import JOBS, PICTURES, icon, marker
     for name in PICTURES:
