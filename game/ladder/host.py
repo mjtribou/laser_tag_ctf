@@ -4,8 +4,9 @@
 
 The lobby (lobby.py) runs this for every match. What to play comes in as one
 line of JSON, and what happened goes out as lines that begin with a mark; all
-other lines are what the server prints anyway. It ends with the match, or when
-everyone has left.
+other lines are what the server prints anyway. After a round the lobby may say,
+in lines of the same kind, what it now thinks of a player. It ends with the
+match, or when everyone has left.
 """
 from __future__ import annotations
 
@@ -89,6 +90,17 @@ class LadderMatch(LaserTagServer):
         self.guests.pop(pid, None)
         super().remove_player(pid)
 
+    def rating(self, pid: int) -> Dict[str, Any]:
+        if pid in self.guests:
+            return dict(self.guests[pid].get("shown") or {})
+        return {"rating": round(levels()[self.level_of[pid] - 1].rating)} if pid in self.level_of else {}
+
+    def heard(self, news: Mapping[str, Any]) -> None:
+        """Take in what the lobby now thinks of a player."""
+        for guest in self.job["people"]:
+            if guest["player"] == news["player"]:
+                guest["shown"] = news["shown"]
+
     # ---------- What happens ----------
     def build_snapshot(self) -> Dict[str, Any]:
         snapshot = super().build_snapshot()
@@ -134,6 +146,17 @@ class LadderMatch(LaserTagServer):
             )
 
 
+async def listen(match: LadderMatch) -> None:
+    """Hear what the lobby says during the match."""
+    reader = asyncio.StreamReader()
+    try:
+        await asyncio.get_running_loop().connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin)
+    except (ValueError, OSError):
+        return  # the job came from a file, and there is nobody to hear
+    while line := await reader.readline():
+        match.heard(json.loads(line))
+
+
 async def host(job: Mapping[str, Any]) -> None:
     match = LadderMatch(job)
     match.commander_desk.prepare()
@@ -144,6 +167,7 @@ async def host(job: Mapping[str, Any]) -> None:
     over = asyncio.Event()
     match.after_match = over.set
     broadcast = asyncio.create_task(match._broadcast_loop())
+    ears = asyncio.create_task(listen(match))
     until = time.monotonic() + COMING
     while len(match.guests) < len(job["people"]) and time.monotonic() < until:
         await asyncio.sleep(0.05)
@@ -155,6 +179,7 @@ async def host(job: Mapping[str, Any]) -> None:
             await asyncio.sleep(0.25)
             lonely = 0.0 if match.guests else lonely + 0.25
     door.close()
+    tasks.append(ears)
     for t in tasks:
         t.cancel()
     problems = [r for r in await asyncio.gather(*tasks, return_exceptions=True) if isinstance(r, Exception)]

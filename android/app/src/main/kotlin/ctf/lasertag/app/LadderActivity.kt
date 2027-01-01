@@ -19,9 +19,11 @@ import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import ctf.lasertag.core.LastMatch
 import ctf.lasertag.core.Lobby
 import ctf.lasertag.core.LobbyState
 import ctf.lasertag.core.NameWords
+import ctf.lasertag.core.Rating
 import ctf.lasertag.core.Secret
 import ctf.lasertag.core.Standing
 import kotlin.math.PI
@@ -52,6 +54,7 @@ class LadderActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        settings = Settings(this)  // they may have changed during a match
         Speaker.of(this).run { playMusic("menu"); resume() }
         // The connection stays open during a match, so that friends stay together.
         if (lobby == null || state is LobbyState.Lost) enter() else draw()
@@ -140,6 +143,7 @@ class LadderActivity : Activity() {
             Badge(this, you),
             label(you.name, 22f, Color.WHITE).apply { gravity = Gravity.CENTER },
             label(about, 15f, if (gained > 0) GOLD else Color.LTGRAY).apply { gravity = Gravity.CENTER },
+            *listOfNotNull(if (settings.showRatings) you.rating?.let { label(ratingLine(it, s.last), 15f).apply { gravity = Gravity.CENTER } } else null).toTypedArray(),
         ))
         val party = s.party
         val busy = s.waiting || party?.busy == true
@@ -157,6 +161,12 @@ class LadderActivity : Activity() {
         parts += tick("Easier matches, for young or new players", you.young) { lobby?.setYoung(it) }
         parts += pair(button("Account", GRAY) { account() }.apply { textSize = 14f }, button("Back", GRAY) { finish() }.apply { textSize = 14f })
         half(column(*parts.toTypedArray()), dp(32f))
+    }
+
+    /** Tells the player's rating, and how the last match changed it. */
+    private fun ratingLine(now: Rating, last: LastMatch?): String {
+        val before = last?.before?.rating?.value; val after = last?.after?.rating?.value
+        return "MMR $now" + if (before == null || after == null) "" else "  (%+d)".format(after - before)
     }
 
     private fun pair(a: View, b: View) = LinearLayout(this).apply {

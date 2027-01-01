@@ -121,6 +121,10 @@ out["tracers_cleared"] = run_until(lambda: not app.tracers.shots, 3)
 keyboard.buttonDown(KeyboardButton.tab())
 run_until(lambda: app.scoreboard.nodes, 3)
 out["scoreboard"] = [n.getText() for n in app.scoreboard.nodes]
+client.keep_in_state = lambda *what: None  # what whoever runs this has chosen stays
+app.on_key("r", True)
+run_until(lambda: False, 0.2)
+out["scoreboard_switched"] = [n.getText() for n in app.scoreboard.nodes]
 keyboard.buttonUp(KeyboardButton.tab())
 run_until(lambda: not app.scoreboard.nodes, 3)
 out["scoreboard_hides"] = not app.scoreboard.nodes

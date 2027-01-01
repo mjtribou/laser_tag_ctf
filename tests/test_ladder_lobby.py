@@ -7,6 +7,7 @@ import pytest
 
 from game.ladder import accounts as acc
 from game.ladder.host import LadderMatch
+from game.ladder.levels import levels
 from game.ladder.lobby import Lobby
 
 QUICK = {"captures_to_win": 1, "match_restart_seconds": 0.5, "rounds": {"after_seconds": 0.5}, "assault": {"ready_seconds": 0.5, "round_seconds": 4.0}}
@@ -86,7 +87,7 @@ def test_a_player_comes_back_and_nobody_else_gets_in(tmp_path):
         me = Device(port)
         home = await me.come_in(young=True)
         assert home["you"]["name"] == "Brave Badger" and home["you"]["young"] and home["you"]["league"] == "Bronze" and home["last"] is None
-        assert "rating" not in json.dumps(home)
+        assert home["you"]["rating"] == round(levels()[0].rating) and home["you"]["guess"]
         await me.say(type="rename", name="Something Rude")
         assert (await me.hear("home"))["you"]["name"] == "Brave Badger"
         await me.say(type="rename", name="Clever Otter")
@@ -123,10 +124,11 @@ def test_a_match_changes_what_is_known_about_a_player(tmp_path):
         welcome, last = await me.play(go)
         assert welcome["type"] == "welcome" and welcome["team"] == (0 if go["attack"] else 1)
         mine = next(p for p in last["players"] if p["pid"] == welcome["pid"])
-        assert mine["name"] == "Brave Badger" and len(last["players"]) == 10
+        assert mine["name"] == "Brave Badger" and len(last["players"]) == 10 and all(p["rating"] for p in last["players"])
         home = await me.hear("home", patience=20.0)
         now = lobby.accounts.find(acc.label(me.secret))
         assert now.rounds >= 1 and now.skill != before.skill and home["last"]["won"] + home["last"]["lost"] == now.rounds == home["you"]["rounds"]
+        assert mine["rating"] == home["last"]["after"]["rating"] != home["last"]["before"]["rating"]  # the scores keep up with every round
         assert len(lobby.accounts.history(now)) == now.rounds and not lobby.playing
 
     with_lobby(tmp_path, story)
@@ -163,7 +165,7 @@ def test_robots_have_the_levels_that_were_chosen(monkeypatch, run_ticks, clock):
     from pathlib import Path
 
     monkeypatch.chdir(Path(__file__).resolve().parents[1])
-    match = LadderMatch({"port": 0, "map": "saltmarket", "team": 1, "people": [{"player": 5, "name": "Tiny Yeti", "ticket": "t"}], "mates": [2, 2, 3, 3], "foes": [1, 1, 1, 2, 2]})
+    match = LadderMatch({"port": 0, "map": "saltmarket", "team": 1, "people": [{"player": 5, "name": "Tiny Yeti", "ticket": "t", "shown": {"rating": 777, "guess": True}}], "mates": [2, 2, 3, 3], "foes": [1, 1, 1, 2, 2]})
     assert match._let_in({"ticket": "nope"}, "x") is None and match._let_in({}, "x") is None
     pid = match._let_in({"ticket": "t"}, "x")
     assert match.gs.players[pid].name == "Tiny Yeti" and match._let_in({"ticket": "t"}, "x") is None
@@ -174,6 +176,11 @@ def test_robots_have_the_levels_that_were_chosen(monkeypatch, run_ticks, clock):
 
     assert found(1) == [2, 2, 3, 3] and found(0) == [1, 1, 1, 2, 2]
     assert all(match.bot_brains[p].reflex is not None for p in match.level_of)  # they fight as they have learned to
+    shown = {p["pid"]: p.get("rating") for p in match.build_snapshot()["players"]}
+    assert shown.pop(pid) == 777 and all(shown[p] == round(levels()[level - 1].rating) for p, level in match.level_of.items())
+    match.heard({"player": 5, "shown": {"rating": 790, "guess": False}})
+    mine = next(p for p in match.build_snapshot()["players"] if p["pid"] == pid)
+    assert mine["rating"] == 790 and not mine["guess"]
     skills = [match.bot_brains[p].skill.aim for p, level in match.level_of.items() if level == 1]
     assert max(skills) < -0.6
     match.remove_player(pid)  # someone stands in, and goes again

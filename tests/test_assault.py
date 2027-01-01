@@ -236,6 +236,18 @@ def test_defenders_all_go_to_where_the_flag_is_seen():
     assert {ground.end_of(o.place) for o in orders.values()} == {End.A, End.B}
 
 
+def test_scores_say_how_strong_robots_are(make_server, run_ticks):
+    server = make_server(server={"rounds": ROUNDS, "assault": RULES}, bots=3, map_file=_town("terraces"))
+    me = server.add_player("Red", team=TEAM_RED)
+    run_ticks(server, 0.2)
+    for pid, brain in server.bot_brains.items():
+        brain.skill = replace(brain.skill, wits=0.1 * pid, aim=0.1 * pid, eyes=0.1 * pid)
+    shown = {p["pid"]: p.get("rating") for p in server.build_snapshot()["players"]}
+    assert shown.pop(me) is None  # people have a rating only on the ladder
+    ratings = [shown[pid] for pid in sorted(shown)]
+    assert len(ratings) >= 5 and ratings == sorted(ratings) and 700 < ratings[0] < ratings[-1] < 2100
+
+
 def test_people_are_told_what_to_do(make_server, run_ticks):
     server = make_server(server={"rounds": ROUNDS, "assault": RULES}, bots=3, map_file=_town("terraces"))
     server.commander_desk._chosen = {TEAM_RED: "Comet", TEAM_BLUE: "Warden"}

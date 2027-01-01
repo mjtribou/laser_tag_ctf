@@ -82,6 +82,7 @@ def test_client_connects_plays_and_draws_the_world(tmp_path):
 
     assert "TEAM WINS" in seen["banner"] and "Next match in" in seen["banner"]
     assert "Smoke" in seen["scoreboard"]
+    assert ("MMR" in seen["scoreboard"]) != ("MMR" in seen["scoreboard_switched"])
     assert seen["scoreboard_hides"]
 
     assert seen["chunks"] == 30

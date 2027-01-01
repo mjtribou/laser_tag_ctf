@@ -46,6 +46,7 @@ data class WatchHud(
     val way: Way, val auto: Boolean, val name: String = "", val team: Int = NEUTRAL,
     /** What there is to say about them, and whether they have a flag. */
     val note: String = "", val carries: Boolean = false, val alive: Boolean = true,
+    val rating: Rating? = null,
 )
 
 /** A match that you only watch. Nothing is predicted: everything is where the server's updates have it. */
@@ -131,7 +132,7 @@ class Spectator(session: Session, private val controls: Controls, private val wa
             val carries = s.flags.any { it.carriedBy == p.pid }
             val by = taggedBy[p.pid]
             WatchHud(
-                watch.way, watch.auto, p.name, p.team, carries = carries, alive = p.alive,
+                watch.way, watch.auto, p.name, p.team, carries = carries, alive = p.alive, rating = p.rating,
                 note = when {
                     !p.alive -> if (by.isNullOrEmpty()) "Out" else "Tagged by $by"
                     Director.isCapturing(p, s, arena.capturePoints) -> "Capturing"

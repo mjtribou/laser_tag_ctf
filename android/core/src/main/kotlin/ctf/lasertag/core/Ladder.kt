@@ -60,6 +60,7 @@ class Secret private constructor(private val bytes: ByteArray) {
 data class Standing(
     val name: String, val young: Boolean, val rounds: Int, val won: Int,
     val league: String, val number: Int, val stars: Int, val of: Int, val progress: Double,
+    val rating: Rating? = null,
 ) {
     /** All stars so far, to compare with. */
     val total get() = number * (of + 1) + stars
@@ -67,7 +68,7 @@ data class Standing(
     companion object {
         fun parse(m: Map<String, Any?>) = Standing(
             m.text("name", "?"), m.bool("young"), m.int("rounds"), m.int("won"), m.text("league"), m.int("number"),
-            m.int("stars").coerceIn(0, 9), m.int("of", 3).coerceIn(1, 9), m.num("progress").coerceIn(0.0, 1.0),
+            m.int("stars").coerceIn(0, 9), m.int("of", 3).coerceIn(1, 9), m.num("progress").coerceIn(0.0, 1.0), Rating.parse(m),
         )
     }
 }

@@ -103,6 +103,7 @@ fun Context.playSettings(s: Settings): List<View> {
         reach,
         tick("Commander hints", s.hints) { s.hints = it },
         tick("Vibrate", s.vibrate) { s.vibrate = it },
+        tick("Show ratings (MMR) of players and robots", s.showRatings) { s.showRatings = it },
         tick("Show frame rate and ping", s.showRate) { s.showRate = it },
     ) + soundSettings(s)
 }

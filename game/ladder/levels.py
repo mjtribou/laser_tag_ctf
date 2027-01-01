@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+from bisect import bisect
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, NamedTuple, Tuple
@@ -39,6 +40,15 @@ def measured() -> Dict[str, Any]:
 def levels() -> Tuple[Level, ...]:
     ratings = measured()["ratings"]
     return tuple(Level(i, skill, float(rating)) for i, (skill, rating) in enumerate(zip(SKILLS, ratings), 1))
+
+
+def rating_of(skill: float) -> float:
+    """Return how strong robots of a skill are, from the levels below and above it."""
+    all_ = levels()
+    below = max(0, min(len(all_) - 2, bisect(SKILLS, skill) - 1))
+    a, b = all_[below], all_[below + 1]
+    share = max(0.0, min(1.0, (skill - a.skill) / (b.skill - a.skill)))
+    return a.rating + share * (b.rating - a.rating)
 
 
 def chance(ours: float, theirs: float, ease: float = 0.0) -> float:

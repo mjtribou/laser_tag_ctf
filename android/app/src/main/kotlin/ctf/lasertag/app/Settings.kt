@@ -84,6 +84,10 @@ class Settings(context: Context) {
     @Volatile var showRate = kept.getBoolean("show_rate", false)
         set(v) { field = v; kept.edit().putBoolean("show_rate", v).apply() }
 
+    /** Whether to show how strong everyone is, as a number. Off at first: for children, leagues and stars are enough. */
+    @Volatile var showRatings = kept.getBoolean("show_ratings", false)
+        set(v) { field = v; kept.edit().putBoolean("show_ratings", v).apply() }
+
     /** 0 shows the whole arena on the mini map, and 1 what is around you, with ahead at the top. */
     @Volatile var miniMap = kept.getInt("mini_map", 0)
         set(v) { field = v; kept.edit().putInt("mini_map", v).apply() }

@@ -238,7 +238,7 @@ class Lobby:
         robots = choose([p.skill.rating for p in people], 5, team == TEAM_RED, odds)
         return {
             "port": port, "map": self._dice.choice(MAPS), "theme": self._dice.choice(self._themes), "team": team, "per_team": 5,
-            "people": [{"player": p.number, "name": p.name, "ticket": secrets.token_urlsafe(18)} for p in people],
+            "people": [{"player": p.number, "name": p.name, "ticket": secrets.token_urlsafe(18), "shown": p.skill.shown()} for p in people],
             "mates": [m.number for m in robots.mates], "foes": [f.number for f in robots.foes], "gameplay": self._gameplay, "server": self._server,
         }
 
@@ -288,6 +288,8 @@ class Lobby:
                         await self._send(v, go)
                 elif event["event"] == "round":
                     self._count(accounts, event)
+                    shown = accounts[event["player"]].skill.shown()
+                    process.stdin.write((json.dumps({"player": event["player"], "shown": shown}) + "\n").encode())  # for the scores
                 else:
                     for number in accounts:
                         self._going.pop(number, None)

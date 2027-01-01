@@ -19,7 +19,18 @@ class PlayerState(
     val landed: Int? = null,
     val blaster: Blaster = Blaster.PULSE,
     val gadget: Gadget = Gadget.BLAST,
+    /** How strong they are, or null if the server does not know. */
+    val rating: Rating? = null,
 )
+
+/** How strong someone is, as a number. While it is a [guess], much about them is not known yet. */
+data class Rating(val value: Int, val guess: Boolean = false) {
+    override fun toString() = if (guess) "$value?" else "$value"
+
+    companion object {
+        fun parse(m: Map<String, Any?>): Rating? = m.intOrNull("rating")?.let { Rating(it, m.bool("guess")) }
+    }
+}
 
 /** [key] tells the flags apart. [backIn] is how many seconds a flag stays away, or 0. */
 class FlagState(val key: Int, val atBase: Boolean, val carriedBy: Int?, val at: Vec, val backIn: Double)
@@ -142,7 +153,7 @@ class Snapshot(
                 grenades = m.intOrNull("grenades"), grenadeIn = m.num("grenade_in"),
                 crouching = m.bool("crouching"),
                 health = m.num("hp", 1.0), mostHealth = m.int("max_hp", 1), landed = m.intOrNull("landed"),
-                blaster = Blaster.of(m["blaster"] as? String), gadget = Gadget.of(m["gadget"] as? String),
+                blaster = Blaster.of(m["blaster"] as? String), gadget = Gadget.of(m["gadget"] as? String), rating = Rating.parse(m),
             )
         }
 

@@ -622,7 +622,8 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         val mid = width / 2f; val y = bottom - dp(5f)
         text.typeface = bold
         text.textSize = dp(17f); val name = text.measureText(hud.name)
-        text.textSize = dp(13f); val note = if (hud.note.isEmpty()) 0f else text.measureText(hud.note) + dp(10f)
+        val about = listOfNotNull(hud.rating?.takeIf { settings.showRatings }?.let { "MMR $it" }, hud.note.ifEmpty { null }).joinToString("   ")
+        text.textSize = dp(13f); val note = if (about.isEmpty()) 0f else text.measureText(about) + dp(10f)
         val half = (name + note) / 2
         box.set(mid - half - dp(14f), y - dp(20f), mid + half + dp(14f), y + dp(9f))
         paint.style = Paint.Style.FILL
@@ -631,7 +632,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         paint.color = if (hud.carries) FLAG_LIGHT else color(hud.team)
         c.drawRect(mid - half, y - dp(20f), mid + half, y - dp(17.5f), paint)
         write(c, hud.name, mid - half, y, 17f, if (hud.alive) color(hud.team) else Color.GRAY, Paint.Align.LEFT)
-        write(c, hud.note, mid + half, y, 13f, if (hud.carries) FLAG_LIGHT else Color.LTGRAY, Paint.Align.RIGHT)
+        write(c, about, mid + half, y, 13f, if (hud.carries) FLAG_LIGHT else Color.LTGRAY, Paint.Align.RIGHT)
     }
 
     private fun drawIcon(c: Canvas, s: Spot, alpha: Int = 255) {
@@ -694,7 +695,8 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
 
     // ---------- Scores ----------
     private fun drawScores(c: Canvas, hud: HudState) {
-        val wide = min(dp(680f), right - left - dp(120f)); val from = width / 2f - wide / 2
+        val rated = settings.showRatings
+        val wide = min(dp(if (rated) 780f else 680f), right - left - dp(120f)); val from = width / 2f - wide / 2
         val teams = listOf(RED, BLUE).map { t -> players.filter { it.team == t }.sortedByDescending { it.tags } }
         val rows = teams.maxOf { it.size }.coerceAtLeast(1)
         val line = min(dp(24f), (bottom - top - dp(110f)) / (rows + 2.3f)); val y0 = top + dp(58f)
@@ -705,7 +707,8 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         val me = client?.session?.pid
         for ((t, team) in teams.withIndex()) {
             val x = from + t * (wide / 2 + dp(8f)); val w = wide / 2 - dp(8f)
-            val columns = listOf("Tags" to 0.52f, "Outs" to 0.66f, "Caps" to 0.8f, "Ping" to 0.95f)
+            val columns = if (rated) listOf("MMR" to 0.5f, "Tags" to 0.63f, "Outs" to 0.74f, "Caps" to 0.85f, "Ping" to 0.96f)
+                else listOf("Tags" to 0.52f, "Outs" to 0.66f, "Caps" to 0.8f, "Ping" to 0.95f)
             write(c, if (t == RED) "RED  ${hud.score[RED]}" else "BLUE  ${hud.score[BLUE]}", x, y0 + line, 15f, color(t), Paint.Align.LEFT)
             for ((name, at) in columns) write(c, name, x + w * at, y0 + line, 10f, Color.LTGRAY, heavy = false)
             // Below the score, who leads them.
@@ -719,9 +722,9 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
                 // What the others have, you find out by looking.
                 var name = if (t == hud.team && hud.blaster != null) "${p.name} (${p.blaster.label})" else p.name
                 text.textSize = dp(13f); text.typeface = bold
-                while (name.length > 1 && text.measureText(name) > w * 0.44f) name = name.dropLast(1)
+                while (name.length > 1 && text.measureText(name) > w * (if (rated) 0.41f else 0.44f)) name = name.dropLast(1)
                 write(c, name, x, y, 13f, if (p.alive) color(t) else Color.GRAY, Paint.Align.LEFT)
-                for ((value, column) in listOf(p.tags, p.outs, p.captures, p.ping).zip(columns)) write(c, "$value", x + w * column.second, y, 13f, heavy = false)
+                for ((value, column) in (listOfNotNull(if (rated) p.rating ?: "–" else null) + listOf(p.tags, p.outs, p.captures, p.ping)).zip(columns)) write(c, "$value", x + w * column.second, y, 13f, heavy = false)
             }
         }
     }

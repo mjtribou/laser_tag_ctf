@@ -103,7 +103,7 @@ class Account:
 
     def shown(self) -> Dict[str, Any]:
         """Return what the player gets to see."""
-        return {"name": self.name, "young": self.young, "rounds": self.rounds, "won": self.won, **standing(self.skill, self.best).snapshot()}
+        return {"name": self.name, "young": self.young, "rounds": self.rounds, "won": self.won, **standing(self.skill, self.best).snapshot(), **self.skill.shown()}
 
 
 class Accounts:

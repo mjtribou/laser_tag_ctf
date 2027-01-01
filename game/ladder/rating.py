@@ -3,13 +3,13 @@
 After every round this moves towards whatever explains best what happened: who
 won, against which robots, and whom the player put out or was put out by. A
 round won against the odds counts for more than one that was as good as won.
-Players do not get to see the number, only their league (see leagues.py).
+Players see their league (see leagues.py), and the number only if they turn that on.
 """
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
-from typing import Iterable, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, Optional, Sequence, Tuple
 
 from .levels import SCALE, chance, levels, measured
 
@@ -17,6 +17,7 @@ NEW, YOUNG = 4, 1  # the levels that a new player is thought to be like, and one
 UNSURE, SUREST = 320.0, 55.0
 DRIFT = 9.0  # how much a player may change from one round to the next
 MOST = 150.0  # that one round may change it
+SETTLED = 120.0  # as sure as this, the number is no longer a first guess
 DUEL_WORTH = 0.5  # duels of one round are not independent of each other, nor all there is to playing well
 
 
@@ -31,6 +32,10 @@ class Skill:
     def safe(self) -> float:
         """A rating that the player very likely has reached."""
         return self.rating - 2.0 * self.unsure
+
+    def shown(self) -> Dict[str, Any]:
+        """Return the number to show, and whether it is still a guess."""
+        return {"rating": round(self.rating), "guess": self.unsure > SETTLED}
 
 
 def fresh(young: bool = False) -> Skill:

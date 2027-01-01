@@ -1498,6 +1498,7 @@ class GameApp(ShowBase):
             self.grenade_text.hide()
             self.blaster_text.hide()
         self.scoreboard = Scoreboard(self)
+        self.show_ratings = bool(from_state("show_ratings", self.settings.get("show_ratings", False)))  # how strong everyone is, as a number
         self.notice = ""  # about the connection. Set on the network's thread, and shown by update_task
         self.server_is_back = False  # after it hung up. Then this match is over, and another can begin
         self.notice_text = OnscreenText(text="", pos=(0, 0.1), fg=(1, 1, 1, 1), shadow=(0, 0, 0, 1), scale=0.07, mayChange=True)
@@ -1530,7 +1531,7 @@ class GameApp(ShowBase):
 
         # key state
         self.keys = set()
-        for key in ["w", "a", "s", "d", "space", "control", "shift", "e", "tab", "m", "n", "-", "=", *CHOOSE, *CHOOSE_GADGET]:
+        for key in ["w", "a", "s", "d", "space", "control", "shift", "e", "tab", "m", "n", "r", "-", "=", *CHOOSE, *CHOOSE_GADGET]:
             self.accept(key, self.on_key, [key, True])
             self.accept(key + "-up", self.on_key, [key, False])
         self.accept("escape", sys.exit)
@@ -2391,6 +2392,10 @@ class GameApp(ShowBase):
             self.mini_map.switch() if key == "n" else self.mini_map.zoom(1 if key == "-" else -1)
             self.msg_feed.move_to(self._below_mini_map())
             keep_in_state("mini_map", {"around": self.mini_map.around, "reach": self.mini_map.reach})
+        if down and key == "r":
+            self.show_ratings = not self.show_ratings
+            self.msg_feed.add_parts([("Ratings in the scores" if self.show_ratings else "Ratings hidden", None)])
+            keep_in_state("show_ratings", self.show_ratings)
         if down and key in CHOOSE:
             self.wanted_blaster = CHOOSE[key]
         if down and key in CHOOSE_GADGET:

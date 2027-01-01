@@ -32,6 +32,7 @@ from game.bot_grenades import Grenade
 from game.bot_vision import lookout_spots, open_between
 from game.commander.desk import CommanderDesk
 from game.hearing import Hearing
+from game.ladder.levels import rating_of
 from game.reflexes import make_reflexes
 from game.ecs import (
     World as ECSWorld,
@@ -1205,6 +1206,8 @@ class LaserTagServer:
             teams_state=self.game_mode.team_snapshot(),
         )
         self.sent_updates.add(now_t, snapshot["players"])
+        for p in snapshot["players"]:
+            p.update(self.rating(p["pid"]))
         if self._match_restart_at is not None:
             snapshot["match_restart_in"] = max(0.0, self._match_restart_at - now_t)
         snapshot["effects"] = self.take_effects()
@@ -1213,6 +1216,17 @@ class LaserTagServer:
         snapshot["commanders"] = {team: getattr(leaders.get(team), "name", None) for team in (TEAM_RED, TEAM_BLUE)}
 
         return snapshot
+
+    def rating(self, pid: int) -> Dict[str, Any]:
+        """Return how strong a player is, to show to those who want to know, or nothing if that is not known.
+
+        Robots are as strong as their skill makes them, which was measured in attack and defend. People have a rating only on the ladder.
+        """
+        brain = self.bot_brains.get(pid)
+        if brain is None or not self.mapdata.assault:
+            return {}
+        skill = brain.skill
+        return {"rating": round(rating_of((skill.wits + skill.aim + skill.eyes) / 3.0))}
 
     def own_state(self, pid: int) -> Optional[Dict[str, Any]]:
         """Return what a client needs to predict its own player, or None while they cannot move."""

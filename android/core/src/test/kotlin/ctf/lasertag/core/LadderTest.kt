@@ -18,7 +18,7 @@ class LadderTest {
         for (bad in listOf(null, "", "ABCD", "ABCD-EFGH-JKLM-NP2ß", "ABCD-EFGH-JKLM-NP234")) assertNull(Secret.of(bad))
     }
 
-    private val you = """{"name": "Brave Badger", "young": false, "rounds": 3, "won": 1, "league": "Silver", "number": 1, "stars": 2, "of": 3, "progress": 0.4}"""
+    private val you = """{"name": "Brave Badger", "young": false, "rounds": 3, "won": 1, "league": "Silver", "number": 1, "stars": 2, "of": 3, "progress": 0.4, "rating": 1210, "guess": true}"""
 
     /** A lobby that says [lines], each after hearing something, and keeps what it hears. */
     private fun talk(vararg lines: String, story: (Lobby, (Class<*>) -> LobbyState, LinkedBlockingQueue<Map<String, Any?>>) -> Unit) = ServerSocket(0).use { server ->
@@ -48,7 +48,7 @@ class LadderTest {
         assertEquals(listOf("Tiny Yeti"), new.names.some(3).distinct())
         lobby.begin("Tiny Yeti", true)
         val home = next(LobbyState.Home::class.java) as LobbyState.Home
-        assertEquals("Silver", home.you.league); assertEquals(6, home.you.total); assertNull(home.last); assertNull(home.party)
+        assertEquals("Silver", home.you.league); assertEquals(6, home.you.total); assertEquals("1210?", home.you.rating.toString()); assertNull(home.last); assertNull(home.party)
         lobby.play()
         assertTrue((next(LobbyState.Home::class.java) as LobbyState.Home).waiting)
         lobby.play()

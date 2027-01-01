@@ -53,7 +53,7 @@ Additional preferences (FOV, HUD scale, audio, keybinds, etc.) can be set in `co
 - `N` switch the mini map between the whole arena and a round one with you in the middle, `-` and `=` zoom that one out and in
 - `WASD` move, `Space` jump, `Shift` or `Ctrl` walk, which is nearly silent, `E` interact
 - `Mouse` to aim, `LMB` fire, hold for continuous shots
-- `Tab` toggles the scoreboard, `M` turns the sound off and on
+- `Tab` shows the scores, `R` adds to them how strong each player and robot is (MMR) or leaves that out, `M` turns the sound off and on
 
 Mouse sensitivity, invert-Y, and similar controls tweaks live under `controls` in the config.
 

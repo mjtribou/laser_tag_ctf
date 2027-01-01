@@ -4,6 +4,13 @@ from panda3d.core import TextNode
 from game.blasters import ABOUT, known
 from game.constants import TEAM_RED, TEAM_BLUE
 
+
+def rating_text(player):
+    """Return how strong a player is, with a question mark while that is a guess."""
+    rating = player.get("rating")
+    return "-" if rating is None else f"{rating}{'?' if player.get('guess') else ''}"
+
+
 class Scoreboard:
     def __init__(self, app):
         self.app = app
@@ -59,6 +66,9 @@ class Scoreboard:
             scale=0.045,
         )
         self.nodes.extend([header, header_stats])
+        rated = self.app.show_ratings
+        if rated:
+            self.nodes.append(OnscreenText("MMR", pos=(base_x + 1.3, y), align=TextNode.ARight, fg=(1, 1, 1, 1), scale=0.045))
         y -= line
         for team in (TEAM_RED, TEAM_BLUE):
             tname = "RED" if team == TEAM_RED else "BLUE"
@@ -106,5 +116,7 @@ class Scoreboard:
                     scale=0.045,
                 )
                 self.nodes.extend([name_node, stat_node])
+                if rated:
+                    self.nodes.append(OnscreenText(rating_text(p), pos=(base_x + 1.3, y), align=TextNode.ARight, fg=(1, 1, 1, 1), scale=0.045))
                 y -= line
             y -= line * 0.5

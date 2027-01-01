@@ -6,7 +6,7 @@ import pytest
 from game.ladder import accounts as acc
 from game.ladder.choice import choose, near, wanted
 from game.ladder.leagues import LEAGUES, STARS, floors, standing
-from game.ladder.levels import chance, levels
+from game.ladder.levels import chance, levels, rating_of
 from game.ladder.rating import SUREST, Round, Skill, after, ease, fresh, strength
 
 
@@ -16,6 +16,18 @@ def test_levels_get_better():
     assert all(a.skill < b.skill and a.rating <= b.rating for a, b in zip(every, every[1:]))
     assert every[-1].rating - every[0].rating > 400
     assert chance(1700, 1500) == pytest.approx(0.76, abs=0.01) and chance(1500, 1500, 0.0) == 0.5
+
+
+def test_every_skill_has_a_rating():
+    for level in levels():
+        assert rating_of(level.skill) == pytest.approx(level.rating)
+    assert levels()[4].rating < rating_of((levels()[4].skill + levels()[5].skill) / 2) < levels()[5].rating
+    assert rating_of(-1.0) == levels()[0].rating and rating_of(1.0) == levels()[-1].rating
+
+
+def test_a_rating_is_a_guess_until_enough_is_known():
+    assert fresh().shown() == {"rating": round(levels()[3].rating), "guess": True}
+    assert Skill(1234.4, SUREST).shown() == {"rating": 1234, "guess": False}
 
 
 def test_a_win_against_the_odds_counts_for_more():
@@ -130,7 +142,7 @@ def test_accounts(tmp_path):
     again = book.find(who)
     assert again == me and again.rounds == acc.KEEPS + 20 and again.best >= 1
     assert len(book.history(me)) <= acc.KEEPS
-    assert set(me.shown()) == {"name", "young", "rounds", "won", "league", "number", "stars", "of", "progress"}  # and not the rating
+    assert set(me.shown()) == {"name", "young", "rounds", "won", "league", "number", "stars", "of", "progress", "rating", "guess"}
     book.forget(me)
     assert book.find(who) is None and book.history(me) == []
 
