@@ -17,7 +17,7 @@ from typing import Any, Dict, NamedTuple, Tuple
 FILE = Path(__file__).resolve().parents[2] / "configs" / "robot_ratings.json"
 SCALE = 400.0 / math.log(10.0)  # as in chess: 200 more is a chance of 76 %
 SPREAD = 0.05  # robots of a level are never quite the same
-SKILLS = (-0.95, -0.6, -0.3, -0.05, 0.15, 0.35, 0.55, 0.72, 0.86, 0.96)  # of levels 1 to 10
+SKILLS = (-0.95, -0.69, -0.39, -0.1, 0.16, 0.37, 0.55, 0.71, 0.84, 0.96)  # of levels 1 to 10, so that each is about as much better than the one before
 
 
 class Level(NamedTuple):

@@ -28,6 +28,7 @@ TOWNS = ("saltmarket", "terraces", "quayside")
 MIDDLE = 7  # the level that is given a rating of 1500, about as good as robots were before there were levels
 SECONDS = 150.0  # of a match
 LOOSE = 1000.0  # how far apart ratings may be without good reason
+CURVE = 3  # the power of skill up to which ratings follow it
 
 
 def play(job: Tuple[int, int, int]) -> Dict[str, Any]:
@@ -49,18 +50,25 @@ def play(job: Tuple[int, int, int]) -> Dict[str, Any]:
     return {"a": a, "b": b, "rounds": rounds, "tags": list(result.tags)}
 
 
-def fit(games: Sequence[Tuple[int, int, int, int]], levels: int, middle: int, side: bool = True) -> Tuple[List[float], float, List[float]]:
+def fit(games: Sequence[Tuple[int, int, int, int]], skills: Sequence[float], middle: int, side: bool = True) -> Tuple[List[float], float, List[float]]:
     """Return ratings, how much easier the first of two has it, and how unsure each rating is.
 
     ``games`` has two levels from 1, and how often the first and the second won.
+    Ratings lie on a smooth curve over ``skills``. Each level by itself would
+    take many more matches: chance alone once made one step three times another.
     """
+    levels, x = len(skills), np.asarray(skills, float) - skills[middle - 1]
+    shape = np.zeros((levels + 1, CURVE + 1))
+    shape[:levels, :CURVE] = x[:, None] ** np.arange(1, CURVE + 1)
+    shape[levels, CURVE] = 1.0
     rows, wins, times = np.zeros((len(games), levels + 1)), np.zeros(len(games)), np.zeros(len(games))
     for i, (a, b, won, lost) in enumerate(games):
         rows[i, a - 1] += 1.0
         rows[i, b - 1] -= 1.0
         rows[i, levels] = float(side)
         wins[i], times[i] = won, won + lost
-    at, loose = np.zeros(levels + 1), np.full(levels + 1, (SCALE / LOOSE) ** 2)
+    rows = rows @ shape
+    at, loose = np.zeros(shape.shape[1]), np.full(shape.shape[1], (SCALE / LOOSE) ** 2)
     for _ in range(100):
         p = 1.0 / (1.0 + np.exp(-rows @ at))
         curve = (rows * (times * p * (1 - p))[:, None]).T @ rows + np.diag(loose)
@@ -68,10 +76,9 @@ def fit(games: Sequence[Tuple[int, int, int, int]], levels: int, middle: int, si
         at += np.clip(step, -1.0, 1.0)
         if np.abs(step).max() < 1e-9:
             break
-    against = np.eye(levels + 1)[:levels]
-    against[:, middle - 1] -= 1.0
+    against = shape[:levels]
     unsure = np.sqrt(np.maximum(0.0, np.diag(against @ np.linalg.inv(curve) @ against.T)))
-    return [float(v) for v in (at[:levels] - at[middle - 1]) * SCALE], float(at[levels] * SCALE), [float(v) for v in unsure * SCALE]
+    return [float(v) for v in against @ at * SCALE], float(at[CURVE] * SCALE), [float(v) for v in unsure * SCALE]
 
 
 def totals(played: Iterable[Dict[str, Any]], what: str) -> List[Tuple[int, int, int, int]]:
@@ -85,9 +92,9 @@ def totals(played: Iterable[Dict[str, Any]], what: str) -> List[Tuple[int, int, 
 def summary(played: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     """Return what to write down about these matches."""
     rounds, duels = totals(played, "rounds"), totals(played, "tags")
-    ratings, ease, unsure = fit(rounds, len(SKILLS), MIDDLE)
+    ratings, ease, unsure = fit(rounds, SKILLS, MIDDLE)
     # A duel is less one-sided than a round, by the same factor everywhere.
-    in_duels, _, _ = fit(duels, len(SKILLS), MIDDLE)
+    in_duels, _, _ = fit(duels, SKILLS, MIDDLE)
     share = float(np.dot(ratings, in_duels) / max(1e-9, np.dot(ratings, ratings)))
     # Someone better never has a lower rating.
     for i in range(1, len(ratings)):

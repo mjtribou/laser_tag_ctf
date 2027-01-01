@@ -159,9 +159,9 @@ def test_names_are_only_made_of_words_from_the_list(tmp_path):
 
 
 def test_level_ratings_can_be_found_from_results():
-    from training.levels import fit, jobs, summary
+    from training.levels import jobs, summary
 
-    dice, true, side = random.Random(3), [0, 150, 280, 400, 520, 640, 760, 860, 930, 980], 60
+    dice, true, side = random.Random(3), [0, 140, 290, 430, 560, 690, 800, 890, 960, 1020], 60
     played = []
     for a, b, _ in jobs(300, 1):
         n = [dice.random() < chance(true[a - 1], true[b - 1], side) for _ in range(5)]
@@ -169,4 +169,5 @@ def test_level_ratings_can_be_found_from_results():
         played.append({"a": a, "b": b, "rounds": [sum(n), 5 - sum(n)], "tags": [sum(d), 15 - sum(d)]})
     found = summary(played)
     assert found["ratings"] == sorted(found["ratings"]) and found["attackers"] == pytest.approx(side, abs=40)
-    assert found["ratings"][-1] - found["ratings"][0] == pytest.approx(980, abs=160) and found["duels"] == pytest.approx(0.5, abs=0.12)
+    assert [r - found["ratings"][6] for r in found["ratings"]] == pytest.approx([t - true[6] for t in true], abs=90)
+    assert found["duels"] == pytest.approx(0.5, abs=0.12)
