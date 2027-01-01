@@ -46,6 +46,7 @@ def make_commander(name: str, seed: Optional[float] = None, rounds: bool = False
         key = random.choice(sorted(choices or known))
     if key in trained:
         weights, about = load(trained[key])
+        seed = random.getrandbits(32) if seed is None else seed  # so that the same dice give the same match, as with the others
         return command(trained[key].stem, weights, about["version"], seed, warmth=about.get("warmth", 1.0), about=about.get("about", ""), **({"mirror": False} if side else {}))
     if key not in known:
         raise ValueError(f"There is no commander '{name}'. Choose from: random, scripted, learned, none, {', '.join([*people, *files])}")

@@ -229,6 +229,7 @@ class GameMode:
         if target_acquire_range < engagement_range:
             target_acquire_range = engagement_range
 
+        dealt = self.server.dealt_skills.get(team)
         brain = AStarBotBrain(
             team,
             base_pos,
@@ -240,7 +241,7 @@ class GameMode:
             engagement_range_m=engagement_range,
             target_acquire_range_m=target_acquire_range,
             fov_deg=bot_cfg.get("fov_deg", (90.0, 60.0)),
-            skill=roll(self._skill_settings(bot_cfg, team)),
+            skill=dealt.pop() if dealt else roll(self._skill_settings(bot_cfg, team)),
             gameplay=self.server.cfg.get("gameplay", {}) if bot_cfg.get("grenades", True) else None,
         )
         reflexes = self.server.reflexes[team]

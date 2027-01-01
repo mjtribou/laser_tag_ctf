@@ -37,7 +37,7 @@
       },
       "commanders": { "red": "random", "blue": "random" },
       "names": "configs/bot_names.json",
-      "skill": { "level": 0.6, "spread": 0.2 },
+      "skill": { "level": 0.6, "spread": 0.2, "even": true },
       "fov_deg": [90.0, 60.0],
       "hearing": true,
       "engagement_range_m": 200.0,

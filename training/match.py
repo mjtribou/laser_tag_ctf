@@ -83,6 +83,8 @@ def config(setup: Setup) -> Dict[str, Any]:
     cfg["server"]["bot"]["reflexes"] = dict(setup.reflexes) if setup.reflexes else None
     if setup.skill is not None:
         cfg["server"]["bot"]["skill"] = dict(setup.skill)
+    else:
+        cfg["server"]["bot"]["skill"].pop("even", None)  # teams are as luck will have it
     return cfg
 
 

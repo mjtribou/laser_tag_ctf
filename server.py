@@ -26,13 +26,14 @@ from game.transform import wrap_pi, deg_to_rad, rad_to_deg, forward_vector, head
 from game.blasters import BLASTERS
 from game.gadgets import BLAST, SENSOR, SMOKE, STANDS, Field, allowed as allowed_gadgets, rules_for as rules_for_gadget
 from game.bot_names import BotNames
+from game.bot_skill import BotSkill
 from game.bot_ai import Lookout, SimpleBotBrain, forget_all_enemies, report_enemy, sightings
 from game.bot_coordination import SquadCoordinator
 from game.bot_grenades import Grenade
 from game.bot_vision import lookout_spots, open_between
 from game.commander.desk import CommanderDesk
 from game.hearing import Hearing
-from game.ladder.levels import rating_of
+from game.even_teams import deal, evener_without, rating as robot_rating
 from game.reflexes import make_reflexes
 from game.ecs import (
     World as ECSWorld,
@@ -203,6 +204,7 @@ class LaserTagServer:
         self.killfeed: List[Dict[str, Any]] = []
         self.messagefeed: List[Dict[str, Any]] = []
         self.nav_graph = None
+        self.dealt_skills: Dict[int, List[BotSkill]] = {}  # for the next bots of each team, if teams are to be even
         self.bot_debug: Dict[int, Dict[str, Any]] = {}
         self._bot_debug_viewers: Set[asyncio.StreamWriter] = weakref.WeakSet()
         self.spectator_clients: List[asyncio.StreamWriter] = []
@@ -1225,8 +1227,7 @@ class LaserTagServer:
         brain = self.bot_brains.get(pid)
         if brain is None or not self.mapdata.assault:
             return {}
-        skill = brain.skill
-        return {"rating": round(rating_of((skill.wits + skill.aim + skill.eyes) / 3.0))}
+        return {"rating": round(robot_rating(brain.skill))}
 
     def own_state(self, pid: int) -> Optional[Dict[str, Any]]:
         """Return what a client needs to predict its own player, or None while they cannot move."""
@@ -1405,17 +1406,28 @@ class LaserTagServer:
         if not bool(bot_cfg.get("fill", True)) or not self.game_mode.bots_may_change():
             return
         per_team = int(bot_cfg.get("per_team_target", 5))
-        for team in (TEAM_RED, TEAM_BLUE):
+        skill = bot_cfg.get("skill") or {}
+        even = bool(skill.get("even"))
+        missing = {}
+        for team, others in ((TEAM_RED, TEAM_BLUE), (TEAM_BLUE, TEAM_RED)):
             members = [p for p in self.gs.players.values() if p.team == team]
             bots = [p for p in members if p.is_bot]
-            excess = min(len(bots), len(members) - per_team)
-            if excess > 0:
-                # Prefer bots that are dead or not carrying the flag, newest first.
-                bots.sort(key=lambda p: (p.alive, p.carrying_flag is not None, -p.pid))
-                for bot in bots[:excess]:
-                    self.remove_player(bot.pid)
-            for _ in range(per_team - len(members)):
+            missing[team] = max(0, per_team - len(members))
+            for _ in range(min(len(bots), len(members) - per_team)):
+                # Prefer bots that are dead or not carrying the flag, then whom the teams are most even without, then the newest.
+                apart = evener_without(self._robot_ratings(team), list(self._robot_ratings(others).values())) if even else {}
+                bot = min(bots, key=lambda p: (p.alive, p.carrying_flag is not None, apart.get(p.pid, 0.0), -p.pid))
+                bots.remove(bot)
+                self.remove_player(bot.pid)
+        if even and any(missing.values()):
+            self.dealt_skills = deal(skill, {team: list(self._robot_ratings(team).values()) for team in missing}, missing)
+        for team, number in missing.items():
+            for _ in range(number):
                 self.add_player(name=self.bot_names.pick(team, {p.name for p in self.gs.players.values()}), is_bot=True, team=team)
+
+    def _robot_ratings(self, team: int) -> Dict[int, float]:
+        """Return how strong each bot in a team is."""
+        return {pid: robot_rating(brain.skill) for pid, brain in self.bot_brains.items() if self.gs.players[pid].team == team}
 
     def _look_for_people(self, tnow: float) -> None:
         """Let teams know whom the people in them can see, ten times a second, as with bots."""

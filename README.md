@@ -177,7 +177,7 @@ Each team of bots has a commander, who can give every bot a new order about ever
 Choose them with `server.bot.commanders` in `configs/defaults.json`: a name, `random` for a new one each match, or `none` to let every bot choose for itself. They are written in `game/commander/scripted.py`, and what they can ask for is in `game/commander/orders.py`.
 
 ### Bot skills
-Every bot has its own wits (how soon it reacts), aim and eyes (how wide it sees). `server.bot.skill` in `configs/defaults.json` sets the average `level` and the `spread`, from 0 to 1. Give the teams different ones with `"skill": {"red": {...}, "blue": {...}}`. Commanders know how good their own bots are, but not the enemy's.
+Every bot has its own wits (how soon it reacts), aim and eyes (how wide it sees). `server.bot.skill` in `configs/defaults.json` sets the average `level` and the `spread`, from 0 to 1. With `"even": true` robots still differ as much, but are shared out so that both teams have about the same average rating, also when people join or leave (`game/even_teams.py`). Give the teams different ones with `"skill": {"red": {...}, "blue": {...}}`. Commanders know how good their own bots are, but not the enemy's.
 
 Bots hear, too (`game/hearing.py`, by the same rules as the sounds that players hear in `game/noise.py`): motors, shots, landings and so on, muffled by walls and drowned by their own motor. They only learn roughly where it came from, and turn that way if they see nobody. A running robot is heard up to 29 m away, a walking one hardly at all. `"hearing": false` under `server.bot` makes them deaf.
 
