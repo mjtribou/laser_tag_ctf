@@ -97,5 +97,6 @@ site/
 
 # ---- Local client runtime state ----
 configs/client_state.json
+match_records.jsonl
 replays/
 join-code.txt

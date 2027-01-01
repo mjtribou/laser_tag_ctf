@@ -10,7 +10,7 @@ from game.ladder.host import LadderMatch
 from game.ladder.levels import levels
 from game.ladder.lobby import Lobby
 
-QUICK = {"captures_to_win": 1, "match_restart_seconds": 0.5, "rounds": {"after_seconds": 0.5}, "assault": {"ready_seconds": 0.5, "round_seconds": 4.0}}
+QUICK = {"show": {"on": False}, "captures_to_win": 1, "match_restart_seconds": 0.5, "rounds": {"after_seconds": 0.5}, "assault": {"ready_seconds": 0.5, "round_seconds": 4.0}}
 
 
 def free_ports(n):

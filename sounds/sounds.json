@@ -1,5 +1,5 @@
 {
-  "about": "Written by tools/make_sounds.py. effects: how many takes there are of each. music: how many samples a loop has, after the lead.",
+  "about": "Written by tools/make_sounds.py. effects: how many takes there are of each. plain: those that do not come from any place. music: how many samples a loop has, after the lead.",
   "rate": 32000,
   "effects": {
     "motor": 1,
@@ -26,10 +26,46 @@
     "round_won": 1,
     "round_lost": 1,
     "round_drawn": 1,
-    "tagged": 1
+    "tagged": 1,
+    "show_intro": 1,
+    "show_outro": 1,
+    "show_raider": 1,
+    "show_legion": 1,
+    "show_phantom": 1,
+    "show_bastion": 1,
+    "show_spider": 1,
+    "show_hawk": 1,
+    "show_comet": 1,
+    "show_warden": 1,
+    "show_shade": 1,
+    "show_convoy": 1,
+    "show_vulture": 1,
+    "show_gambit": 1,
+    "show_jester": 1,
+    "show_drifter": 1,
+    "show_team": 1
   },
   "loops": [
     "motor"
+  ],
+  "plain": [
+    "show_intro",
+    "show_outro",
+    "show_raider",
+    "show_legion",
+    "show_phantom",
+    "show_bastion",
+    "show_spider",
+    "show_hawk",
+    "show_comet",
+    "show_warden",
+    "show_shade",
+    "show_convoy",
+    "show_vulture",
+    "show_gambit",
+    "show_jester",
+    "show_drifter",
+    "show_team"
   ],
   "lead": 6400,
   "music": {

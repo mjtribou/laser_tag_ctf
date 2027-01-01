@@ -160,6 +160,8 @@ class SoundBoard:
         shades = [Shade(dull, behind) for dull in range(DULL_STEPS + 1) for behind in range(BEHIND_STEPS + 1)]
         for shade in shades:
             for name, takes in self.list["effects"].items():
+                if name in self.list["plain"] and shade != shades[0]:
+                    continue
                 for take in range(takes):
                     if self._closed:
                         return

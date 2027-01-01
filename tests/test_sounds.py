@@ -155,7 +155,7 @@ def test_a_real_match_can_be_heard(make_server):
 # ---------- The files ----------
 def test_the_files():
     listed = json.loads((ROOT / "sounds" / "sounds.json").read_text())
-    assert set(listed["effects"]) == set(kinds())
+    assert set(listed["effects"]) - set(listed["plain"]) == set(kinds()) and all(name.startswith("show_") for name in listed["plain"])
     files = {f"{name}_{i + 1}.wav" for name, takes in listed["effects"].items() for i in range(takes)} | {f"music_{name}.ogg" for name in listed["music"]}
     assert files == {f.name for f in (ROOT / "sounds").iterdir()} - {"sounds.json"}
     for name in sorted(f for f in files if f.endswith(".wav")):

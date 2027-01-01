@@ -1,0 +1,34 @@
+{
+  "about": "What is said in the show at the start and the end of a match, see game/show.py. Keep it short enough to read in two seconds, and fit for a six-year-old. {me}, {them} and {n} can be used under rivals.",
+  "towns": {
+    "saltmarket": {"name": "Saltmarket", "lines": ["Two squares, one fountain, no mercy for the fish", "Please do not shoot the vegetables", "The salt is free today"]},
+    "terraces": {"name": "Terraces", "lines": ["Up is hard. Down is fast", "Mind the steps. All of them", "The garden has just been watered"]},
+    "quayside": {"name": "Quayside", "lines": ["They drained the canal for this", "Three bridges, and one wet sock", "No swimming during the match"]}
+  },
+  "commanders": {
+    "Raider": {"lines": ["Doors are just slow windows", "In, flag, out. Snacks at six", "I was there before you blinked"], "won": ["Too fast for the cameras!", "Was that all of it?", "Snacks at six, as I said"]},
+    "Legion": {"lines": ["Together, or not at all", "Five robots, one very big plan", "Everybody hold hands. Forward!"], "won": ["We won. All of us!", "Group hug! Mind the blasters", "Five out of five agree: great match"]},
+    "Phantom": {"lines": ["You heard us over there? How nice", "Look left. No, the other left", "We were never here"], "won": ["You were looking the wrong way", "Now you see us", "Boo."]},
+    "Bastion": {"lines": ["This far, and no further", "I brought my own wall", "Nobody gets past. Not even the cat"], "won": ["The wall is still standing", "Told you about the wall", "Closed for today!"]},
+    "Spider": {"lines": ["Do come in. All the way in", "My web is freshly cleaned", "Come closer, it tickles"], "won": ["Thank you for visiting", "Nobody wanted to leave", "Stuck again, were you?"]},
+    "Hawk": {"lines": ["I have seen your flag already", "Why wait? I am coming to you", "From up here you all look tiny"], "won": ["Saw that coming from miles away", "Eyes open, beak shut, job done", "Swoosh!"]},
+    "Comet": {"lines": ["Why are we still talking?", "Go go go go go!", "Plan? Running is the plan"], "won": ["Can we go again? Now?", "Zoom!"]},
+    "Warden": {"lines": ["Everyone to their posts, please", "The rules are on the wall. Read them"], "won": ["Order has been restored", "All present and correct"]},
+    "Shade": {"lines": ["Shh", "The quiet ones win"], "won": ["Shh. We won", "Did anyone notice?"]},
+    "Convoy": {"lines": ["Stay in line and wave nicely", "Next stop: the flag point"], "won": ["We have arrived. Mind the gap", "Right on time"]},
+    "Vulture": {"lines": ["I can wait. I have sandwiches", "You drop it, I pick it up"], "won": ["Well, somebody had to take it", "Patience tastes lovely"]},
+    "Gambit": {"lines": ["I have a trick, and it is a good one", "Bet you my left wheel"], "won": ["You may keep your wheel", "Worked better than I thought"]},
+    "Jester": {"lines": ["Knock knock. Who is there? Us!", "I flipped a coin. It ran away"], "won": ["Ta-daa!", "No idea how we did that"]},
+    "Drifter": {"lines": ["Let us see where the wheels go", "No hurry. Well, a bit"], "won": ["Oh, is it over?", "That was a nice ride"]}
+  },
+  "rivals": {
+    "winning": ["I have beaten {them} {n} times in a row", "{n} in a row, {them}. Shall we make it one more?", "Good evening, {them}. Here to lose again?"],
+    "losing": ["{them} has beaten me {n} times. Not today!", "{n} in a row, {them}? It ends here", "I practised. A lot. Ready, {them}?"],
+    "won_last": ["I won the last one, {them}. Remember?", "Nice to see you again, {them}"],
+    "lost_last": ["Last time was luck, {them}", "I want my revenge, {them}!"]
+  },
+  "anyone": {
+    "lines": ["May the best robots win", "We have charged our batteries", "Wheels oiled, blasters polished"],
+    "won": ["Good match, everybody!", "What a team!"]
+  }
+}

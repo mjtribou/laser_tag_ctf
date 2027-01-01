@@ -9,7 +9,7 @@ sys.path.insert(0, str(ROOT))
 from game.ladder.accounts import Accounts
 from game.ladder.lobby import Lobby
 
-QUICK = {"captures_to_win": 1, "match_restart_seconds": 0.5, "rounds": {"after_seconds": 0.5}, "assault": {"ready_seconds": 1.0, "round_seconds": 6.0}}
+QUICK = {"show": {"on": False}, "captures_to_win": 1, "match_restart_seconds": 0.5, "rounds": {"after_seconds": 0.5}, "assault": {"ready_seconds": 1.0, "round_seconds": 6.0}}
 
 
 async def main() -> None:

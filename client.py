@@ -59,7 +59,8 @@ from render.hats import HatRack
 from render.blaster_model import BlasterModels
 from render.crosshair import Crosshair
 from render.robot_skin import RobotSkin
-from render.sounds import Ear, MatchSounds, SoundBoard, music_for, set_up_openal
+from render.show import BARE, ShowView, flight, smooth
+from render.sounds import INSIDE, Ear, MatchSounds, SoundBoard, music_for, set_up_openal
 from render.tracers import Tracers
 from render.view_model import BlasterView
 from render.chunk_mesher import ChunkMesher
@@ -136,10 +137,11 @@ class CosmeticsManager:
             top = max(top, headgear_np.getTightBounds(head_anchor)[1].z)
 
         # Nameplate
-        name_np = None
+        name_np, only_in_show = None, False
         if self.cfg.get("nameplates", {}).get("enabled", True):
             show_for = self.cfg.get("nameplates", {}).get("for", "all")
-            if show_for == "all" or (show_for == "team_only" and self._is_teammate(team)):
+            only_in_show = not (show_for == "all" or (show_for == "team_only" and self._is_teammate(team)))
+            if show_for in ("all", "team_only"):
                 name_np = self._make_nameplate(head_anchor, name, FRIEND if human else TEAMS.get(team, WHITE))
                 name_np.setZ(top + 0.08)
 
@@ -161,6 +163,7 @@ class CosmeticsManager:
             "team": team,
             "name": name,
             "human": human,
+            "only_in_show": only_in_show,
         }
 
     def detach(self, pid):
@@ -186,6 +189,8 @@ class CosmeticsManager:
         tm_maxd = float(tm_cfg.get("max_distance", 60.0))
         tm_fade = float(tm_cfg.get("fade_start", 40.0))
         tm_alpha = float(tm_cfg.get("alpha", 0.85))
+        show = self.client.show
+        filming = show.filming
 
         for pid, d in self.by_pid.items():
             head_anchor = d["head_anchor"]
@@ -196,7 +201,11 @@ class CosmeticsManager:
             # Nameplate fade
             watched = pid == self.client.watching.pid  # the screen has their name
             friend = d["human"] and self._is_teammate(d["team"])  # as easy to find from afar as from nearby
-            near = (1.4 if friend else 1.0) * READABLE * max(dist, 0.1)  # so that names do not fill the screen up close
+            near = (1.4 if friend and not filming else 1.0) * READABLE * max(dist, 0.1)  # so that names do not fill the screen up close
+            if filming:
+                watched = pid not in show.cast or dist > IN_SHOT
+            elif d["only_in_show"]:
+                watched = True
             name_np = d.get("name_np")
             if name_np is not None:
                 self._apply_fade(name_np, 0.0 if friend else dist, np_fade, np_maxd, 1.0)
@@ -367,6 +376,7 @@ class NetworkClient:
         self.cfg = cfg
         self.code = code  # that the server may ask for
         self.ticket = ticket  # for a match on the ladder
+        self.show_seen = time.time() - float(from_state("show_seen", 0.0)) < SHOW_AGAIN  # then a shorter one will do
         self.name = name
         self.team_pref = team_pref
         self.hat = hat  # shown to everyone else
@@ -393,6 +403,7 @@ class NetworkClient:
                 "hat": self.hat,
                 "spectator": self.spectator,
                 "packed": True,
+                "show_seen": self.show_seen,
                 **({"code": self.code} if self.code else {}),
                 **({"ticket": self.ticket} if self.ticket else {}),
             },
@@ -431,12 +442,18 @@ class NetworkClient:
             about["pulled"], self.pulled = self.pulled, []
         await send_json(self.writer, {"type": "input", "time": time.time(), **about, "data": data})
 
+    async def skip_the_show(self):
+        if self.writer is not None:
+            await send_json(self.writer, {"type": "skip"})
+
     async def ask_for_bot_debug(self, on: bool):
         if self.writer is not None:
             await send_json(self.writer, {"type": "bot_debug", "on": on})
 
 
 CHOOSE = {str(i): blaster for i, blaster in enumerate(BLASTERS, 1)}  # the keys for them
+SHOW_AGAIN = 6 * 3600.0  # seconds after which the teams are introduced at length again
+IN_SHOT = 11.0  # metres from the camera up to which the show has someone's name
 READABLE = 0.036  # metres high that a name may be, for each metre to it
 CHOOSE_GADGET = {str(i): gadget for i, gadget in enumerate(gadgets.GADGETS, len(BLASTERS) + 1)}
 
@@ -484,7 +501,7 @@ class PlayerRole(ClientRole):
         mx, mz, jump, crouch, walk = self.wanted_movement()
 
         # No shots while out, or before the start, or they would be drawn but never happen.
-        waiting = ((latest_snapshot or {}).get("rounds") or {}).get("phase") == "ready"
+        waiting = ((latest_snapshot or {}).get("rounds") or {}).get("phase") == "ready" or app.show.filming
         out = waiting or (app.predictor is not None and not app.predictor.active)
         fire_pressed = app.held(MouseButton.one()) and not out
         rules = app.blaster_rules()
@@ -574,7 +591,8 @@ class SpectatorRole(ClientRole):
         self.app.local_team = None
 
     def update_post_render(self, dt: float, latest_snapshot: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-        self.app._update_spectator_controls(dt)
+        if not self.app.show.filming:
+            self.app._update_spectator_controls(dt)
         return None
 
 
@@ -738,8 +756,10 @@ class GameApp(ShowBase):
 
         # Light columns that show each base from across the map
         points = self.mapdata.capture_points
+        self._beacons: List[NodePath] = []
         for base_pos, side in ((self.mapdata.red_base, "red"), (self.mapdata.blue_base, "blue"), *((p, "point") for p in points)):
             beacon = self.loader.loadModel("models/box")
+            self._beacons.append(beacon)
             beacon.setScale(2, 2, 6)
             beacon.setPos(base_pos[0] - 1, base_pos[1] - 1, base_pos[2] + 3)
             beacon.setColor(*self.theme["trim"][side], 0.25)
@@ -882,6 +902,8 @@ class GameApp(ShowBase):
             self.crosshair.hide()
             self.hud.own(False)
         self.scoreboard = Scoreboard(self)
+        self.show = ShowView(self, self._play_tune, lambda: self.net_runner.run_coro(self.client.skip_the_show()), lambda: keep_in_state("show_seen", time.time()))
+        self._was_filming = False
         self.show_ratings = bool(from_state("show_ratings", self.settings.get("show_ratings", False)))  # how strong everyone is, as a number
         self.notice = ""  # about the connection. Set on the network's thread, and shown by update_task
         self.server_is_back = False  # after it hung up. Then this match is over, and another can begin
@@ -914,7 +936,7 @@ class GameApp(ShowBase):
 
         # key state
         self.keys = set()
-        for key in ["w", "a", "s", "d", "space", "control", "shift", "e", "tab", "h", "m", "n", "r", "-", "=", *CHOOSE, *CHOOSE_GADGET]:
+        for key in ["w", "a", "s", "d", "space", "control", "shift", "e", "tab", "h", "m", "n", "r", "-", "=", "enter", *CHOOSE, *CHOOSE_GADGET]:
             self.accept(key, self.on_key, [key, True])
             self.accept(key + "-up", self.on_key, [key, False])
         self.accept("escape", self.pause)
@@ -1842,6 +1864,8 @@ class GameApp(ShowBase):
             self.hud.hints_on = not self.hud.hints_on
             self.hud.news.add([(":people", None), ("Commander's hints on" if self.hud.hints_on else "Commander's hints off", None)])
             keep_in_state("commander_hints", self.hud.hints_on)
+        if down and key == "enter":
+            self.show.skip()
         if down and key in CHOOSE:
             self.wanted_blaster = CHOOSE[key]
         if down and key in CHOOSE_GADGET:
@@ -2086,6 +2110,55 @@ class GameApp(ShowBase):
         return tuple(a + b for a, b in zip(received, self._own_gap))
 
     # --- Render helpers ---------------------------------------------------
+
+    # --- The show before and after a match -------------------------------
+    def _follow_the_show(self, latest: Optional[Dict[str, Any]]) -> None:
+        """Put away what belongs to playing while there is something to watch, and bring it back after."""
+        self.show.update(latest, self.render_time)
+        filming = self.show.filming or not self.spectator and self.show.coming_home(self.render_time) is not None
+        if self.show.filming:
+            self._faced_round = None  # look at the enemy's base when it is over
+        if filming:
+            self._grenade_hold_start = None
+        if filming and self.paused is None:
+            self.hud.hide()
+            self.crosshair.hide()
+        elif self._was_filming and not filming:
+            if self.paused is None:
+                self.hud.show()
+            if not self.spectator:
+                self.crosshair.show()
+        if filming != self._was_filming:
+            for thing in (self.mini_map.root, *self._beacons):
+                thing.hide() if filming else thing.show()
+        self._was_filming = filming
+
+    def _own_robot_in_view(self) -> bool:
+        home = self.show.coming_home(self.render_time)
+        return self.show.filming or home is not None and flight(0.0, home)[1] > BARE
+
+    def _take_the_shot(self) -> None:
+        """Put the camera where the show has it, or on its way into your own robot."""
+        view, home = self.show.view(self.render_time), self.show.coming_home(self.render_time)
+        if view is not None:
+            self.camera.setPos(*view[0])
+            self.camera.lookAt(self.render, Point3(*view[1]))
+        elif home is not None and not self.spectator:
+            yaw, far = flight(self.yaw, home)
+            eye, turn = self.camera.getPos(self.render), math.radians(yaw)
+            back = (math.sin(turn), -math.cos(turn), 0.0)
+            wall = distance_to_wall(self._solid_cells, self._cube, tuple(eye), back, far + 0.3) if self._solid_cells else None
+            far = far if wall is None else max(0.0, min(far, wall - 0.3))
+            self.camera.setPos(eye.x + far * back[0], eye.y + far * back[1], eye.z)
+            self.camera.setHpr(yaw, self.pitch * smooth(home), 0.0)
+        if self.blaster_view is not None and self._own_robot_in_view():
+            self.blaster_view.hide()
+
+    def _play_tune(self, name: str) -> None:
+        if name in self.sound_board.list["effects"]:
+            sound = self.sound_board.start(name, 0, INSIDE, 0.55)
+            if sound is not None:
+                sound.play()
 
     def _render_beams(self, dt: float) -> None:
         """Start a tracer for each shot others have fired by now, and move all of them on."""
@@ -2377,6 +2450,8 @@ class GameApp(ShowBase):
                 dx, dy = self.poll_mouse()
             except Exception:
                 dx = dy = 0.0
+        if self.show.filming:
+            dx = dy = 0.0
 
         if dx or dy:
             self.yaw = (self.yaw - dx) % 360.0
@@ -2400,6 +2475,7 @@ class GameApp(ShowBase):
         self._predict_movement(dt)
         # === Interpolate and render ===
         s0, s1, a = self._get_interp_pair()
+        self._follow_the_show(s1 or s0)
 
         present = set()
         my_pid = self.client.pid
@@ -2415,7 +2491,7 @@ class GameApp(ShowBase):
         # Create/update nodes
         for pid in union_pids:
             # Do not render the local player's own model
-            if my_pid is not None and pid == my_pid:
+            if my_pid is not None and pid == my_pid and not self._own_robot_in_view():
                 continue
             p0 = d0.get(pid)
             p1 = d1.get(pid) if s1 is not s0 else d0.get(pid)
@@ -2618,6 +2694,8 @@ class GameApp(ShowBase):
                         )
                     else:
                         self.blaster_view.hide()
+
+        self._take_the_shot()
 
         # draw recent beams from the current snapshots
         self._render_beams(dt)

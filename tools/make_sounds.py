@@ -409,6 +409,68 @@ def hurry_music():
 MUSIC = {"menu": menu_music, "break": break_music, "hurry": hurry_music}
 
 
+# ---------- The show at the start and the end of a match, see game/show.py ----------
+def drum(size=1.0):
+    return size * together(kick(), 0.25 * clap()[: int(0.12 * RATE)])
+
+
+def deep(frequency, seconds):
+    """Low brass that a phone can play, too."""
+    return brass(frequency, seconds) + 0.5 * brass(2 * frequency, seconds)
+
+
+def sneaky(frequency, seconds):
+    return pluck(frequency, 3400.0, 0.16)
+
+
+def beat_of(steps, voice, *drums):
+    """A tune with drums. Steps are (seconds, notes, how long)."""
+    return together(tune([(at, n, length) for at, names, length in steps for n in names.split()], voice), *((at, drum(0.8)) for at in drums))
+
+
+def run_of(names, gap, voice, seconds, last):
+    """Notes one after the other, of which the last goes on."""
+    names = names.split()
+    return [(i * gap, n, last if i == len(names) - 1 else seconds) for i, n in enumerate(names)]
+
+
+TUNES = {  # of the commanders, in the key of the music between rounds, so that they fit on top of it
+    "raider": lambda: beat_of(run_of("A4 C5 E5 A5 E5 A5 C6", 0.09, bell, 0.25, 0.8), bell, 0.0, 0.18, 0.36, 0.54),
+    "legion": lambda: beat_of([(0.0, "A3 E4", 0.2), (0.22, "A3 E4", 0.2), (0.44, "C4 G4", 0.25), (0.72, "A3 E4 A4 C5", 1.0)], brass, 0.0, 0.22, 0.44, 0.72),
+    "phantom": lambda: together(tune([(0.0, "E5", 0.7), (0.3, "D#5", 0.7), (0.6, "C5", 0.9), (0.95, "B5", 1.0)], bell), 0.5 * tune([(0.0, "A3", 1.7)], brass)),
+    "bastion": lambda: beat_of([(0.0, "A2 E3", 0.35), (0.42, "A2 E3", 0.35), (0.84, "F2 C3 A3", 1.0)], deep, 0.0, 0.42, 0.84),
+    "spider": lambda: beat_of([(i * 0.11, n, 0.3) for i, n in enumerate("A4 B4 C5 B4 D#5 E5 D#5 E5 A5".split())] + [(1.05, "A4 C5 E5", 0.5)], sneaky),
+    "hawk": lambda: together(tune([(0.0, "E6", 0.4), (0.12, "D6", 0.4), (0.24, "A5", 0.6), (0.6, "E6", 0.9)], bell), (0.6, 0.6 * tune([(0.0, "A3", 0.9), (0.0, "E4", 0.9), (0.0, "B4", 0.9)], brass))),
+    "comet": lambda: beat_of(run_of("A4 B4 C5 D5 E5 F5 G5 A5 B5 C6 E6", 0.05, bell, 0.15, 0.7), bell, 0.0, 0.1, 0.2, 0.3, 0.4, 0.5),
+    "warden": lambda: beat_of([(0.0, "E5", 0.5), (0.3, "C5", 0.5), (0.6, "D5", 0.5), (0.9, "G4 C5", 0.9)], bell, 0.0, 0.6),
+    "shade": lambda: 0.8 * tune([(0.0, "A4", 0.9), (0.55, "G#4", 1.1), (0.55, "B4", 1.1)], bell),
+    "convoy": lambda: beat_of([(0.0, "F4 A4", 0.16), (0.24, "F4 A4", 0.16), (0.5, "F4 A4 C5", 0.9)], brass, 0.0, 0.24, 0.5),
+    "vulture": lambda: beat_of([(0.0, "E4", 0.3), (0.28, "D#4", 0.3), (0.56, "D4", 0.3), (0.84, "A3 C4", 0.9)], brass, 0.84),
+    "gambit": lambda: beat_of([(0.0, "A4", 0.3), (0.16, "C5", 0.3), (0.24, "D5", 0.3), (0.4, "D#5", 0.3), (0.48, "E5", 0.3), (0.72, "G5", 0.3), (0.8, "A5 C5", 0.7)], sneaky, 0.0, 0.4, 0.8),
+    "jester": lambda: beat_of([(0.0, "E5", 0.2), (0.12, "D#5", 0.2), (0.24, "D5", 0.2), (0.36, "C#5", 0.2), (0.48, "C5", 0.2), (0.72, "G5 C6", 0.15), (0.9, "C5 E5", 0.6)], bell, 0.0, 0.24, 0.48, 0.72, 0.9),
+    "drifter": lambda: tune([(0.0, "A4", 0.6), (0.3, "E5", 0.6), (0.45, "D5", 0.6), (0.75, "C5", 0.6), (1.05, "A4", 0.9), (1.05, "E4", 0.9)], bell),
+    "team": lambda: beat_of([(0.0, "A3 E4 A4", 0.25), (0.25, "C4 G4 C5", 0.25), (0.5, "E4 B4 E5", 0.9)], brass, 0.0, 0.25, 0.5),
+}
+
+
+def show_intro():
+    """A roll of drums, and the curtain goes up."""
+    t = times(1.0)
+    roll = hiss(len(t), 180, 2400, 77) * (0.35 + 0.65 * rise(t, 1.0)) * (0.55 + 0.45 * np.sign(np.sin(2 * np.pi * 17 * t))) * rise(1.0 - t, 0.02)
+    return together(0.5 * roll, (1.0, drum(1.2)), (1.0, tune([(0.0, n, 0.28) for n in ("A3", "E4", "A4")] + [(0.3, n, 1.2) for n in ("F3", "C4", "A4", "C5", "F5")], brass)), (1.3, drum(1.2)))
+
+
+def show_outro():
+    """What a winner gets to hear."""
+    song = [(0.0, "A3 E4 A4", 0.2), (0.25, "A3 E4 A4", 0.2), (0.5, "C4 G4 C5", 0.35), (0.9, "D4 A4 D5", 0.35), (1.3, "E4 B4 E5", 0.35), (1.7, "A3 E4 C#5 A5", 1.8)]
+    shine = tune(run_of("A5 C#6 E6 A6", 0.08, bell, 0.5, 1.2), bell)
+    return together(beat_of(song, brass, 0.0, 0.25, 0.5, 0.9, 1.3, 1.7), (1.75, 0.5 * shine))
+
+
+EFFECTS.update({"show_intro": [show_intro()], "show_outro": [show_outro()], **{f"show_{name}": [make()] for name, make in TUNES.items()}})
+PLAIN = tuple(name for name in EFFECTS if name.startswith("show_"))  # never heard through a wall or from behind
+
+
 # ---------- Files ----------
 def samples(x):
     return np.round(np.clip(x, -1, 1) * 32767).astype("<i2")
@@ -446,9 +508,9 @@ def main():
         x = make()
         songs[name] = len(x)
         save_music(OUT / f"music_{name}.ogg", x)
-    about = "Written by tools/make_sounds.py. effects: how many takes there are of each. music: how many samples a loop has, after the lead."
+    about = "Written by tools/make_sounds.py. effects: how many takes there are of each. plain: those that do not come from any place. music: how many samples a loop has, after the lead."
     (OUT / "sounds.json").write_text(json.dumps(
-        {"about": about, "rate": RATE, "effects": {k: len(v) for k, v in EFFECTS.items()}, "loops": list(LOOPS), "lead": LEAD, "music": songs}, indent=2) + "\n")
+        {"about": about, "rate": RATE, "effects": {k: len(v) for k, v in EFFECTS.items()}, "loops": list(LOOPS), "plain": list(PLAIN), "lead": LEAD, "music": songs}, indent=2) + "\n")
     print(f"{sum(f.stat().st_size for f in OUT.iterdir()) / 1024:.0f} KB in {OUT}")
 
 

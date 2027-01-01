@@ -29,6 +29,7 @@ from game.constants import TEAM_BLUE, TEAM_RED
 from .accounts import Account, Accounts, names
 from .choice import choose, wanted
 from .host import MARK
+from .leagues import LEAGUES
 from .levels import levels
 from .rating import Round, after
 from .secret import ALPHABET
@@ -40,6 +41,14 @@ MAPS = ("saltmarket", "terraces", "quayside")
 MOST_IN_GROUP = 4
 STARTING = 60.0  # seconds that a match may take to be ready
 IDLE = 1800.0  # seconds after which a device that says nothing has to come in again
+
+
+def occasion(player: Account) -> str:
+    """Say so if a player may soon reach the next league, for the show before the match."""
+    at = player.shown()
+    if at["stars"] < at["of"] or at["number"] + 1 >= len(LEAGUES):
+        return ""
+    return f"Will {player.name} make it to {LEAGUES[at['number'] + 1]}?"
 
 
 @dataclass(eq=False)
@@ -242,6 +251,7 @@ class Lobby:
             "port": port, "map": self._dice.choice(MAPS), "theme": self._dice.choice(self._themes), "team": team, "per_team": 5,
             "people": [{"player": p.number, "name": p.name, "ticket": secrets.token_urlsafe(18), "shown": p.skill.shown()} for p in people],
             "mates": [m.number for m in robots.mates], "foes": [f.number for f in robots.foes], "gameplay": self._gameplay, "server": self._server,
+            "occasion": next((words for words in map(occasion, people) if words), ""),
         }
 
     async def _play(self, visitor: Visitor) -> None:

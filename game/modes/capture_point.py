@@ -75,6 +75,16 @@ class CapturePointMode(GameMode):
         if self.server.commander_desk is not None:
             self.server.commander_desk.new_round()
 
+    def hold(self, now_t: float) -> None:
+        """Keep the countdown to the round from starting yet."""
+        self.ends_at = now_t + self.ready_seconds
+
+    def begin_again(self, longer: float = 0.0) -> None:
+        """Get ready for the same round once more, for some seconds longer than usual."""
+        self.round -= 1
+        self._get_ready()
+        self.ends_at += longer
+
     def pre_tick(self, now_t: float) -> None:
         if self.server.match_over or now_t < self.ends_at:
             return
@@ -136,7 +146,7 @@ class CapturePointMode(GameMode):
         return self.phase != "ready"
 
     def frozen(self, pid: Optional[int] = None) -> bool:
-        return self.phase == "ready"
+        return self.phase == "ready" or pid is not None and self.server.show is not None and self.server.show.holds(pid)
 
     def may_change_blaster(self, pid: int) -> bool:
         return self.phase == "ready" and not self.blasters_fixed

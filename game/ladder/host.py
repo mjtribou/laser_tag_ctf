@@ -160,6 +160,9 @@ async def listen(match: LadderMatch) -> None:
 async def host(job: Mapping[str, Any]) -> None:
     match = LadderMatch(job)
     match.commander_desk.prepare()
+    match.put_on_a_show()
+    if match.show is not None:
+        match.show.occasion = str(job.get("occasion") or "")
     gc.collect()
     gc.freeze()
     door = await asyncio.start_server(match.handle_client, "0.0.0.0", match.cfg["server"]["port"])

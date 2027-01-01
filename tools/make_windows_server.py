@@ -30,7 +30,7 @@ def game_files():
     for folder in CODE:
         for path in sorted((ROOT / folder).rglob("*.py")):
             yield path, path.relative_to(ROOT).as_posix()
-    for pattern in ("defaults.json", "bot_names.json", "noises.json", "themes.json", "robot_ratings.json", "maps/*.json", "commanders/**/*.npz", "reflexes/*.npz"):
+    for pattern in ("defaults.json", "bot_names.json", "noises.json", "themes.json", "robot_ratings.json", "show.json", "maps/*.json", "commanders/**/*.npz", "reflexes/*.npz"):
         for path in sorted((ROOT / "configs").glob(pattern)):
             if path.is_file():
                 yield path, path.relative_to(ROOT).as_posix()

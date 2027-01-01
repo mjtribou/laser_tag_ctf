@@ -59,6 +59,7 @@ opens one on port 50008, with a port after it for each match. Players come in fr
 - `N` switch the mini map between the whole arena and a round one with you in the middle, `-` and `=` zoom that one out and in
 - `WASD` move, `Space` jump, `Shift` or `Ctrl` walk, which is nearly silent, `E` interact
 - `Mouse` to aim, `LMB` fire, hold for continuous shots
+- `Enter` skips the show before or after a match, once everyone has
 - `Tab` shows the scores, `R` adds to them how strong each player and robot is (MMR) or leaves that out, `M` turns the sound off and on, `H` shows or hides the hints of your team's commander
 
 - `Esc` opens the menu: settings, or leave the match
@@ -169,6 +170,11 @@ There is music in the menu, between rounds and in the last ten seconds of one, b
 - `audio` in `configs/client_settings.json` has the volumes of `effects` and `music` from 0 to 1, and `muted`. Set `headphones` to `true` or `false` if the game guesses wrong (`auto`)
 - `configs/noises.json` sets what makes a noise: how loud it is, how many metres it carries, and how much of it gets through a wall. It is part of the rules rather than of a client (`game/noise.py`). The Android app has a copy inside, so build it again after a change
 - `tools/make_sounds.py` makes every sound and all the music. Edit it and run `python tools/make_sounds.py` to rebuild `sounds/`. It needs `ffmpeg`
+
+### The show
+Before the first round the teams are introduced, like on a sports broadcast: the town from above, the attackers and the defenders in a line with their commander's words, and your own robot, into whose eyes the camera flies. After the match the winners pose, with the player of the match in front. Who has seen the whole introduction within six hours gets a shorter one. `Enter` skips it, once everybody has pressed it. Nobody's blaster is given away.
+
+The server directs all of it (`game/show.py`): it lines the robots up, has them wave, spin and hop, and sends the camera's path, the words and the names of the tunes. Clients only film it (`render/show.py`, and `Show.kt` in the app), so that new lines or camera moves need no new client. What commanders say is in `configs/show.json`, and how earlier matches went, which they like to bring up, in the file `records` under `server.show` in `configs/defaults.json`. `"on": false` there turns the show off. Nobody waits for it if nobody is watching.
 
 ### Commanders
 Each team of bots has a commander, who can give every bot a new order about every 2 seconds, at moments nobody can predict, and whenever a flag changes hands or, in rounds, a robot is eliminated or its team finds an enemy it had lost track of for 5 seconds. Bots find their own way, look, aim and shoot. A commander only knows what its team has seen.

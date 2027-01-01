@@ -23,7 +23,7 @@ from game.prediction import MoveQueue, own_state
 from game.rewind import SentUpdates
 from game.surface_nav import SurfaceNav
 from game.transform import wrap_pi, deg_to_rad, rad_to_deg, forward_vector, heading_forward_xy
-from game.blasters import BLASTERS
+from game.blasters import BLASTERS, PULSE
 from game.gadgets import BLAST, SENSOR, SMOKE, STANDS, Field, allowed as allowed_gadgets, rules_for as rules_for_gadget
 from game.bot_names import BotNames
 from game.bot_skill import BotSkill
@@ -59,6 +59,7 @@ from game.ecs.replication import SnapshotBuilder
 from game.ecs.systems import whole
 from game.ecs.views import GameStateView, PlayerView, FlagView, TeamView
 from game.modes import AssaultMode, CapturePointMode, GameMode, NeutralFlagGameMode
+from game.show import Show
 
 # --- Panda3D / Bullet (headless) ---
 from panda3d.core import Vec3, Point3, NodePath, BitMask32, LPoint3, TransformState
@@ -140,6 +141,8 @@ class Beat:
 class LaserTagServer:
     identity = secrets.token_hex(8)  # by which clients know that two addresses lead to the same server
     built_arenas: Optional[Dict[str, Any]] = None  # a dict here keeps arenas for the next server, by file
+    coming_back = 0  # how many were there when the last match here ended
+    show: Optional[Show] = None  # at the start and the end of matches, if there is one
 
     def __init__(self, cfg: Dict[str, Any], headless: bool = False):
         self.cfg = cfg
@@ -262,6 +265,12 @@ class LaserTagServer:
         self.people_see: Dict[int, int] = {}  # how many enemies
         self._next_look = 0.0
         self.commander_desk = CommanderDesk(self, bot_cfg.get("commanders") if self.game_mode.uses_commanders else None)
+
+    def put_on_a_show(self) -> None:
+        """Introduce the teams before a match, and cheer the winners after it, for whoever is there to see it."""
+        wanted = self.cfg["server"].get("show") or {}
+        if wanted.get("on", True) and isinstance(self.game_mode, CapturePointMode):
+            self.show = Show(self, self.coming_back, wanted.get("records"))
 
     def _create_game_mode(self, server_cfg: Dict[str, Any]) -> GameMode:
         mode_spec = server_cfg.get("game_mode")
@@ -1212,6 +1221,12 @@ class LaserTagServer:
             p.update(self.rating(p["pid"]))
             if not self.gs.players[p["pid"]].is_bot:
                 p["human"] = True  # so that friends find each other
+        show = self.show.snapshot(now_t) if self.show is not None else None
+        if show is not None:
+            snapshot["show"] = show
+            if show["kind"] == "intro":  # what they will have is their secret
+                for p in snapshot["players"]:
+                    p["blaster"] = PULSE
         if self._match_restart_at is not None:
             snapshot["match_restart_in"] = max(0.0, self._match_restart_at - now_t)
         snapshot["effects"] = self.take_effects()
@@ -1275,6 +1290,8 @@ class LaserTagServer:
         spectator = bool(hello.get("spectator"))
         name = clean_name(hello.get("name"))
         link = Link(writer, repr(name), bool(hello.get("packed")))
+        if self.show is not None and hello.get("show_seen"):
+            self.show.seen_before.add(writer)
         refusal = self.door.refusal(hello, len(self.clients), len(self.spectator_clients))
         if refusal is not None:
             print(f"[client] {addr} refused: {refusal}")
@@ -1286,6 +1303,8 @@ class LaserTagServer:
             await self._play_or_watch(listener, link, hello, name, spectator)
         finally:
             self.links.pop(writer, None)
+            if self.show is not None:
+                self.show.seen_before.discard(writer)
 
     def _let_in(self, hello: Dict[str, Any], name: str) -> Optional[int]:
         """Make a player for someone at the door, and return their number, or None if they have no business here."""
@@ -1303,7 +1322,7 @@ class LaserTagServer:
                     if not msg:
                         break
                     link.heard(msg)
-                    self._note_bot_debug(writer, msg)
+                    self._note_wishes(writer, msg)
             except Exception as e:
                 print(f"[spectator] {addr} error: {e}")
             finally:
@@ -1331,7 +1350,7 @@ class LaserTagServer:
                     break
                 p = self.gs.players.get(pid)
                 link.heard(msg, f" at ({p.x:.1f}, {p.y:.1f}, {p.z:.1f})" if p is not None else "")
-                self._note_bot_debug(writer, msg)
+                self._note_wishes(writer, msg)
                 if msg.get("type") == "input":
                     self.apply_client_input(pid, msg.get("data", {}))
                     p = self.gs.players.get(pid)
@@ -1348,8 +1367,10 @@ class LaserTagServer:
             except Exception:
                 pass
 
-    def _note_bot_debug(self, writer: asyncio.StreamWriter, msg: Dict[str, Any]) -> None:
-        """Remember who wants to see what the bots are thinking. It is half of every update."""
+    def _note_wishes(self, writer: asyncio.StreamWriter, msg: Dict[str, Any]) -> None:
+        """Remember who has seen enough of the show, and who wants to see what the bots are thinking. That is half of every update."""
+        if msg.get("type") == "skip" and self.show is not None:
+            self.show.skip(writer)
         if msg.get("type") == "bot_debug":
             (self._bot_debug_viewers.add if msg.get("on") else self._bot_debug_viewers.discard)(writer)
 
@@ -1550,6 +1571,8 @@ class LaserTagServer:
     def tick(self, t0: float, tick_dt: float) -> None:
         """Advance the simulation by one tick."""
         self._ensure_bot_fill()
+        if self.show is not None:
+            self.show.update(t0)
         self.game_mode.pre_tick(t0)
 
         # Bots
@@ -1606,8 +1629,15 @@ class LaserTagServer:
         # Win condition
         self._check_captures()
         self._update_match_restart()
+        if self.show is not None:
+            self.show.place(t0)
 
         TransformState.garbageCollect()  # Panda3D keeps every position there ever was, unless told to look which are still in use
+
+    def next_match_within(self, seconds: float) -> None:
+        """Do not wait any longer than this with the next match."""
+        if self._match_restart_at is not None:
+            self._match_restart_at = min(self._match_restart_at, now() + seconds)
 
     def _update_match_restart(self) -> None:
         """Start a new match a configurable delay after the last one ended."""
@@ -1704,6 +1734,7 @@ async def main_async(args, arena: Optional[str] = None, only: bool = True, theme
         cfg["server"]["lan_discovery_port"] = 0
     server = LaserTagServer(cfg)
     server.commander_desk.prepare()
+    server.put_on_a_show()
     # The arena stays in memory for good, so keep Python from pausing the game to re-check it.
     gc.collect()
     gc.freeze()
@@ -1755,6 +1786,7 @@ async def main_async(args, arena: Optional[str] = None, only: bool = True, theme
         for t in tasks:
             t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        LaserTagServer.coming_back = len(server.links)
         for writer in list(server.links):  # players come back by themselves, and ask which arena it is
             writer.close()
         await asyncio.sleep(0.1)
