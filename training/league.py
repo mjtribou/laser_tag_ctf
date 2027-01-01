@@ -462,7 +462,7 @@ class League:
         found = [(x, lessons.traces.pop(x.name)) for x in learners if lessons.traces.get(x.name)]
         if not found:
             return
-        pupils = [Pupil(self.nets[x.name], pack(traces), self.styles.get(x.style), lessons.indulge[x.name]) for x, traces in found]
+        pupils = [Pupil(self.nets[x.name], pack(traces), self.styles.get(x.style), lessons.indulge[x.name], self.kind.sides and self.side(x.name) == TEAM_RED) for x, traces in found]
         logs = improve_all(pupils, self.optimisers[self._together(learners)], self.recipe)
         for (learner, traces), log in zip(found, logs):
             self._graded(learner, traces, lessons, log)
@@ -557,6 +557,7 @@ def main() -> None:
     parser.add_argument("--taste", type=float, default=Recipe.taste, help="how much their styles matter")
     parser.add_argument("--steady", type=float, default=0.0, help="with --upgrade: how much likelier they are to keep an order to begin with")
     parser.add_argument("--shared", action="store_true", help="with --upgrade of a run from training.unite, or --kind assault: everyone learns from all matches, or all of their side")
+    parser.add_argument("--duty", type=float, default=Recipe.duty, help="what it costs attackers to leave the flag lying with nobody sent for it, each time they decide, when winning a round is worth 1")
     parser.add_argument("--effort", type=float, default=Recipe.effort, help="what a new order costs, when winning a round is worth 1")
     parser.add_argument("--arenas", default="", help="only play on these, with commas between them")
     parser.add_argument("--drills", type=float, default=Plan.drills, help="share of matches that are short drills, for rounds only")
@@ -577,7 +578,7 @@ def main() -> None:
         parser.error("--drills are for rounds")
     torch.set_num_threads(args.threads)
     torch.manual_seed(args.seed)
-    league = League(journal.RUNS / args.run, Plan(matches=args.matches, live=args.live, past=args.past, arenas=arenas, drills=args.drills, drill=args.drill, reflexes=args.reflexes, sure=args.sure), Recipe(rate=args.rate, taste=args.taste, effort=args.effort), args.seed, args.kind, args.device)
+    league = League(journal.RUNS / args.run, Plan(matches=args.matches, live=args.live, past=args.past, arenas=arenas, drills=args.drills, drill=args.drill, reflexes=args.reflexes, sure=args.sure), Recipe(rate=args.rate, taste=args.taste, effort=args.effort, duty=args.duty), args.seed, args.kind, args.device)
     with Crew(args.workers, kind=league.state.kind, door=league.folder / "helpers.sock" if args.helpers else None) as crew:
         if not league.state.learners:
             if args.upgrade:

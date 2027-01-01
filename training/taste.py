@@ -6,7 +6,8 @@ inclined to order, though, can be read off its network exactly, and nudged.
 """
 from __future__ import annotations
 
-from typing import Dict, Mapping
+import math
+from typing import Dict, Mapping, Tuple
 
 import numpy as np
 import torch
@@ -14,6 +15,7 @@ import torch
 from game.commander.features import CLASSIC, SKILL, Layout
 from game.commander.orders import PLACES, Job, Lane, Stance, depth_of
 from game.commander.point_ground import End, Place, end_of
+from game.commander.situation import FlagState
 
 _AHEAD = [Place["THEIR_STREET"], Place["THEIR_BASE"], *(p for p in Place if p.name.startswith(("FLAG_THEIRS", "POINT_THEIRS", "THEIR_WAY")))]
 # Places at the back and in front, by layout
@@ -83,6 +85,30 @@ def staffing(outputs: torch.Tensor, is_bot: torch.Tensor, mates: torch.Tensor, l
         "forward": chance["job"][..., int(Job.GO)] * chance["place"][..., ahead].sum(-1),
     }
     return sum(by * ((doing[what] * better).sum(1, keepdim=True) / n).mean() for what, by in STAFFING[layout.name].items())
+
+
+# In point_features.see: how far each robot is from the flag, in halves of the arena's length, and whether its order is to get it
+_FLAG_AWAY, _TOLD_TO_TAKE = 5, 17 + int(Job.TAKE)
+RARE = 0.02  # below this it makes no difference any more how unlikely it is that someone goes
+CLOSE_BY = 0.25  # of those halves, further than the closest one: about 16 m
+
+
+def neglect(outputs: torch.Tensor, is_bot: torch.Tensor, mates: torch.Tensor, whole: torch.Tensor, may_keep: torch.Tensor, layout: Layout) -> Tuple[torch.Tensor, torch.Tensor]:
+    """Return for each decision how likely it is that nobody goes for the flag, and whether it lies about.
+
+    The closest robot counts in full and others less, the further away they are.
+    """
+    part = layout.slices
+    fresh = torch.where(may_keep, outputs[..., part["keep"]].softmax(-1)[..., 0], torch.ones_like(outputs[..., 0]))
+    take = fresh * outputs[..., part["job"]].softmax(-1)[..., int(Job.TAKE)] + (1.0 - fresh) * mates[..., _TOLD_TO_TAKE]
+    away = mates[..., _FLAG_AWAY].masked_fill(~is_bot, 1e3)
+    close = torch.exp(-(away - away.min(1, keepdim=True).values) / CLOSE_BY) * is_bot
+    return (1.0 - take * close).prod(1), whole[:, int(FlagState.LOOSE)] * is_bot.any(1)
+
+
+def regret(left: torch.Tensor) -> torch.Tensor:
+    """Return what leaving the flag costs, from 0 to 1, for how likely that is. What is hardly ever tried needs the strongest push."""
+    return torch.log(1.0 - left + RARE).clamp(max=0.0) / math.log(RARE)
 
 
 def head_start(weights: Mapping[str, np.ndarray], likes: Mapping[str, float], push: float = 1.5, layout: Layout = CLASSIC) -> Dict[str, np.ndarray]:
