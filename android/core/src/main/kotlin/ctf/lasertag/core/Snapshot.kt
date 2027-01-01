@@ -104,6 +104,8 @@ class Snapshot(
     val seen: List<Sighting> = emptyList(),
     val smoke: List<Cloud> = emptyList(),
     val sensors: List<Sensor> = emptyList(),
+    /** The show before or after a match, while there is one. */
+    val show: Show? = null,
 ) {
     private val byPid = players.associateBy { it.pid }
     fun player(pid: Int?): PlayerState? = byPid[pid]
@@ -145,6 +147,7 @@ class Snapshot(
             seen = m["seen"].asList().map { it.asList().mapNotNull { n -> n as? Double } }.filter { it.size == 4 }.map { (pid, x, y, age) -> Sighting(pid.toInt(), x, y, age) },
             smoke = m["smoke"].asList().map { it.asMap() }.map { Cloud(it.int("id"), it.xyz(), it.num("r", 4.5), it.num("age"), it.num("of", 8.0)) },
             sensors = m["sensors"].asList().map { it.asMap() }.map { Sensor(it.int("id"), it.int("team"), it.xyz(), it.num("reach", 9.0), it.bool("sees")) },
+            show = m["show"].asMap().takeIf { it.isNotEmpty() }?.let(Show::parse),
         )
 
         private fun Map<String, Any?>.xyz() = Vec(num("x"), num("y"), num("z"))

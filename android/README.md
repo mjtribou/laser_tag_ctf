@@ -51,6 +51,9 @@ If you leave the app for more than a few seconds it leaves the match, and joins 
 ## Your robot
 **Your robot** in the menu has hats, patterns and colours to choose, with the robot beside them. Tap the robot to see it in the other team. Everyone sees your choice from the next match on.
 
+## The show
+Before a match the teams are introduced, and afterwards the winners pose with their best player in front. The server directs all of it, and the app only films. **Skip** at the bottom right, or A on a gamepad, goes on as soon as everyone who is there has pressed it. It is shorter if you have seen the long one in the last six hours.
+
 ## Sound
 You hear where things happen, and headphones make that a lot clearer: with them each ear hears a sound as it would round a head. What is behind you is duller, and what is behind a wall much duller and quieter. The app finds out whether you wear any. If it guesses wrong, set **Made for** in the settings. Running gives you away from about 30 m, and walking hardly at all.
 

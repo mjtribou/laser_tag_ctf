@@ -23,6 +23,15 @@ abstract class Match(protected val session: Session, val timeline: Timeline = Ti
     var players: List<ShownPlayer> = emptyList()
         protected set
 
+    /** The show before and after a match, which takes the camera, the screen and your hands as long as it is on. */
+    val filming = Filming({ session.send(it) }, { session.showSeen() })
+    /** Whether you see your own robot, or the one whose eyes you would look through, from the outside. */
+    open val fromOutside get() = filming.on
+    /** Whether the camera is on its way into your eyes, at the end of the introduction. */
+    open val flying get() = false
+    /** What the picture is taken with: the camera of the show, or else [camera]. */
+    open val picture: Camera? get() = filming.camera ?: camera
+
     /** The commander's hints for you or whom you watch, and whether you want them. */
     val guide = Guide()
     var hints = true
@@ -46,7 +55,7 @@ abstract class Match(protected val session: Session, val timeline: Timeline = Ti
     /** Where to look from, or null if that is not known yet. */
     abstract val camera: Camera?
     /** From where to listen, and which way. */
-    open val listener: Camera? get() = camera
+    open val listener: Camera? get() = picture
     /** Whom the camera follows, if anyone. */
     abstract val followed: Int?
     /** Through whose eyes you look, if anyone's: your own, or those of a robot you watch. */
@@ -129,6 +138,11 @@ abstract class Match(protected val session: Session, val timeline: Timeline = Ti
 
     protected fun ms(seconds: Double) = "${(1000 * seconds).toInt()} ms"
 
+    /** Goes on with the show, if there is one. Call it once the updates to be shown are known. */
+    protected fun film() {
+        filming.update(view?.after?.show, timeline.time).mapTo(noises) { Noise(it) }
+    }
+
     protected fun showEvents() {
         while (beams.isNotEmpty() && beams.first().time <= timeline.time) {
             val b = beams.removeFirst()
@@ -186,7 +200,7 @@ abstract class Match(protected val session: Session, val timeline: Timeline = Ti
             banner = banner, bannerTeam = bannerTeam,
             capturing = s.rounds?.capture?.let { (1.0 - it.seconds / maxOf(0.1, it.of)).coerceIn(0.0, 1.0).toFloat() },
             tags = tagFeed.shown(now), news = newsFeed.shown(now),
-            trouble = steadiness.trouble, updates = perSecond,
+            trouble = steadiness.trouble, updates = perSecond, show = filming.hud() ?: if (flying) ShowHud(flying = true) else null,
         )
     }
 

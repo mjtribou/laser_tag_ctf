@@ -26,6 +26,8 @@ import ctf.lasertag.core.HudState
 import ctf.lasertag.core.PlayerState
 import ctf.lasertag.core.RED
 import ctf.lasertag.core.Rating
+import ctf.lasertag.core.Show
+import ctf.lasertag.core.ShowHud
 import ctf.lasertag.core.Status
 import ctf.lasertag.core.WatchControls
 import ctf.lasertag.core.WatchHud
@@ -46,7 +48,7 @@ import kotlin.math.min
  */
 @SuppressLint("ViewConstructor")
 class TouchScreen(context: Context, private val settings: Settings, private val controls: Controls, private val watch: WatchControls?, private val miniMap: MapLayer, private val hintEdge: (DoubleArray) -> Unit, private val openMenu: () -> Unit) : View(context) {
-    private enum class Job { FREE, FIRE, FIRE_LEFT, JUMP, WALK, GRENADE, EYES, BLASTER, PULSE, SCATTER, LONGSHOT, BLAST, SMOKE, SENSOR, SCORES, MENU, WAY, AUTO, PREVIOUS, NEXT, UP, DOWN, MAP }
+    private enum class Job { FREE, FIRE, FIRE_LEFT, JUMP, WALK, GRENADE, EYES, BLASTER, PULSE, SCATTER, LONGSHOT, BLAST, SMOKE, SENSOR, SCORES, MENU, WAY, AUTO, PREVIOUS, NEXT, UP, DOWN, MAP, SKIP, NOTHING }
     private class Finger(val job: Job, var x: Float, var y: Float)
     /** A round button, or a long one if it goes on for [w] to both sides. */
     private class Spot(val job: Job, val x: Float, val y: Float, val r: Float, val w: Float = 0f) {
@@ -54,6 +56,10 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
     }
 
     var client: GameClient? = null
+    /** What to do when the show before or after a match is to be skipped. */
+    var skip: () -> Unit = {}
+    /** Whether there is one now. */
+    val showing get() = hud?.show != null
     @Volatile private var hud: HudState? = null
     @Volatile private var players: List<PlayerState> = emptyList()
     @Volatile private var rate = 0
@@ -84,10 +90,12 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
 
     /** Takes what to write. Called from the graphics thread, every frame. */
     fun show(now: HudState, everyone: List<PlayerState>, framesPerSecond: Int) {
-        miniMap.show(now.map.takeIf { !scores })
+        miniMap.show(now.map.takeIf { !scores && now.show == null })
+        if (now.show != null && hud?.show == null) post { release() }  // whatever was held is not for the game now
         val state = now.copy(map = null)  // or everything here would be drawn again whenever someone moves
         if (!state.mayChoose) picking = false
         if (state.mayChoose && hud?.mayChoose != true || state.choosing && hud?.choosing != true) choiceSince = seconds()
+        if (now.show == null && hud?.show != null) choiceSince = seconds()
         val changed = state != hud || (scores && everyone !== players) || (settings.showRate && framesPerSecond != rate)
         hud = state
         players = everyone
@@ -187,6 +195,12 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
     }
 
     private fun down(id: Int, x: Float, y: Float, time: Double) {
+        if (showing) {
+            val there = skipSpot().distance(x, y) <= skipSpot().r + dp(12f)
+            fingers[id] = Finger(if (there) Job.SKIP else Job.NOTHING, x, y)
+            if (there && hud?.show?.maySkip == true) skip()
+            return
+        }
         val sure = seconds() - choiceSince > 0.6  // whoever was still firing did not mean to choose
         val spot = (if (choosing && sure) shownCards else emptyList()).firstOrNull { it.distance(x, y) <= it.r } ?: spots.filter { (it.job != Job.BLASTER || choice != null && sure) && (it.job != Job.EYES || hud?.throughEyes != null) }.filter { it.distance(x, y) <= it.r + dp(9f) }.minByOrNull { it.distance(x, y) / it.r }
         val job = spot?.job ?: if (watch?.way == Way.ABOVE) Job.MAP else Job.FREE
@@ -258,7 +272,7 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         f.x = x; f.y = y
         when (f.job) {
             Job.FREE -> loose.move(id, x.toDouble() / density, y.toDouble() / density, time)
-            Job.MENU, Job.SCORES, Job.EYES, Job.BLASTER, Job.PULSE, Job.SCATTER, Job.LONGSHOT, Job.BLAST, Job.SMOKE, Job.SENSOR, Job.FIRE_LEFT, Job.WAY, Job.AUTO, Job.MAP -> {}
+            Job.SKIP, Job.NOTHING, Job.MENU, Job.SCORES, Job.EYES, Job.BLASTER, Job.PULSE, Job.SCATTER, Job.LONGSHOT, Job.BLAST, Job.SMOKE, Job.SENSOR, Job.FIRE_LEFT, Job.WAY, Job.AUTO, Job.MAP -> {}
             else -> controls.turn(-dx * settings.turning, -dy * settings.turning * (if (settings.invertPitch) -1 else 1))
         }
     }
@@ -313,7 +327,9 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         val client = client ?: return
         val status = client.status
         val hud = hud
-        if (hud != null && client.session != null) {
+        val show = hud?.show
+        if (show != null && client.session != null) drawShow(c, show)
+        else if (hud != null && client.session != null) {
             if (hud.watching != null) drawWatching(c, hud.watching!!) else drawControls(c, hud)
             drawTop(c, hud, if (hud.watching?.way == Way.ABOVE) 0f else miniMap.tall + dp(9f))
             drawMiddle(c, hud)
@@ -376,6 +392,85 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
             // Those who watch have no ping, and a name at the bottom.
             if (hud.watching == null) write(c, "$rate fps   ${hud.ping} ms   ${hud.updates} updates/s", mid, bottom, 11f, Color.LTGRAY, heavy = false)
             else write(c, "$rate fps   ${hud.updates} updates/s", left + dp(218f), bottom, 11f, Color.LTGRAY, Paint.Align.LEFT, heavy = false)
+        }
+    }
+
+    // ---------- The show before and after a match ----------
+    private fun skipSpot() = Spot(Job.SKIP, right - dp(54f), height - maxOf(dp(BAR) / 2, inset.bottom + dp(20f)), dp(17f), dp(34f))
+    private var showCard: Show.Card? = null
+    private var cardSince = 0.0
+    private var cardLeft = 0.0  // when it began to go, or 0
+
+    /** Writes who is on, as on television, over a picture that somebody else takes. */
+    private fun drawShow(c: Canvas, show: ShowHud) {
+        if (show.flying) return
+        val now = seconds()
+        paint.style = Paint.Style.FILL; paint.color = Color.BLACK
+        c.drawRect(0f, 0f, width.toFloat(), dp(BAR), paint)
+        c.drawRect(0f, height - dp(BAR), width.toFloat(), height.toFloat(), paint)
+
+        val card = show.card
+        if (card != showCard) { showCard = card; cardSince = now; cardLeft = 0.0 }
+        if (show.leaving && cardLeft == 0.0) cardLeft = now
+        if (card != null) {
+            val come = Show.smooth((now - cardSince) / CARD_COMES).toFloat()
+            val gone = if (cardLeft > 0.0) Show.smooth((now - cardLeft) / CARD_GOES).toFloat() else 0f
+            drawCard(c, card, come * (1f - gone), (1f - come) * -dp(60f) + gone * dp(40f))
+            if (come < 1f || cardLeft > 0.0 && gone < 1f) postInvalidateOnAnimation()
+        }
+        if (!show.maySkip) return
+        val s = skipSpot()
+        box.set(s.x - s.w - s.r, s.y - s.r, s.x + s.w + s.r, s.y + s.r)
+        paint.style = Paint.Style.FILL; paint.color = Color.argb(if (show.skipped) 60 else 150, 40, 44, 80); c.drawRoundRect(box, s.r, s.r, paint)
+        paint.style = Paint.Style.STROKE; paint.strokeWidth = dp(1.5f); paint.color = Color.WHITE; paint.alpha = if (show.skipped) 70 else 170; c.drawRoundRect(box, s.r, s.r, paint)
+        write(c, if (!show.skipped) "Skip" else if (show.audience > 1) "Skipped ${show.skips}/${show.audience}" else "Skipped", s.x, s.y + dp(5f), if (show.skipped) 12f else 15f, if (show.skipped) Color.LTGRAY else Color.WHITE)
+    }
+
+    private fun drawCard(c: Canvas, card: Show.Card, clear: Float, aside: Float) {
+        if (clear <= 0.01f) return
+        fun wide(s: String, size: Float, heavy: Boolean): Float { text.textSize = dp(size); text.typeface = if (heavy) bold else Typeface.SANS_SERIF; return text.measureText(s) }
+        val most = width * 0.62f; val tint = color(card.team)
+        val title = 40f * min(1f, most / wide(card.title, 40f, true).coerceAtLeast(1f)); val line = 18f * min(1f, most / wide(card.line, 18f, true).coerceAtLeast(1f))
+        val icon = if (card.icon == null) 0f else dp(48f)
+        val w = maxOf(wide(card.title, title, true), wide(card.line, line, true), wide(card.over, 14f, true)) + icon + dp(36f)
+        val x = maxOf(left, width * 0.07f); val y1 = height - dp(BAR) - dp(16f); val y0 = y1 - dp(if (card.line.isEmpty()) 76f else 102f)
+        // Everything on one sheet, so that it fades as one.
+        box.set(0f, y0 - dp(8f), width.toFloat(), y1 + dp(8f))
+        c.saveLayerAlpha(box, (255 * clear).toInt())
+        c.translate(aside, 0f)
+        box.set(x, y0, x + w, y1)
+        paint.style = Paint.Style.FILL; paint.color = Color.argb(185, 8, 8, 26); c.drawRoundRect(box, dp(10f), dp(10f), paint)
+        paint.color = if (card.team == null) CARD_LIGHT else tint
+        box.set(x, y0, x + dp(6f), y1); c.drawRoundRect(box, dp(3f), dp(3f), paint)
+        val at = x + dp(20f) + icon
+        if (card.icon != null) drawPrize(c, card.icon!!, x + dp(18f) + icon / 2 - dp(4f), (y0 + y1) / 2, dp(19f))
+        write(c, card.over, at, y0 + dp(23f), 14f, Color.LTGRAY, Paint.Align.LEFT)
+        write(c, card.title, at, y0 + dp(62f), title, if (card.team == null) Color.WHITE else tint, Paint.Align.LEFT)
+        write(c, card.line, at, y0 + dp(88f), line, Color.WHITE, Paint.Align.LEFT)
+        c.restore()
+    }
+
+    /** Draws a star or a cup. Others there may be one day are left out. */
+    private fun drawPrize(c: Canvas, icon: String, x: Float, y: Float, u: Float) {
+        paint.style = Paint.Style.FILL; paint.color = CARD_LIGHT
+        path.reset()
+        when (icon) {
+            "star" -> {
+                for (i in 0 until 10) {
+                    val r = if (i % 2 == 0) u else 0.45f * u; val a = Math.PI * i / 5 - Math.PI / 2
+                    val px = x + r * kotlin.math.cos(a).toFloat(); val py = y + r * kotlin.math.sin(a).toFloat()
+                    if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                }
+                path.close(); c.drawPath(path, paint)
+            }
+            "trophy" -> {
+                box.set(x - 0.6f * u, y - 1.5f * u, x + 0.6f * u, y + 0.3f * u); c.drawArc(box, 0f, 180f, true, paint)
+                c.drawRect(x - 0.6f * u, y - 0.9f * u, x + 0.6f * u, y - 0.55f * u, paint)
+                c.drawRect(x - 0.13f * u, y + 0.2f * u, x + 0.13f * u, y + 0.7f * u, paint)
+                c.drawRect(x - 0.5f * u, y + 0.65f * u, x + 0.5f * u, y + 0.95f * u, paint)
+                paint.style = Paint.Style.STROKE; paint.strokeWidth = 0.16f * u
+                for (side in intArrayOf(-1, 1)) { box.set(x + side * 0.6f * u - 0.32f * u, y - 0.8f * u, x + side * 0.6f * u + 0.32f * u, y - 0.1f * u); c.drawArc(box, if (side < 0) 90f else -90f, 180f, false, paint) }
+            }
         }
     }
 
@@ -692,6 +787,10 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
         const val HURT_SECONDS = 0.45  // that the edge of the screen is red after a hit
         val WARNING = Color.rgb(255, 190, 70)
         const val STICK = 58f  // how far it goes, in dp
+        const val BAR = 30f  // how high the black bars of the show are, in dp
+        const val CARD_COMES = 0.3  // seconds
+        const val CARD_GOES = 0.22
+        val CARD_LIGHT = Color.rgb(255, 214, 90)
     }
 
     // ---------- Scores ----------

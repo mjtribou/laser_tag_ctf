@@ -89,7 +89,8 @@ class Listening(private val sounds: Sounds, private val noises: Noises, private 
         val at = n.at
         var wall = 0.0
         if (at == null || own) {
-            mixer.ears.centre(noises.heard(n.kind, 0.0, 0.0, n.much).strength * (if (own) OWN.getValue(n.kind) else 1.0), reach)
+            val loud = if (n.kind in noises.kinds) noises.heard(n.kind, 0.0, 0.0, n.much).strength else TUNE  // as in the show
+            mixer.ears.centre(loud * (if (own) OWN.getValue(n.kind) else 1.0), reach)
         } else {
             wall = wall(m, from, at)
             place(n.kind, at, from, wall, n.much)
@@ -158,6 +159,7 @@ class Listening(private val sounds: Sounds, private val noises: Noises, private 
 
     private companion object {
         const val MOTOR_REACH = 32.0
+        const val TUNE = 0.8  // how loud sounds are that only say something to the player
         /** How loud your own noises are to yourself, next to those of someone right beside you. */
         val SHOTS = Blaster.entries.map { it.noise }
         val OWN = SHOTS.associateWith { 0.5 } + mapOf("motor" to 0.15, "landing" to 0.6, "launch" to 0.8, "portal" to 0.8, "throw" to 0.8, "reload" to 0.7, "out" to 0.8)

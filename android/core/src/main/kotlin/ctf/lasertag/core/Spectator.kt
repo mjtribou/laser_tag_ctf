@@ -63,11 +63,11 @@ class Spectator(session: Session, private val controls: Controls, private val wa
 
     override var camera: Camera? = null
         private set
-    val fromAbove get() = way == Way.ABOVE
-    override val listener get() = if (fromAbove) above.listener() else camera
+    val fromAbove get() = way == Way.ABOVE && !filming.on
+    override val listener get() = if (fromAbove) above.listener() else picture
     override val followed get() = director.pid.takeIf { way?.ofRobot == true }
     // Those who are out see nothing, so then it is shown from behind until you go on to another.
-    override val inside get() = director.pid.takeIf { way == Way.EYES && players.any { p -> p.state.pid == it && p.state.alive } }
+    override val inside get() = director.pid.takeIf { !filming.on && way == Way.EYES && players.any { p -> p.state.pid == it && p.state.alive } }
 
     override fun update(now: Double, dt: Double) {
         shots.clear(); explosions.clear(); effects.clear(); noises.clear()
@@ -78,6 +78,7 @@ class Spectator(session: Session, private val controls: Controls, private val wa
         val first = this.view == null
         this.view = view
         players = view.players()
+        film()
         showEvents()
         readFeeds(now)
 
@@ -101,7 +102,7 @@ class Spectator(session: Session, private val controls: Controls, private val wa
     }
 
     private fun look(now: Double, dt: Double) {
-        val (yaw, pitch) = controls.takeTurn()
+        val (yaw, pitch) = controls.takeTurn().let { if (filming.on) 0.0 to 0.0 else it }
         val new = watch.way
         if (new == Way.FREE && way != Way.FREE) {
             // Start from where you were, or from the edge when that was high up in the sky.

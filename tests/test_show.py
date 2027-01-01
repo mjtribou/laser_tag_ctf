@@ -202,17 +202,31 @@ def test_the_client_films_it():
     view.update(_script(), 100.1)
     view.skip()
     assert view.filming and played == ["show_intro"] and not asked, "not by mistake"
+    view.update(_script(), 100.9)
     eye, look = view.view(101.5)
     assert eye == pytest.approx((3.0, 0.0, 6.0)) and look == pytest.approx((0, 9, 0)) and "Town" in (view.update(_script(), 101.5) or view.words())
     assert view.view(103.0)[0] == pytest.approx((20, 0, 2)), "a cut"
+    for i in range(1, 19):
+        view.update(_script(), 101.5 + 0.1 * i)
     view.skip(), view.skip()
     view.update(_script(skip=[1, 2]), 103.4)
     assert asked == [1] and "Skipped 1 of 2" in view.words() and "Hawk" in view.words() and played == ["show_intro", "show_hawk"]
-    view.update(_script(), 105.9)
+    for i in range(26):
+        view.update(_script(), 103.4 + 0.1 * i)
     view.update({"show": {"kind": "you", "began": 106.0, "of": 2.0}}, 107.0)
     assert seen == [1] and not view.filming and view.coming_home(107.0) == pytest.approx(0.5) and view.coming_home(108.1) is None
     view.update({}, 109.0)
     assert seen == [1] and view.coming_home(109.0) is None
+
+
+def test_a_show_that_was_mostly_missed_was_not_seen():
+    from render.show import ShowView
+    seen = []
+    view = ShowView(_App(), lambda _: None, lambda: None, lambda: seen.append(1))
+    for at in (103.0, 103.9, 104.8, 105.7):
+        view.update(_script(), at)
+    view.update({}, 106.1)
+    assert not seen
 
 
 def test_someone_who_comes_late_hears_only_what_is_new_and_a_skipped_show_was_not_seen():

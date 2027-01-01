@@ -149,16 +149,21 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
         this.view = view
         players = view.players()
         val newest = timeline.latest!!
+        film()
+        val hands = !filming.on && !flying  // or else whatever you press is not for the game
+        if (!hands) controls.takeTurn()
+        if (filming.on) facedRound = null
         turn(newest)
 
-        val strafe = tidy(controls.strafe); val forward = tidy(controls.forward)
-        val jump = controls.takeJump(); val walk = controls.walk; val firing = controls.takeFire()
+        val strafe = if (hands) tidy(controls.strafe) else 0.0; val forward = if (hands) tidy(controls.forward) else 0.0
+        val jump = controls.takeJump() && hands; val walk = controls.walk; val firing = controls.takeFire() && hands
         // An old one is from before the connection was lost.
-        val taps = controls.takeTaps().filter { now - it.time < 1.0 }
+        val taps = controls.takeTaps().filter { hands && now - it.time < 1.0 }
         val moves = predictor.advance(dt, strafe, forward, yaw, (if (jump) JUMP else 0) + (if (walk) WALK else 0))
         if (jump && moves.isEmpty() && predictor.active) controls.pressAgain()
 
         findMe(dt)
+        fly()
         hearYourself(walk)
         val state = view.after.player(pid) ?: newest.player(pid) ?: return
         if (newest.rounds != null) for (tap in taps) watching.next(now, state, view.after.players)
@@ -356,7 +361,7 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
     /** A grenade goes further the longer it is held. It is thrown on letting go. */
     private fun holdGrenade(now: Double, data: MutableMap<String, Any?>): Boolean {
         val since = grenadeSince
-        if (!predictor.active || waiting || !hasGrenade) {
+        if (!predictor.active || waiting || !hasGrenade || filming.on || flying) {
             grenadeSince = null
             return false
         }
@@ -376,7 +381,18 @@ class Game(session: Session, private val controls: Controls) : Match(session) {
 
     // ---------- What to show ----------
     override val followed get() = watching.pid
-    override val inside get() = if (alive) pid else watching.pid.takeIf { controls.eyes }
+    override val inside get() = if (fromOutside) null else if (alive) pid else watching.pid.takeIf { controls.eyes }
+
+    override val flying get() = alive && filming.show.let { it != null && it.kind == Show.Kind.YOU && filming.time < it.of }
+    private var flight: kotlin.Pair<Camera, Double>? = null  // round your own robot, and how far from its eyes
+    override val fromOutside get() = super.fromOutside || (flight?.second ?: 0.0) > Show.TOO_CLOSE
+    override val picture get() = filming.camera ?: flight?.first ?: camera
+
+    /** At the end of the introduction, flies round your own robot and into its eyes. */
+    private fun fly() {
+        val eye = eye()
+        flight = if (!flying || eye == null) null else Show.flight(filming.time / maxOf(0.1, filming.show!!.of), Camera(eye, yaw, pitch), arena.blocks)
+    }
 
     override val camera: Camera? get() {
         val watched = players.firstOrNull { it.state.pid == watching.pid }

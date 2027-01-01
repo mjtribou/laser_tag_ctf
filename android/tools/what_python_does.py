@@ -230,6 +230,32 @@ except ImportError:
     print("no Panda3D here, so textures and the robot are not compared")
     sys.exit()
 
+# A show as the server directs it, before and after a match.
+import contextlib
+import io
+
+from game.constants import TEAM_BLUE
+from game.show import APPLAUSE, Show
+from server import LaserTagServer
+
+settings = json.loads(Path("configs/defaults.json").read_text())
+settings["map"]["file"] = "configs/maps/saltmarket.json"
+settings["server"]["bot"]["commanders"] = {"red": "Comet", "blue": "Warden"}
+with contextlib.redirect_stdout(io.StringIO()):
+    match = LaserTagServer(settings)
+    match.spectator_clients.append("someone")
+    match.show = Show(match, seed=1)
+    now = match.start_time + 1.0
+    match.tick(now, 1 / 60)
+    intro = match.show.snapshot(now)
+    match.match_over, match.winner = True, TEAM_BLUE
+    match.show.update(now)
+    match.show._end()
+    now += APPLAUSE + 0.1
+    match.show.update(now)
+    outro = match.show.snapshot(now)
+save("show", {"intro": intro, "outro": outro})
+
 from render.block_textures import FACE_NAMES, load_block_textures
 
 settings = json.loads(Path("configs/defaults.json").read_text())

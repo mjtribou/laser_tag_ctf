@@ -17,6 +17,7 @@ BEHIND, BARE = 3.2, 1.2  # metres from your own robot when the camera sets off, 
 FADE = 0.25  # seconds for words to come and go
 SKIP_AFTER = 1.0  # seconds, so that nobody does it by mistake at the end of a fight
 LATE = 0.5  # seconds after which a tune is not worth starting
+MOST, PAUSE = 0.8, 1.0  # how much of it makes it seen, and the seconds between two frames after which something was missed
 
 
 def smooth(t: float) -> float:
@@ -69,7 +70,7 @@ class ShowView:
         self.about: Optional[Dict[str, Any]] = None  # what the server says, while it is on
         self._told: Set[Tuple[float, int]] = set()  # which tunes have been played
         self._asked: Optional[float] = None  # the show that we do not want to see
-        self._t = 0.0
+        self._t = self._watched = 0.0  # seconds since it began, and how many of them were on the screen
         self.root.hide()
 
     # ---------- What is on ----------
@@ -93,12 +94,16 @@ class ShowView:
         """Show what belongs to this moment of the server's time."""
         before, show = self.about, (latest or {}).get("show")
         self.about = show if isinstance(show, dict) and now >= show.get("began", math.inf) else None
-        if before is not None and before.get("long") and before["kind"] == "intro" and self.about is not before and not self.filming and self._t > before["of"] - 0.5:
+        if before is not None and before.get("long") and before["kind"] == "intro" and self.about is not before and not self.filming and self._t > before["of"] - 0.5 and self._watched >= MOST * before["of"]:
             self._seen()
         if not self.filming:
             self.root.hide()
             return
-        t = self._t = now - self.about["began"]
+        if before is None or before["began"] != self.about["began"]:
+            self._t = self._watched = 0.0
+        t, last = now - self.about["began"], self._t
+        self._watched += t - last if t - last < PAUSE else 0.0
+        self._t = t
         for i, (at, name) in enumerate(self.about["cues"]):
             if at <= t and (self.about["began"], i) not in self._told:
                 self._told.add((self.about["began"], i))

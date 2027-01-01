@@ -69,6 +69,8 @@ class Visit(
     val ticket: String = "",
     /** How your robot looks. */
     val outfit: Outfit = Outfit(),
+    /** Whether you have seen the long show before a match lately, and what to do when you have. */
+    val showSeen: () -> Boolean = { false }, val onShowSeen: () -> Unit = {},
 )
 
 /** One stay on a server, from joining to leaving. */
@@ -87,6 +89,7 @@ class Session private constructor(
     val inbox = ConcurrentLinkedQueue<Update>()
     val note = visit.note
     private val watching = visit.watch
+    internal val showSeen = visit.onShowSeen
     val joinedAt = seconds()
 
     /** The time of the newest update, by the server's clock. Telling the server lets it send fewer if the connection is slow. */
@@ -148,7 +151,7 @@ class Session private constructor(
         fun join(host: String, port: Int, arena: Arena, visit: Visit): Session {
             val socket = connect(host, port)
             try {
-                val hello = mapOf("type" to "hello", "name" to visit.name, "team_preference" to "auto", "hat" to visit.outfit.said, "spectator" to visit.watch, "packed" to true) +
+                val hello = mapOf("type" to "hello", "name" to visit.name, "team_preference" to "auto", "hat" to visit.outfit.said, "spectator" to visit.watch, "packed" to true, "show_seen" to visit.showSeen()) +
                     (if (visit.code.isEmpty()) emptyMap() else mapOf("code" to visit.code)) + (if (visit.ticket.isEmpty()) emptyMap() else mapOf("ticket" to visit.ticket))
                 socket.getOutputStream().write((Json.write(hello) + "\n").toByteArray())
                 val reader = PackedLines(socket.getInputStream())

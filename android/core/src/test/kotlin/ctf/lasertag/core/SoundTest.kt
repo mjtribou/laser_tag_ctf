@@ -105,7 +105,7 @@ class SoundTest {
     }
 
     @Test fun everyNoiseHasASoundAndTheOtherWayRound() {
-        assertEquals(noises.kinds.keys, sounds.effects.keys)
+        assertEquals("but for the tunes of the show, which come from nowhere", noises.kinds.keys, sounds.effects.keys.filter { !it.startsWith("show_") }.toSet())
         for ((name, takes) in sounds.effects) for (x in takes) {
             val peak = x.maxOf { abs(it) }
             assertTrue("$name peaks at $peak", peak in 0.15f..0.95f)

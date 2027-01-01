@@ -102,10 +102,11 @@ class PlayActivity : Activity() {
         if (client == null) {
             val ticket = intent.getStringExtra(TICKET).orEmpty()
             val (host, port) = if (ticket.isEmpty()) settings.host to settings.port else settings.ladder.first to intent.getIntExtra(PORT, 0)
-            val visit = Visit(settings.name, watch != null, renderer.usualRules, notes::add, if (ticket.isEmpty()) settings.code else "", ticket, settings.outfit)
+            val visit = Visit(settings.name, watch != null, renderer.usualRules, notes::add, if (ticket.isEmpty()) settings.code else "", ticket, settings.outfit, { settings.showSeen }, { settings.showSeen = true })
             client = GameClient(host, port, visit, renderer::loadArena).also {
                 it.onOver = { runOnUiThread { finish() } }
                 renderer.client = it
+                screen.skip = renderer::skipShow
                 screen.client = it
                 it.start()
             }
@@ -237,6 +238,10 @@ class PlayActivity : Activity() {
         if (menu != null || !e.isFromSource(InputDevice.SOURCE_GAMEPAD)) return super.dispatchKeyEvent(e)
         val down = e.action == KeyEvent.ACTION_DOWN
         if (down && e.repeatCount > 0) return true
+        if (screen.showing && e.keyCode != KeyEvent.KEYCODE_BUTTON_START) {
+            if (down && e.keyCode == KeyEvent.KEYCODE_BUTTON_A) renderer.skipShow()
+            return true
+        }
         watch?.let { if (watchKey(it, e.keyCode, down)) return true }
         when (e.keyCode) {
             KeyEvent.KEYCODE_BUTTON_A -> if (down) controls.pressJump() else controls.jump = false

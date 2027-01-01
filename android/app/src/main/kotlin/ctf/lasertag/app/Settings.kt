@@ -64,6 +64,11 @@ class Settings(context: Context) {
         get() = Outfit.of(Outfit.KEYS.associateWith { kept.getString("look_$it", null) })
         set(v) = kept.edit().run { for (key in Outfit.KEYS) v.said?.get(key).let { if (it == null) remove("look_$key") else putString("look_$key", it) }; this }.apply()
 
+    /** Whether the long show before a match has been seen in the last few hours. It is shorter then. */
+    var showSeen: Boolean
+        get() = System.currentTimeMillis() - kept.getLong("show_seen", 0L) in 0..6 * 3600_000L
+        set(v) = kept.edit().putLong("show_seen", if (v) System.currentTimeMillis() else 0L).apply()
+
     // Read many times a second, so these are kept at hand.
     @Volatile var sensitivity = kept.getInt("sensitivity", 50)
         set(v) { field = v; kept.edit().putInt("sensitivity", v).apply() }

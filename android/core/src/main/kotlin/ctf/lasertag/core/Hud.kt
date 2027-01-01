@@ -58,6 +58,8 @@ data class HudState(
     val map: MiniMapView? = null,
     /** Set while you only watch the match. */
     val watching: WatchHud? = null,
+    /** Set during the show before and after a match. Then nothing else is to be written. */
+    val show: ShowHud? = null,
 )
 
 /** What the messages from the server mean, in words. */

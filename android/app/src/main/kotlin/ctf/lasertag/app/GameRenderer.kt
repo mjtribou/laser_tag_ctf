@@ -37,6 +37,8 @@ class GameRenderer(
 
     private fun text(name: String) = assets.open(name).use { it.readBytes().toString(Charsets.UTF_8) }
 
+    @Volatile private var canDraw = false  // whether all pictures are there
+
     /** Reads an arena and works out its shapes. Takes a moment, so not for the graphics thread. */
     fun loadArena(playing: Playing): Arena? {
         val name = playing.arena; val file = "$name.json"
@@ -44,6 +46,9 @@ class GameRenderer(
         val arena = Arena.parse(text("configs/maps/$file"), name)
         scenes.clear()
         scenes[arena] = Scene(arena, look, light(playing.light))
+        // The match may begin with a show as soon as you are there, so come when there is something to see.
+        val until = seconds() + PATIENCE
+        while (!canDraw && seconds() < until) Thread.sleep(20)
         return arena
     }
 
@@ -98,6 +103,7 @@ class GameRenderer(
         sceneShapes = null
         pictures?.stop()
         pictures = PictureLoader(assets, look.sheets)
+        canDraw = false
         last = 0.0
     }
 
@@ -123,6 +129,9 @@ class GameRenderer(
     private var session: Session? = null
     private var game: Match? = null
     private var song: String? = ""  // none has been chosen yet
+    @Volatile private var wantsSkip = false
+    /** Asks the server to go on from the show before or after a match. */
+    fun skipShow() { wantsSkip = true }
     private val tracers = Tracers()
     private val grenades = Grenades()
     private val flashes = ArrayList<Pair<Effect, Double>>()  // launches and warps, and when they were
@@ -160,6 +169,7 @@ class GameRenderer(
         last = now
         countFrames(now)
         pictures?.ready?.poll()?.let { textures[it.name] = upload(it) }
+        canDraw = textures.size == pictures?.count
 
         val joined = client?.session
         if (joined !== session) {
@@ -176,10 +186,11 @@ class GameRenderer(
             if (g is Spectator) g.aspect = width.toDouble() / height
             g.hints = settings.hints
             g.update(now, dt)
+            if (wantsSkip) { wantsSkip = false; g.filming.skip() }
             speaker.listening?.update(now, g)
         } else speaker.listening?.stop()
         Sounds.musicFor(g?.view?.after).let { if (it != song) { song = it; speaker.playMusic(it) } }
-        val ready = g?.view != null && textures.size == pictures?.count
+        val ready = g?.view != null && canDraw
         if (!ready) {
             glClearColor(0.04f, 0.04f, 0.11f, 1f)
             glClear(GL_COLOR_BUFFER_BIT)
@@ -219,11 +230,12 @@ class GameRenderer(
             SceneShapes(scenes[g.arena] ?: Scene(g.arena, look, light(null)), shadowProgram, minOf(most, if (settings.quality == 0) 2048 else 4096))
                 .also { sceneShapes = it }
         }
-        val from = g.camera ?: return
+        val from = g.picture ?: return
         val eye = from.eye
+        val film = g.filming.on
         val aspect = width.toDouble() / height
-        val above = (g as? Spectator)?.above?.takeIf { watch?.way == Way.ABOVE }
-        fov = if (above != null) AboveView.FOV else settings.verticalFov
+        val above = (g as? Spectator)?.above?.takeIf { g.fromAbove }
+        fov = if (film) FILM_FOV else if (above != null) AboveView.FOV else settings.verticalFov
         // From above everything is far away, so there is no need to see what is near, nor for fog.
         val lens = if (above != null) Mat4.perspective(fov, aspect, 1.0, 1500.0) else Mat4.perspective(fov, aspect, 0.03, 400.0)
         fog = if (above != null) 0.1f else 1f
@@ -236,9 +248,9 @@ class GameRenderer(
         poseRobots(g, now, dt)
         val other = g.players.firstOrNull { it.state.pid == g.inside && it.state.pid != g.pid }
         if (g.inside != armOf) { armOf = g.inside; arm.hide() }
-        if (g is Game && g.alive) {
+        if (g is Game && g.alive && !g.fromOutside) {
             arm.ahead = muzzles.getValue(g.blaster)
-            arm.update(dt, eye, g.yaw, g.pitch, g.predictor.velocity())
+            arm.update(dt, eye, from.yaw, from.pitch, g.predictor.velocity())
         } else if (other != null) {
             arm.ahead = muzzles.getValue(other.state.blaster)
             arm.update(dt, eye, from.yaw, from.pitch, g.speedOf(other))
@@ -264,7 +276,8 @@ class GameRenderer(
         drawLights(scene, g, camera, eye, right, up, now)
         if (above == null) drawVeil(Smoke.around(eye, clouds))
         if (above != null) drawMarks(g, camera, above, right, up, now) else drawSigns(scene, g, camera, eye, right, up)
-        if (above == null && g.guide.marked) drawHint(g.guide, camera, from, now, dt, aspect)
+        if (above == null && g.guide.marked && !film && !g.flying) drawHint(g.guide, camera, from, now, dt, aspect)
+        if (film || g.flying) return
         if (g is Game && g.alive) drawCrosshair(g.climb, g.spread, now, aspect, fov)
         else if (other != null) {
             val speed = g.speedOf(other)
@@ -278,7 +291,7 @@ class GameRenderer(
         val base = model.find("Base"); val head = model.find("Head"); val shoulder = model.find("Shoulder.R")
         val posed = HashMap<Int, List<FloatArray>>()
         for (p in g.players) {
-            if (p.state.pid == g.pid || p.state.pid == g.inside) continue
+            if (p.state.pid == g.pid && !g.fromOutside || p.state.pid == g.inside) continue
             val b = bearings.getOrPut(p.state.pid) { Bearing(p.yaw, now) }
             b.seen = now
             if (p.going.x * p.going.x + p.going.y * p.going.y > 1e-6) {
@@ -428,7 +441,7 @@ class GameRenderer(
         }
         modelProgram.set("uShine", 1f)
         val inside = g.players.firstOrNull { it.state.pid == g.inside }?.state
-        val holder = if (g is Game && g.alive) Triple(g.team, g.blaster, outfit) else inside?.let { Triple(it.team, it.blaster, it.outfit) }
+        val holder = if (g.fromOutside) null else if (g is Game && g.alive) Triple(g.team, g.blaster, outfit) else inside?.let { Triple(it.team, it.blaster, it.outfit) }
         if (holder != null) {
             wear(robotSkin, color(holder.first), holder.third)
             modelProgram.set("uFlash", 1.5f * arm.glare)
@@ -476,9 +489,9 @@ class GameRenderer(
         glEnable(GL_BLEND)
         glDepthMask(false)
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
-        for (p in g.players) if (p.state.alive && p.state.pid != g.pid && p.state.pid != g.inside) drawSpot(g, camera, p.at)
+        for (p in g.players) if (p.state.alive && p.state.pid in robots) drawSpot(g, camera, p.at)
         glow(camera)
-        scene.beacons.draw()
+        if (!g.filming.on && !g.flying) scene.beacons.draw()  // or they would cover half of a team
 
         glBlendFunc(GL_SRC_ALPHA, GL_ONE)
         scene.rings.draw()
@@ -711,6 +724,21 @@ class GameRenderer(
         // Your own team's names show through walls. If you only watch, everyone's do.
         glDisable(GL_DEPTH_TEST)
         val names = HashSet<String>()
+        if (g.filming.on) {
+            for (p in g.players) {
+                val far = (p.at - eye).length()
+                if (p.state.pid !in g.filming.show!!.cast || !p.state.alive || far > FILM_NAMES) continue
+                val friend = g is Game && p.state.human && p.state.team == g.team
+                val key = "show ${p.state.team} ${p.state.name}"
+                names.add(key)
+                val sign = signs.getOrPut(key) { Sign(p.state.name, if (friend) FRIEND_LIGHT else teamLight(p.state.team), 44f, true, if (friend) 8f else 0f) }
+                // They stand close together, so a long name gets smaller.
+                hang(sign, p.at + Vec(0.0, 0.0, 1.22), minOf(0.3, 1.5 / sign.shape), 1f, right, up)
+            }
+            forgetSigns(names)
+            return endSigns()
+        }
+        if (g.flying) return endSigns()  // those beside you would fill the picture
         for (p in g.players) {
             if ((g is Game && p.state.team != g.team) || p.state.pid == g.pid || !p.state.alive || p.state.pid == g.followed) continue
             val key = if (g is Game) p.state.name else "${p.state.team} ${p.state.name}"
@@ -821,7 +849,10 @@ class GameRenderer(
 
     private companion object {
         const val PULSE_SECONDS = 0.5
+        const val PATIENCE = 10.0  // seconds to wait for the pictures
         const val FLASH_SECONDS = 0.45
+        const val FILM_FOV = 62.0  // degrees from the bottom to the top of the picture in the show, whatever you play with
+        const val FILM_NAMES = 11.0  // metres from which to show names in it
         val WHITE = floatArrayOf(1f, 1f, 1f)
         val BLACK = floatArrayOf(0f, 0f, 0f)
         val RIM = floatArrayOf(0.92f, 0.96f, 1f)
