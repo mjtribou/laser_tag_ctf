@@ -72,7 +72,7 @@ Key sections in `configs/defaults.json`:
 Each bot gets a name at random from `configs/bot_names.json`, never one that somebody else has. Edit the list as you like. `server.bot.names` points to it; without a list, bots have numbers.
 
 ### Arenas
-Start the server with `python server.py --map skyline` to choose one. Players' games load the same arena by themselves. With several names, like `--map crossroads bearpit wormhole`, each match is on the next one, and in the next kind of light: `--theme night dawn` picks which take turns. Players' games follow along. Add `--commanders learned` to have only trained commanders lead the bots, or `--commanders Viper Comet` to pick red's and blue's.
+Start the server with `python server.py --map skyline` to choose one. Players' games load the same arena by themselves. With several names, like `--map crossroads bearpit wormhole`, each match is on the next one, and in the next kind of light: `--theme night dawn` picks which take turns. Players' games follow along. Add `--commanders learned` to have only trained commanders lead the bots, or `--commanders Viper Comet` to pick red's and blue's. With `--learned-robots`, each bot also chooses where to look and how to fight as it has learned to.
 
 | Arena | |
 |---|---|

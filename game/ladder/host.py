@@ -38,7 +38,7 @@ def settings(job: Mapping[str, Any]) -> Dict[str, Any]:
         cfg["theme"] = job["theme"]
     cfg["gameplay"].update(job.get("gameplay") or {})
     cfg["server"].update(port=int(job["port"]), lan_discovery_port=0, join_code="", max_players=len(job["people"]), max_spectators=0)
-    cfg["server"]["bot"].update(fill=True, per_team_target=int(job.get("per_team", 5)), commanders={"red": "learned", "blue": "learned"})  # as when levels were rated
+    cfg["server"]["bot"].update(fill=True, per_team_target=int(job.get("per_team", 5)), commanders={"red": "learned", "blue": "learned"}, reflexes={"red": "learned", "blue": "learned"})  # as when levels were rated
     for key, value in (job.get("server") or {}).items():
         if isinstance(value, dict):
             cfg["server"].setdefault(key, {}).update(value)

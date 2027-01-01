@@ -34,7 +34,7 @@ def play(job: Tuple[int, int, int]) -> Dict[str, Any]:
     """Let level ``a`` attack level ``b``. Returns the rounds and the duels that each won."""
     a, b, seed = job
     match = Match(Setup(
-        random.Random(seed).choice(TOWNS), "learned", "learned", seed=seed, seconds=SECONDS, to_win=99, pauses=False,
+        random.Random(seed).choice(TOWNS), "learned", "learned", seed=seed, seconds=SECONDS, to_win=99, pauses=False, reflexes={"red": "learned", "blue": "learned"},
         skill={side: {"level": SKILLS[level - 1], "spread": SPREAD} for side, level in (("red", a), ("blue", b))},
     ))
     rounds, phase = [0, 0], [""]

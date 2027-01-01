@@ -173,6 +173,7 @@ def test_robots_have_the_levels_that_were_chosen(monkeypatch, run_ticks, clock):
         return sorted(match.level_of[p.pid] for p in match.gs.players.values() if p.team == team and p.pid in match.level_of)
 
     assert found(1) == [2, 2, 3, 3] and found(0) == [1, 1, 1, 2, 2]
+    assert all(match.bot_brains[p].reflex is not None for p in match.level_of)  # they fight as they have learned to
     skills = [match.bot_brains[p].skill.aim for p, level in match.level_of.items() if level == 1]
     assert max(skills) < -0.6
     match.remove_player(pid)  # someone stands in, and goes again
