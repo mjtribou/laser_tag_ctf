@@ -219,3 +219,18 @@ def test_a_round_goes_on_with_the_flag_on_the_floor_and_some_robots_out(late):
         while match.server.game_mode.phase != "live":
             match.tick()
         assert match.server.game_mode.ends_at - match.clock == pytest.approx(m["left"], abs=0.1)
+
+
+def test_a_grenade_that_was_about_to_come_back_still_does(late):
+    """Nobody may be told that it was due a million seconds ago: one such number spoilt all that was learned from a round."""
+    m = json.loads(json.dumps(next(m for m in late if m["flags"][0][3] == -1)))
+    for r in m["robots"]:
+        r[7], r[8] = 0, 0.0
+    match = Match(_setup("quayside", red="Convoy", drill="real", moments=(m,)))
+    desk = match.server.commander_desk
+    with match.world():
+        assert all(0.0 <= mate.grenade <= 1.0 for team in (TEAM_RED, TEAM_BLUE) for mate in desk.situation(team, match.clock).mates)
+        while match.server.game_mode.phase != "live":
+            match.tick()
+        match.tick()
+        assert all(p.grenades == 1 for p in match.server.gs.players.values() if p.alive)

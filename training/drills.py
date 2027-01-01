@@ -130,7 +130,7 @@ def begin(match: "Match", m: Moment) -> None:
         info = server.ecs.get_component(entity, PlayerInfo)
         info.wants, info.wants_gadget = blaster, gadget[0] if gadget else info.wants_gadget
         server.game_mode._hand_out(pid, blaster)  # without asking how many have it: it was theirs, and the others do not have their own yet
-        weapon.shots_remaining, weapon.grenades, weapon.next_grenade_at = max(1, shots), grenades, now + wait if wait else 0.0
+        weapon.shots_remaining, weapon.grenades, weapon.next_grenade_at = max(1, shots), grenades, now + wait if wait or not grenades else 0.0  # 0 would mean that it never gets another
     for (key, flag), (x, y, z, who) in zip(server.gs.flags.items(), m["flags"]):
         if who >= 0:
             flag.carried_by, flag.at_base, server.gs.players[pids[who]].carrying_flag = pids[who], False, key

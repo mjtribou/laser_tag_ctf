@@ -156,7 +156,7 @@ def look(
                 pid, brain is not None, bool(p.alive), 0.0 if p.alive else max(0.0, p.respawn_at - now),
                 ours(p.x, p.y, p.z), p.carrying_flag is not None, 0 if not p.alive else len(brain.last_visible) if brain is not None else getattr(server, "people_see", {}).get(pid, 0),
                 0.0 if p.reload_end > now else min(1.0, p.shots_remaining / max(1, p.shots_per_mag)), orders.get(pid),
-                brain.skill.known() if brain is not None else GUESS, 1.0 if p.grenades > 0 else max(0.0, 1.0 - (p.next_grenade_at - now) / wait),
+                brain.skill.known() if brain is not None else GUESS, 1.0 if p.grenades > 0 else min(1.0, max(0.0, 1.0 - (p.next_grenade_at - now) / wait)),
                 p.health, p.blaster, p.gadget,
             ))
         else:

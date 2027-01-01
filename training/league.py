@@ -91,6 +91,7 @@ class State:
 
 
 DOUBT = 20  # matches that a record is worth before anyone has played
+SPOILT = 0.0  # a commander that foretells rounds worse than someone who always says the same has been fed nonsense; they usually get about 0.5
 
 
 @dataclass
@@ -470,6 +471,8 @@ class League:
         """Save what a commander has become, and write down how it did."""
         entries = lessons.entries
         learner.updates += 1
+        if log.get("explained", 0.0) < SPOILT and learner.updates > 5:
+            print(f"WARNING: {learner.name} could not make sense of round {lessons.round} (explained {log['explained']}). Look for numbers that are far too large in what commanders see", flush=True)
         self._write(learner)
         habits = [e["habits"][side == "blue"] for e in entries for side in ("red", "blue") if e[side]["name"] == learner.name]
         scores = self.state.scores.get(learner.name, {})
