@@ -139,6 +139,8 @@ class GameRenderer(
     private class Bearing(var heading: Double, var seen: Double)
     private val bearings = HashMap<Int, Bearing>()  // which way each robot's wheels point
     private var robots = HashMap<Int, List<FloatArray>>()
+    private val fading = Fading()
+    private val left = HashMap<Int, Float>()  // how much there still is to see of each robot
     private var armOf: Int? = null
     private var hits = 0
     private var hitAt = -1.0
@@ -175,7 +177,7 @@ class GameRenderer(
         if (joined !== session) {
             session = joined
             game = joined?.let { if (watch != null) Spectator(it, controls, watch) else Game(it, controls) }
-            tracers.clear(); grenades.clear(); flashes.clear(); blasts.clear(); bearings.clear(); robots.clear(); banners.clear()
+            tracers.clear(); grenades.clear(); flashes.clear(); blasts.clear(); bearings.clear(); robots.clear(); banners.clear(); fading.keep(emptySet()); spottedAlpha.clear()
             hits = 0; hurt = 0; wasAlive = false
             arm.hide()
             speaker.listening?.stop()
@@ -276,6 +278,7 @@ class GameRenderer(
         drawLights(scene, g, camera, eye, right, up, now)
         if (above == null) drawVeil(Smoke.around(eye, clouds))
         if (above != null) drawMarks(g, camera, above, right, up, now) else drawSigns(scene, g, camera, eye, right, up)
+        if (above == null) drawSpotted(g, camera, eye, dt, aspect, settings.enemyMarks && !film && !g.flying)
         if (above == null && g.guide.marked && !film && !g.flying) drawHint(g.guide, camera, from, now, dt, aspect)
         if (film || g.flying) return
         if (g is Game && g.alive) drawCrosshair(g.climb, g.spread, now, aspect, fov)
@@ -290,7 +293,11 @@ class GameRenderer(
         val model = robot.model
         val base = model.find("Base"); val head = model.find("Head"); val shoulder = model.find("Shoulder.R")
         val posed = HashMap<Int, List<FloatArray>>()
+        left.clear()
+        for (p in g.players) left[p.state.pid] = fading.share(p.state.pid, p.state.alive, now).toFloat()
+        fading.keep(left.keys)
         for (p in g.players) {
+            if (left[p.state.pid] == 0f) continue
             if (p.state.pid == g.pid && !g.fromOutside || p.state.pid == g.inside) continue
             val b = bearings.getOrPut(p.state.pid) { Bearing(p.yaw, now) }
             b.seen = now
@@ -413,16 +420,26 @@ class GameRenderer(
         val body = Vec(1.2, 1.2, 1.6)
         val seen = g.players.filter { it.state.pid in robots && frustum.sees(it.at - body, it.at + body) }
         val robotSkin = skin("robot"); val hatSkin = skin("hats")
+        /** Draws something of a robot, fainter and fainter once they are out. */
+        fun fade(p: ShownPlayer, draw: (Boolean) -> Unit) {
+            if (p.state.alive) return draw(false)
+            glEnable(GL_BLEND)
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+            modelProgram.set("uAlpha", left[p.state.pid] ?: 1f)
+            draw(true)
+            modelProgram.set("uAlpha", 1f)
+            glDisable(GL_BLEND)
+        }
         for (p in seen) {
             wear(robotSkin, color(p.state.team), p.state.outfit)
-            robot.draw(modelProgram, robots[p.state.pid]!!, wires = !p.state.alive)
+            fade(p) { robot.draw(modelProgram, robots[p.state.pid]!!, it) }
         }
         val hatPlace = robot.model.find("Hat")
         for (p in seen) {
             val hat = hats.model.find(Hats.choose(p.state.name, p.state.outfit.hat, p.state.outfit.skin))
             if (hat < 0) continue
             wear(hatSkin, color(p.state.team))
-            hats.draw(modelProgram, hat, Mat4.times(robots[p.state.pid]!![hatPlace], hats.model.nodes[hat].local), wires = !p.state.alive)
+            fade(p) { hats.draw(modelProgram, hat, Mat4.times(robots[p.state.pid]!![hatPlace], hats.model.nodes[hat].local), it) }
         }
         val blasterSkin = skin("blasters"); val tip = robot.model.find("Blaster")
         fun hold(blaster: Blaster, place: FloatArray, wires: Boolean = false) {
@@ -431,7 +448,7 @@ class GameRenderer(
         }
         for (p in seen) {
             wear(blasterSkin, color(p.state.team), p.state.outfit, blaster = true)
-            hold(p.state.blaster, robots[p.state.pid]!![tip], wires = !p.state.alive)
+            fade(p) { hold(p.state.blaster, robots[p.state.pid]!![tip], it) }
         }
         val grenadeSkin = skin("grenade")
         for (one in grenades.all) {
@@ -752,6 +769,36 @@ class GameRenderer(
             hang(sign, p.at + Vec(0.0, 0.0, 1.35), max(0.45, (if (friend) 0.05 else 0.034) * far), alpha, right, up)
         }
         forgetSigns(names)
+        endSigns()
+    }
+
+    // ---------- Enemies whom teammates see ----------
+    private val spottedAlpha = HashMap<Int, Double>()
+    private val spottedAt = HashMap<Int, Vec>()
+
+    /** Marks them over everything else, where you cannot see them yourself. */
+    private fun drawSpotted(g: Match, camera: FloatArray, eye: Vec, dt: Double, aspect: Double, wanted: Boolean) {
+        val marked = if (wanted && g is Game) Spotted.of(g.view!!.after, g.players, g.team, eye, g.arena.blocks).associateBy { it.pid } else emptyMap()
+        if (marked.isEmpty() && spottedAlpha.isEmpty()) return
+        val dp = 2.0 / screenHeight
+        val mark = marks.spotted[if (g is Game) 1 - g.team.coerceIn(0, 1) else 0]
+        beginSigns(still)
+        glDisable(GL_DEPTH_TEST)
+        for (pid in marked.keys + spottedAlpha.keys) {
+            marked[pid]?.let { spottedAt[pid] = it.at }
+            val at = spottedAt.getValue(pid)
+            val w = camera[3] * at.x + camera[7] * at.y + camera[11] * at.z + camera[15]
+            val x = (camera[0] * at.x + camera[4] * at.y + camera[8] * at.z + camera[12]) / w
+            val y = (camera[1] * at.x + camera[5] * at.y + camera[9] * at.z + camera[13]) / w
+            val inView = w > 0.05 && abs(x) < 0.97 && abs(y) < 0.95
+            // Faint around the crosshair, so that they never hide whom you aim at. They come up and go rather than blink.
+            val free = 0.3 + 0.7 * ((kotlin.math.hypot(x * aspect, y) - 0.06) / 0.2).coerceIn(0.0, 1.0)
+            val want = if (inView) (marked[pid]?.strength ?: 0.0) * free else 0.0
+            val alpha = (spottedAlpha[pid] ?: 0.0).let { it + (want - it) * (1.0 - exp(-12.0 * dt)) }
+            if (alpha < 0.02 && pid !in marked) { spottedAlpha.remove(pid); spottedAt.remove(pid); continue }
+            spottedAlpha[pid] = alpha
+            if (inView && alpha >= 0.02) pin(mark, x, y, 36 * dp * (18.0 / max(1.0, w)).coerceIn(0.75, 1.2), 0.0, alpha.toFloat(), aspect)
+        }
         endSigns()
     }
 

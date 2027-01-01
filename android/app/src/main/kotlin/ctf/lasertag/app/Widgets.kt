@@ -102,6 +102,7 @@ fun Context.playSettings(s: Settings): List<View> {
         slider("Mini map", 0, 1, s.miniMap, { Settings.MINI_MAPS[it] }) { s.miniMap = it; usable(reach, it == 1) },
         reach,
         tick("Commander hints", s.hints) { s.hints = it },
+        tick("Mark enemies that teammates see", s.enemyMarks) { s.enemyMarks = it },
         tick("Vibrate", s.vibrate) { s.vibrate = it },
         tick("Show ratings (MMR) of players and robots", s.showRatings) { s.showRatings = it },
         tick("Show frame rate and ping", s.showRate) { s.showRate = it },

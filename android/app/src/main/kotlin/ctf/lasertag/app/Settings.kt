@@ -114,6 +114,10 @@ class Settings(context: Context) {
     @Volatile var hints = kept.getBoolean("commander_hints", true)
         set(v) { field = v; kept.edit().putBoolean("commander_hints", v).apply() }
 
+    /** Whether to mark enemies on the screen whom teammates see and you do not. */
+    @Volatile var enemyMarks = kept.getBoolean("enemy_marks", false)
+        set(v) { field = v; kept.edit().putBoolean("enemy_marks", v).apply() }
+
     @Volatile var sound = kept.getBoolean("sound", true)
         set(v) { field = v; kept.edit().putBoolean("sound", v).apply() }
     /** How loud, from 0 to 100. */

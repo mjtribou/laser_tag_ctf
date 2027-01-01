@@ -317,9 +317,9 @@ class MenuApp(ShowBase):
 
     def _settings_page(self) -> None:
         self.sheet.text("Settings", -1.5, 0.8, 0.1, WHITE)
-        self.sheet.plate(-1.56, 0.68, 3.12, 1.05)
+        self.sheet.plate(-1.56, 0.68, 3.12, 1.16)
         draw_settings(self.sheet, self.choices, -1.5, 0.59, 3.0, self._redraw)
-        self.sheet.button("Back", -1.5, -0.44, 0.78, 0.13, GRAY, self._back)
+        self.sheet.button("Back", -1.5, -0.54, 0.78, 0.13, GRAY, self._back)
 
     def _robot_page(self) -> None:
         if self.robot is None:

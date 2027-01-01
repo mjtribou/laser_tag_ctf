@@ -26,7 +26,7 @@ class PauseMenu:
         self._drawn = True
         s = self.sheet
         s.clear()
-        s.plate(-1.56, 0.86, 3.12, 1.32, DARK)
+        s.plate(-1.56, 0.86, 3.12, 1.42, DARK)
         s.button("Back to the match", -1.5, 0.8, 1.1, 0.15, BLUE, self._go_on)
         s.button(self._leaving, 0.72, 0.8, 0.78, 0.15, RED, self._leave)
         s.text("The match goes on meanwhile", -0.33, 0.725, 0.042, WHITE)

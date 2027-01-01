@@ -88,6 +88,7 @@ def now() -> float:
 # In Panda3D+Bullet, ONLY the "into" mask is used, and bodies must share a bit to collide.
 # See: Panda3D Manual — Bullet Collision Filtering.
 MASK_SOLID = BitMask32.bit(0)  # everything physically solid uses this
+BODY_SECONDS = 1.5  # that someone who is out can be bumped into. Clients fade them out in that time
 SEEN_SECONDS = 3.0  # that enemies stay on the mini map after a team lost sight of them
 
 def aabb_contains(x: float, y: float, z: float, center: Tuple[float,float,float], size: Tuple[float,float,float], margin=0.0) -> bool:
@@ -234,6 +235,7 @@ class LaserTagServer:
         self._char_np: Dict[int, NodePath] = {}  # pid -> NodePath (character)
         self._corpse_np: Dict[int, NodePath] = {}
         self._corpse_node: Dict[int, "BulletRigidBodyNode"] = {}
+        self._corpse_until: Dict[int, float] = {}
         self._last_hitinfo: Dict[int, Tuple[Tuple[float,float,float], Tuple[float,float,float]]] = {}
 
         # Grenade state
@@ -1083,6 +1085,7 @@ class LaserTagServer:
         self.world.attachRigidBody(rb)
         self._corpse_np[victim_pid] = np
         self._corpse_node[victim_pid] = rb
+        self._corpse_until[victim_pid] = death_time + BODY_SECONDS
 
         # Apply impulse at impact point to blast backward
         if hit_point is not None and shot_dir is not None:
@@ -1126,11 +1129,14 @@ class LaserTagServer:
             if np.getZ() < self._kill_z:  # over the wall and gone
                 self._remove_corpse(pid)
                 continue
+            if pid in self._corpse_node and now() >= self._corpse_until[pid]:  # nobody sees it any more, so nothing may bounce off it. It stays where it is
+                self.world.removeRigidBody(self._corpse_node.pop(pid))
             pos = self.ecs.get_component(self.pid_to_entity.get(pid), Position)
             if pos is not None:
                 pos.x, pos.y, pos.z = (float(v) for v in np.getPos())
 
     def _remove_corpse(self, pid: int):
+        self._corpse_until.pop(pid, None)
         rb = self._corpse_node.pop(pid, None)
         np = self._corpse_np.pop(pid, None)
         if rb is not None:
@@ -1398,8 +1404,12 @@ class LaserTagServer:
         return {"hint": adviser.tell(pid, when)}
 
     def _seen_by(self, team: int, when: float) -> List[List[float]]:
-        """Return the enemies a team sees or has just lost sight of, for the mini map: number, x, y and seconds since."""
+        """Return the enemies a team sees or has just lost sight of: number, x, y and seconds since."""
         return [[pid, round(x, 1), round(y, 1), round(max(0.0, when - at), 1)] for pid, ((x, y, _), at) in sightings(team).items() if when - at < SEEN_SECONDS]
+
+    def _seen_at(self, team: int, when: float) -> List[float]:
+        """Return how high each of them is. Apart from the rest, which older clients take as it is."""
+        return [round(z, 1) for ((_, _, z), at) in sightings(team).values() if when - at < SEEN_SECONDS]
 
     async def _broadcast_loop(self):
         beat, last = Beat(float(self.cfg["server"]["snapshot_hz"])), time.monotonic()
@@ -1410,10 +1420,10 @@ class LaserTagServer:
             s = self.build_snapshot()
             bot_debug = {"bot_debug": s.pop("bot_debug", {})}
             shared = json.dumps(s)
-            seen = {team: self._seen_by(team, s["time"]) for team in (TEAM_RED, TEAM_BLUE)}
+            seen = {team: {"seen": self._seen_by(team, s["time"]), "seen_z": self._seen_at(team, s["time"])} for team in (TEAM_RED, TEAM_BLUE)}
             for pid, w in list(self.clients.items()):
                 me = self.gs.players.get(pid)
-                extra = {"you": self.own_state(pid), "seen": seen.get(me.team, []) if me is not None else [], **self._hints_for(pid, s["time"]), **(bot_debug if w in self._bot_debug_viewers else {})}
+                extra = {"you": self.own_state(pid), **(seen.get(me.team, {}) if me is not None else {}), **self._hints_for(pid, s["time"]), **(bot_debug if w in self._bot_debug_viewers else {})}
                 if self._send_update(w, shared, extra, s["time"]):
                     self._note_link(pid, w)
                 else:

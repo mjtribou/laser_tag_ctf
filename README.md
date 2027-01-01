@@ -61,6 +61,7 @@ opens one on port 50008, with a port after it for each match. Players come in fr
 - `Mouse` to aim, `LMB` fire, hold for continuous shots
 - `Enter` skips the show before or after a match, once everyone has
 - `Tab` shows the scores, `R` adds to them how strong each player and robot is (MMR) or leaves that out, `M` turns the sound off and on, `H` shows or hides the hints of your team's commander
+- **Mark enemies teammates see** in the settings, off at first, marks enemies through walls while a teammate sees them, and for three seconds where they were last
 
 - `Esc` opens the menu: settings, or leave the match
 

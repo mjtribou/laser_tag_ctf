@@ -42,6 +42,8 @@ A tap fires one shot at what was in the crosshair when your finger came down, al
 
 In a round, the commander of your team may show what it would have you do: a line at the top, and a marker where to go with the metres to it, or an arrow if you have to turn. The pictures are a flag to take, a shield for a teammate to escort, a crosshair to hunt, an eye for a place to hold and an arrow for where to bring the flag. Beside the text, a grenade means to throw one ahead first, two arrows down to stay put and wait, and a clock when to be there. Once you are there, an eye marks what to watch. You may ignore all of it, or turn off **Commander hints** in the settings.
 
+With **Mark enemies that teammates see**, which is off at first, a diamond in the colour of the other team marks each enemy whom a teammate sees and you do not, through walls. When nobody sees them any more, it stays where they were last and fades within three seconds.
+
 If you leave the app for more than a few seconds it leaves the match, and joins again when you return. If the game stutters, set Graphics to Fast.
 
 **Unsteady connection** below the clock means that updates stay away or answers take long, so you may be pulled back to where the server has you. The number is the delay.

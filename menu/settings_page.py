@@ -67,3 +67,4 @@ def draw_settings(sheet: Sheet, choices: Choices, x: float, y: float, w: float, 
     sheet.choice("Mini map", left, line - step, wide, ("Whole town", "Around you"), int(around), turn_map, picture="map")
     remembered("Commander's hints", "people", "commander_hints", line - 2 * step, True)
     remembered("How strong everyone is (MMR)", "star", "show_ratings", line - 3 * step, bool(choices.get("show_ratings", False)))
+    remembered("Mark enemies teammates see", "eye", "enemy_marks", line - 4 * step, False)

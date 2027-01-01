@@ -60,6 +60,7 @@ from render.blaster_model import BlasterModels
 from render.crosshair import Crosshair
 from render.robot_skin import RobotSkin
 from render.show import BARE, ShowView, flight, smooth
+from render.spotted import Fading, SpottedView, spotted
 from render.sounds import INSIDE, Ear, MatchSounds, SoundBoard, music_for, set_up_openal
 from render.tracers import Tracers
 from render.view_model import BlasterView
@@ -904,6 +905,9 @@ class GameApp(ShowBase):
         self.scoreboard = Scoreboard(self)
         self.show = ShowView(self, self._play_tune, lambda: self.net_runner.run_coro(self.client.skip_the_show()), lambda: keep_in_state("show_seen", time.time()))
         self._was_filming = False
+        self.fading = Fading()
+        self.enemy_marks = bool(from_state("enemy_marks", False))  # on the screen, for those whom teammates see
+        self.spotted = SpottedView(self, self.hud.root, lambda team: TEAMS[team])
         self.show_ratings = bool(from_state("show_ratings", self.settings.get("show_ratings", False)))  # how strong everyone is, as a number
         self.notice = ""  # about the connection. Set on the network's thread, and shown by update_task
         self.server_is_back = False  # after it hung up. Then this match is over, and another can begin
@@ -1021,6 +1025,8 @@ class GameApp(ShowBase):
             self.show_ratings = bool(value)
         elif name == "commander_hints":
             self.hud.hints_on = bool(value)
+        elif name == "enemy_marks":
+            self.enemy_marks = bool(value)
 
     def _build_chunked_world(self, map_file: str) -> None:
         try:
@@ -2154,6 +2160,14 @@ class GameApp(ShowBase):
         if self.blaster_view is not None and self._own_robot_in_view():
             self.blaster_view.hide()
 
+    def _mark_enemies(self, latest: Optional[Dict[str, Any]], dt: float) -> None:
+        """Mark enemies whom teammates see and you do not, if you want that."""
+        found = []
+        if self.enemy_marks and latest and not self.spectator and not self._was_filming:
+            at = {pid: tuple(node.getPos(self.render)) for pid, node in self.player_nodes.items()}
+            found = spotted(latest, self.local_team, at, tuple(self.camera.getPos(self.render)), self._solid_cells or set(), self._cube)
+        self.spotted.update(found, self.local_team, dt)
+
     def _play_tune(self, name: str) -> None:
         if name in self.sound_board.list["effects"]:
             sound = self.sound_board.start(name, 0, INSIDE, 0.55)
@@ -2607,10 +2621,21 @@ class GameApp(ShowBase):
                 parts["has"], parts["muzzle"] = has, self.blaster_models.fit(parts["blaster"], has, self._get_flag_color((p1 or p0)["team"]), (p1 or p0).get("hat"))
 
             alive_state = bool(((p1 or p0) or {}).get("alive", True))
-            if not alive_state:
+            left = self.fading.share(pid, alive_state, self.render_time)
+            if left <= 0.0:
+                node.hide()
+            elif not alive_state:
+                node.show()
                 node.setRenderModeWireframe()
-            else:
+                node.setTransparency(TransparencyAttrib.MAlpha)
+                node.setAlphaScale(left)
+            elif parts is not None and parts.pop("faded", False) or node.isHidden():
+                node.show()
                 node.setRenderModeFilled()
+                node.clearTransparency()
+                node.clearColorScale()
+            if parts is not None and not alive_state:
+                parts["faded"] = True
 
             present.add(pid)
 
@@ -2622,6 +2647,7 @@ class GameApp(ShowBase):
                     self.cosmetics.detach(pid)
                 self.player_nodes[pid].removeNode()
                 del self.player_nodes[pid]
+                self.fading.forget(pid)
                 # clear part caches
                 if pid in self.robot_parts:
                     del self.robot_parts[pid]
@@ -2696,6 +2722,8 @@ class GameApp(ShowBase):
                         self.blaster_view.hide()
 
         self._take_the_shot()
+
+        self._mark_enemies(s1 or s0, dt)
 
         # draw recent beams from the current snapshots
         self._render_beams(dt)

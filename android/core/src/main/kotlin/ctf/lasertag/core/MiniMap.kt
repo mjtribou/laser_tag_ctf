@@ -58,8 +58,8 @@ class FloorPlan private constructor(val lowX: Int, val lowY: Int, val width: Int
     }
 }
 
-/** An enemy whom your team sees, or did [age] seconds ago, when they were at [x] and [y]. */
-class Sighting(val pid: Int, val x: Double, val y: Double, val age: Double)
+/** An enemy whom your team sees, or did [age] seconds ago, when they were at [x] and [y], and at the height [z] if the server says so. */
+class Sighting(val pid: Int, val x: Double, val y: Double, val age: Double, val z: Double? = null)
 
 /** Someone on the mini map, or a flag if there is no [team]. [yaw] is null where you cannot tell. A [friend] is a person on your side. */
 data class MapMark(val x: Double, val y: Double, val team: Int?, val yaw: Double?, val you: Boolean = false, val strength: Float = 1f, val carried: Boolean = false, val friend: Boolean = false)

@@ -144,7 +144,12 @@ class Snapshot(
                 Hint.parse(hint.asMap())?.let { (who.toIntOrNull() ?: return@mapNotNull null) to it }
             }.toMap(),
             commanders = m["commanders"].asMap().let { c -> listOf(RED, BLUE).map { (c[it.toString()] as? String)?.trim()?.take(20)?.ifEmpty { null } } },
-            seen = m["seen"].asList().map { it.asList().mapNotNull { n -> n as? Double } }.filter { it.size == 4 }.map { (pid, x, y, age) -> Sighting(pid.toInt(), x, y, age) },
+            seen = m["seen_z"].asList().let { heights ->
+                m["seen"].asList().mapIndexedNotNull { i, one ->
+                    val (pid, x, y, age) = one.asList().mapNotNull { it as? Double }.takeIf { it.size == 4 } ?: return@mapIndexedNotNull null
+                    Sighting(pid.toInt(), x, y, age, heights.getOrNull(i) as? Double)
+                }
+            },
             smoke = m["smoke"].asList().map { it.asMap() }.map { Cloud(it.int("id"), it.xyz(), it.num("r", 4.5), it.num("age"), it.num("of", 8.0)) },
             sensors = m["sensors"].asList().map { it.asMap() }.map { Sensor(it.int("id"), it.int("team"), it.xyz(), it.num("reach", 9.0), it.bool("sees")) },
             show = m["show"].asMap().takeIf { it.isNotEmpty() }?.let(Show::parse),

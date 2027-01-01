@@ -159,6 +159,23 @@ class Marks {
         }
     }
 
+    /** An enemy whom teammates see, for each team: a robot's head in a diamond. */
+    val spotted = listOf(0, 1).map { team ->
+        picture { c, s ->
+            val mid = s / 2
+            paint.style = Paint.Style.FILL
+            for ((color, half) in listOf(Color.BLACK to 0.49f, teamLight(team) to 0.43f, Color.rgb(13, 13, 31) to 0.34f)) {
+                paint.color = color
+                c.drawPath(Path().apply { moveTo(mid, mid - half * s); lineTo(mid + half * s, mid); lineTo(mid, mid + half * s); lineTo(mid - half * s, mid); close() }, paint)
+            }
+            paint.color = Color.WHITE
+            c.drawRoundRect(mid - 0.17f * s, mid - 0.1f * s, mid + 0.17f * s, mid + 0.14f * s, 0.05f * s, 0.05f * s, paint)
+            c.drawRect(mid - 0.02f * s, mid - 0.18f * s, mid + 0.02f * s, mid - 0.1f * s, paint)
+            paint.color = Color.rgb(13, 13, 31)
+            c.drawCircle(mid - 0.075f * s, mid + 0.01f * s, 0.035f * s, paint); c.drawCircle(mid + 0.075f * s, mid + 0.01f * s, 0.035f * s, paint)
+        }
+    }
+
     /** Goes around the disc, and points up. */
     val hintArrow = picture { c, s ->
         val tip = Path().apply { moveTo(0.5f * s, 0.05f * s); lineTo(0.69f * s, 0.26f * s); quadTo(0.5f * s, 0.17f * s, 0.31f * s, 0.26f * s); close() }
