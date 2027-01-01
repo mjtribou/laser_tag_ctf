@@ -109,6 +109,8 @@ def test_nobody_can_set_off_before_the_start(make_server, run_ticks):
     server = make_server(server={"rounds": ROUNDS, "assault": {**RULES, "ready_seconds": 2.0}}, map_file=_town("saltmarket"))
     red, blue = server.add_player("Red"), server.add_player("Blue")
     run_ticks(server, 0.3)
+    at = server.gs.players[red]
+    server.move_player(red, at.x, 6.5, at.z)  # from some of the places where red may begin, a crate is right ahead
     was = {pid: (server.gs.players[pid].x, server.gs.players[pid].y) for pid in (red, blue)}
     moved = lambda: {pid: math.dist((server.gs.players[pid].x, server.gs.players[pid].y), was[pid]) for pid in was}
     server.inputs[red] = {"mz": 1.0, "yaw": -90.0, "fire": True}
