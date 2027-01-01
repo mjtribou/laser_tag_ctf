@@ -8,6 +8,9 @@ Winning and losing are what they always are, and so is a draw when time runs out
   it already. The teams take turns.
 - "real": as it was in another match, a few seconds before the first robot went
   out. That is what decides most rounds. ``Watcher`` notes down such moments.
+  Where one team attacks it is when the flag has just been lost, or when time is
+  running out: then attackers have to do something about it, and seldom learned
+  to, as few rounds get that far. ``LateWatcher`` notes those down.
 """
 from __future__ import annotations
 
@@ -34,6 +37,8 @@ STAND = 0.95  # from the floor to a robot's middle
 EVERY = 0.5  # seconds between looks at a match
 BEFORE = (2.0, 6.0)  # seconds before the first robot goes out
 EACH = 12  # moments to begin the rounds of one match from
+LATE = (15.0, 40.0)  # seconds before the end of a round
+LYING = 0.5  # seconds that a flag has been on the floor
 
 Moment = Dict[str, Any]  # numbers and lists only, to be sent and written down
 
@@ -68,9 +73,9 @@ def note(match: "Match") -> Moment:
         entity = server.pid_to_entity[p.pid]
         weapon = server.ecs.get_component(entity, Weapon)
         robots.append([p.team, round(p.x, 2), round(p.y, 2), round(p.z, 2), round(p.yaw_rad, 2), server.ecs.get_component(entity, Health).hp if p.alive else 0,
-                       weapon.shots_remaining, weapon.grenades, round(max(0.0, weapon.next_grenade_at - now), 1), weapon.blaster])
+                       weapon.shots_remaining, weapon.grenades, round(max(0.0, weapon.next_grenade_at - now), 1), weapon.blaster, weapon.gadget])
     return {
-        "arena": match.setup.arena, "home": match.server.mapdata.flags_at_home, "robots": robots, "left": round(server.game_mode.ends_at - now, 1),
+        "arena": match.setup.arena, "home": match.server.mapdata.flags_at_home, **({"sides": True} if match.server.mapdata.assault else {}), "robots": robots, "left": round(server.game_mode.ends_at - now, 1),
         # Each flag: where it is, and who has it, or -1 for nobody and -2 if it is on its stand
         "flags": [[round(f.x, 2), round(f.y, 2), round(f.z, 2), number[f.carried_by] if f.carried_by is not None else -2 if f.at_base else -1] for f in server.gs.flags.values()],
         "seen": [[[number[pid], *(round(v, 2) for v in spot), round(now - when, 1)] for pid, (spot, when) in sightings(team).items() if pid in number] for team in (TEAM_RED, TEAM_BLUE)],
@@ -112,7 +117,7 @@ def begin(match: "Match", m: Moment) -> None:
         pids += mine
     if len(pids) != len(m["robots"]):
         raise ValueError(f"This moment is for {len(m['robots'])} robots, and there are {len(pids)}")
-    for pid, (_, x, y, z, yaw, hits, shots, grenades, wait, blaster) in zip(pids, m["robots"]):
+    for pid, (_, x, y, z, yaw, hits, shots, grenades, wait, blaster, *gadget) in zip(pids, m["robots"]):
         if hits <= 0:
             server.sit_out(pid)
             continue
@@ -122,8 +127,9 @@ def begin(match: "Match", m: Moment) -> None:
         entity = server.pid_to_entity[pid]
         server.ecs.get_component(entity, Health).hp = hits
         weapon = server.ecs.get_component(entity, Weapon)
-        server.ecs.get_component(entity, PlayerInfo).wants = blaster
-        server.game_mode.hand_out_blaster(pid)
+        info = server.ecs.get_component(entity, PlayerInfo)
+        info.wants, info.wants_gadget = blaster, gadget[0] if gadget else info.wants_gadget
+        server.game_mode._hand_out(pid, blaster)  # without asking how many have it: it was theirs, and the others do not have their own yet
         weapon.shots_remaining, weapon.grenades, weapon.next_grenade_at = max(1, shots), grenades, now + wait if wait else 0.0
     for (key, flag), (x, y, z, who) in zip(server.gs.flags.items(), m["flags"]):
         if who >= 0:
@@ -162,6 +168,41 @@ class Watcher:
             self._lately.append((match.clock, note(match)))
 
 
+class LateWatcher:
+    """Looks on while a whole match of attackers and defenders is played, and keeps moments to begin others from.
+
+    In each round that is the first time that whoever had the flag has just
+    gone out, and some time shortly before the end, if both teams are still there.
+    """
+
+    def __init__(self, match: "Match") -> None:
+        self.moments: List[Moment] = []
+        self._match, self._dice = match, random.Random(match.setup.seed)
+        self._round, self._late, self._lost, self._holder, self._fell = 0, 0.0, False, None, 0.0
+
+    def look(self) -> None:
+        """Call it after every tick."""
+        match, server = self._match, self._match.server
+        mode, now = server.game_mode, match.clock
+        if mode.phase != "live":
+            return
+        if mode.round != self._round:
+            self._round, self._late, self._lost, self._holder, self._fell = mode.round, self._dice.uniform(*LATE), False, None, 0.0
+        flag = next(iter(server.gs.flags.values()))
+        if flag.carried_by is not None:
+            self._fell = 0.0
+        elif self._holder is not None:
+            self._fell = now
+        self._holder = flag.carried_by
+        lost = not self._lost and self._fell > 0.0 and now - self._fell >= LYING
+        late = self._late > 0.0 and mode.ends_at - now <= self._late
+        if not lost and not late:
+            return
+        self._lost, self._late = self._lost or lost, 0.0 if late else self._late
+        if len({p.team for p in server.gs.players.values() if p.alive}) == 2 and mode.ends_at - now > LATE[0] / 2:
+            self.moments.append(note(match))
+
+
 class Collection:
     """The latest moments of a league, by arena and size of team."""
 
@@ -174,11 +215,11 @@ class Collection:
             self._by_size.setdefault(size_of(m), deque(maxlen=self._most)).append(m)
 
     def draw(self, dice: random.Random, arena: str, per_team: int) -> Optional[Tuple[Moment, ...]]:
-        """Return moments for a match, half of them turned round, or None if there are too few yet."""
+        """Return moments for a match, or None if there are too few yet. Half of them are turned round, unless only one team attacks."""
         known = self._by_size.get((arena, per_team), ())
         if len(known) < 2 * EACH:
             return None
-        return tuple(turned(m) if dice.random() < 0.5 else m for m in dice.sample(list(known), EACH))
+        return tuple(turned(m) if not m.get("sides") and dice.random() < 0.5 else m for m in dice.sample(list(known), EACH))
 
     def all(self) -> List[Moment]:
         return [m for some in self._by_size.values() for m in some]

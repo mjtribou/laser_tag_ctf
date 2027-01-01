@@ -14,7 +14,7 @@ from game.commander.spot_features import SpotView
 from game.constants import TEAM_BLUE, TEAM_RED
 from game.reflexes import load as load_reflexes
 
-from .drills import Watcher
+from .drills import LateWatcher, Watcher
 from .fights import Record
 from .maps import pack_maps
 from .match import Match, Result, Setup
@@ -45,6 +45,7 @@ class Trace:
     times: List[float] = field(default_factory=list)
     rounds: List[int] = field(default_factory=list)  # the round that each was in, if there are rounds
     sent: List[int] = field(default_factory=list)  # new orders to bots that had one already
+    cut: bool = False  # whether the match stopped in the middle of its last round, so that nobody knows how that would have ended
     rewards: Optional[np.ndarray] = None  # for winning
     style: Optional[np.ndarray] = None  # for style, kept apart
 
@@ -152,12 +153,14 @@ def play(game: Game) -> Played:
             trace.may_keep.append(np.array([before[pid] is not None for pid in view.pids]))
 
     desk.watchers.append(note)
-    watcher = Watcher(match) if kind == "rounds" and not game.setup.drill else None
+    watcher = {"rounds": Watcher, "assault": LateWatcher}[kind](match) if kind != "classic" and not game.setup.drill else None
     learning = [team for team, file in zip(SIDES, game.reflexes) if file]
     record = Record(match, learning) if learning else None
     lookers = [x.look for x in (watcher, record) if x]
     result = match.run((lambda: [look() for look in lookers]) if lookers else None)
+    mode = match.server.game_mode
     for team, trace in traces.items():
+        trace.cut = bool(trace.rounds) and kind != "classic" and mode.phase in ("ready", "live") and trace.rounds[-1] == mode.round
         # How a round begins is not the doing of whoever gave the last orders of the one before.
         same = [a == b for a, b in zip(trace.rounds, trace.rounds[1:])]
         after = np.array([s if again else w for s, w, again in zip(stood[team][1:], settled[team][1:], same)] + [standing(match, team)])
@@ -188,7 +191,12 @@ def _record(commander, trace: Trace) -> None:
 def pack(traces: List[Trace], gamma: float = 0.99, smooth: float = 0.95) -> Dict[str, np.ndarray]:
     """Put traces together for learning, padded to the largest team, with how much better than expected each decision went.
 
-    What happens in one round has nothing to do with the orders of another.
+    What happens in one round has nothing to do with the orders of another. Rounds
+    are short and always end, so nothing that happens in one counts for less because
+    it is later (``gamma`` is for matches without them): losing at the last moment
+    would otherwise be better than losing now, and commanders learned to stall when
+    they had next to no chance. For the same reason a round that was cut off counts
+    for what was expected of it, and not as if nobody had lost it.
     """
     views = [v for t in traces for v in t.views]
     most = max(len(v.mates) for v in views), max(len(v.enemies) for v in views)
@@ -214,19 +222,22 @@ def pack(traces: List[Trace], gamma: float = 0.99, smooth: float = 0.95) -> Dict
         reward = t.rewards + t.style
         values = np.array(t.values or np.zeros(len(reward)), np.float32)
         rounds = t.rounds or [0] * len(reward)
+        fade = 1.0 if any(rounds) else gamma
         last = [i + 1 == len(reward) or rounds[i] != rounds[i + 1] for i in range(len(reward))]
         gain, running = np.zeros(len(reward), np.float32), 0.0
         for i in reversed(range(len(reward))):
             ahead = 0.0 if last[i] else values[i + 1]
             running = 0.0 if last[i] else running
-            running = reward[i] + gamma * ahead - values[i] + gamma * smooth * running
+            running = reward[i] + fade * ahead - values[i] + fade * smooth * running
+            if t.cut and i + 1 == len(reward):
+                running = 0.0
             gain[i] = running
         gains.append(gain)
         returns.append(gain + values)
         if not t.values:  # nothing was predicted, so the return is just what followed
             total, back = 0.0, np.zeros(len(reward), np.float32)
             for i in reversed(range(len(reward))):
-                total = reward[i] + (0.0 if last[i] else gamma * total)
+                total = reward[i] + (0.0 if last[i] else fade * total)
                 back[i] = total
             returns[-1] = back
     out["gain"], out["returns"] = np.concatenate(gains), np.concatenate(returns)

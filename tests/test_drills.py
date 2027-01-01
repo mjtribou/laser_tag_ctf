@@ -177,3 +177,45 @@ def test_a_league_drills_with_moments_of_its_own(tmp_path, moments):
     assert len(League(tmp_path, Plan(), Recipe(), kind="plans").moments.all()) == len(league.moments.all())
     entry = json.loads(json.dumps(journal.match_entry(play(replace(drilled[0], setup=replace(drilled[0].setup, seconds=6.0))))))
     assert journal.game_of(entry).setup.moments == drilled[0].setup.moments
+
+
+# ---------- Where one team attacks ----------
+@pytest.fixture(scope="module")
+def late():
+    """What whole matches of attackers and defenders have to offer."""
+    return [m for seed in (3, 4, 5) for m in play(Game(Setup("quayside", seed=seed, seconds=150.0, per_team=5, to_win=9, pauses=False), Player("Convoy"), Player("Warden"))).moments]
+
+
+def test_attackers_practise_when_the_flag_is_lost_or_time_runs_out(late):
+    lost = [m for m in late if m["flags"][0][3] == -1]
+    assert lost
+    for m in late:
+        assert m["sides"] and {r[0] for r in m["robots"] if r[5] > 0} == {TEAM_RED, TEAM_BLUE} and 0 < m["left"] < 75
+        assert json.loads(json.dumps(m)) == m
+    some = drills.Collection()
+    some.add(late * 20)
+    drawn = some.draw(random.Random(1), "quayside", 5)
+    assert len(drawn) == drills.EACH and all(m in late for m in drawn)  # never turned round
+
+
+def test_moments_are_noted_once_a_round_when_time_runs_out(monkeypatch):
+    monkeypatch.setattr(drills, "LATE", (68.0, 72.0))  # or it would take many rounds until one lasts that long
+    match = Match(Setup("quayside", "Convoy", "Warden", seed=3, seconds=60.0, per_team=5, to_win=9, pauses=False))
+    watcher = drills.LateWatcher(match)
+    match.run(watcher.look)
+    late = [m for m in watcher.moments if m["left"] >= 67.9]
+    assert 1 <= len(late) <= match.server.game_mode.round and all(m["left"] <= 72.0 for m in late)
+
+
+def test_a_round_goes_on_with_the_flag_on_the_floor_and_some_robots_out(late):
+    m = next(m for m in late if m["flags"][0][3] == -1)
+    match = Match(_setup("quayside", red="Convoy", drill="real", moments=(m,)))
+    with match.world():
+        after = drills.note(match)
+        for team in (TEAM_RED, TEAM_BLUE):
+            was, now = (sorted([*r[1:4], r[5], *r[9:]] for r in x["robots"] if r[0] == team and r[5] > 0) for x in (m, after))
+            assert was == now  # places, hits, blasters and gadgets
+        assert after["flags"][0][:2] == pytest.approx(m["flags"][0][:2], abs=0.05) and after["flags"][0][3] == -1
+        while match.server.game_mode.phase != "live":
+            match.tick()
+        assert match.server.game_mode.ends_at - match.clock == pytest.approx(m["left"], abs=0.1)

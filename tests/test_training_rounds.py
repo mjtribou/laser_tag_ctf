@@ -177,3 +177,23 @@ def test_a_round_gets_no_credit_for_the_next(played):
         for a, b in zip(firsts, firsts[1:]):
             assert returns[a] == pytest.approx(trace.rewards[a:b].sum(), abs=1e-3) and abs(returns[a]) < 1.8
         assert returns[firsts].sum() == pytest.approx(trace.rewards.sum(), abs=1e-3)
+
+
+def test_losing_late_is_no_better_than_losing_now():
+    from training.rollout import Trace, pack
+
+    def gains(rewards, values, cut=False, rounds=True):
+        import types
+        n = len(rewards)
+        view = types.SimpleNamespace(mates=np.zeros((1, 2), np.float32), enemies=np.zeros((1, 2), np.float32), whole=np.zeros(2, np.float32), pids=[1])
+        t = Trace([view] * n, [np.zeros((1, 2), np.int64)] * n, [np.zeros(1, bool)] * n, values=values, rounds=[1 if rounds else 0] * n, cut=cut)
+        t.rewards, t.style = np.array(rewards, np.float32), np.zeros(n, np.float32)
+        return pack([t])
+
+    lost = gains([0.0] * 30 + [-1.0], [0.0] * 31)
+    assert lost["returns"][-1] == pytest.approx(-1.0)
+    sure = gains([0.0] * 30 + [-1.0], [-1.0] * 31)  # as good as lost for a long time: nothing is gained by drawing it out
+    assert np.allclose(sure["gain"], 0.0, atol=1e-6)
+    cut = gains([0.0] * 5, [-0.9] * 5, cut=True)
+    assert np.allclose(cut["gain"], 0.0) and np.allclose(cut["returns"], -0.9)  # and nobody gets away because the match is over
+    assert gains([0.0] * 5, [-0.9] * 5)["gain"][-1] == pytest.approx(0.9)
