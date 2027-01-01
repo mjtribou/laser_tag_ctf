@@ -59,7 +59,7 @@ opens one on port 50008, with a port after it for each match. Players come in fr
 - `N` switch the mini map between the whole arena and a round one with you in the middle, `-` and `=` zoom that one out and in
 - `WASD` move, `Space` jump, `Shift` or `Ctrl` walk, which is nearly silent, `E` interact
 - `Mouse` to aim, `LMB` fire, hold for continuous shots
-- `Tab` shows the scores, `R` adds to them how strong each player and robot is (MMR) or leaves that out, `M` turns the sound off and on
+- `Tab` shows the scores, `R` adds to them how strong each player and robot is (MMR) or leaves that out, `M` turns the sound off and on, `H` shows or hides the hints of your team's commander
 
 - `Esc` opens the menu: settings, or leave the match
 
@@ -308,6 +308,7 @@ laser_tag_ctf/
   client.py              # Panda3D client, input/HUD, networking
   server.py              # Authoritative server, ECS systems, bots, flags
   scoreboard.py          # Tab scoreboard overlay used by client
+  render/hud.py          # everything else on the screen; its pictures are drawn in render/icons.py
   common/net.py          # TCP JSON protocol + LAN discovery support
   configs/               # Server & client configuration presets/state
   game/

@@ -10,63 +10,6 @@ from direct.gui.OnscreenText import OnscreenText
 from panda3d.core import Vec3, Point3, LVector3f, KeyboardButton, ModifierButtons, WindowProperties, ClockObject
 from panda3d.core import LColor, MouseButton, LineSegs, TextNode
 from panda3d.core import TextNode, TransparencyAttrib, NodePath, LVecBase4f, CullFaceAttrib
-from panda3d.core import TextProperties, TextPropertiesManager
-
-
-class HudFeed:
-    def __init__(self, x: float, y_start: float, align, scale: float, max_items: int, ttl: float):
-        self.x = x
-        self.y_start = y_start
-        self.align = align
-        self.scale = float(scale)
-        self.max_items = int(max_items)
-        self.ttl = float(ttl)
-        self._nodes = []  # list[(OnscreenText, created_time)]
-
-    def _compose_markup(self, parts):
-        # parts: list of (text, team_or_None)
-        out = []
-        for txt, team in parts:
-            if team == TEAM_RED:
-                out.append("\x01tr\x01" + str(txt) + "\x02")
-            elif team == TEAM_BLUE:
-                out.append("\x01tb\x01" + str(txt) + "\x02")
-            else:
-                out.append(str(txt))
-        return "".join(out)
-
-    def add_parts(self, parts):
-        node = OnscreenText(
-            text=self._compose_markup(parts), pos=(self.x, self.y_start),
-            fg=(1,1,1,1), scale=self.scale, align=self.align, mayChange=True
-        )
-        self._nodes.insert(0, (node, time.time()))
-        while len(self._nodes) > self.max_items:
-            old, _t = self._nodes.pop()
-            old.removeNode()
-        self._layout()
-
-    def _layout(self):
-        y = self.y_start
-        line = self.scale * 1.6
-        for node, _t in self._nodes:
-            node.setPos(self.x, y)
-            y -= line
-
-    def move_to(self, y_start: float):
-        self.y_start = y_start
-        self._layout()
-
-    def prune(self, now_t: float):
-        changed = False
-        for i in range(len(self._nodes) - 1, -1, -1):
-            node, t0 = self._nodes[i]
-            if (now_t - t0) >= self.ttl:
-                node.removeNode()
-                self._nodes.pop(i)
-                changed = True
-        if changed and self._nodes:
-            self._layout()
 from panda3d.core import CompassEffect, BillboardEffect, LColor
 from panda3d.core import GeomNode, GeomVertexReader, GeomVertexWriter, GeomTriangles, GeomVertexFormat
 from panda3d.core import loadPrcFileData
@@ -82,6 +25,9 @@ from game.constants import (
     TEAM_RED, TEAM_BLUE, TEAM_NEUTRAL, PLAYER_HEIGHT, BASE_CAPTURE_RADIUS, CAPTURE_POINT_RADIUS, POINT_NAMES, FLAG_CARRY_HEIGHT, FLAG_PICKUP_RADIUS,
 )
 from scoreboard import Scoreboard
+from render.canvas import Canvas, letters
+from render.hud import TEAMS, Banner, Hud
+from render.icons import icon
 from render.watching import Watching, camera_behind
 from game.arena_features import ArenaFeatures
 from game import gadgets
@@ -194,7 +140,7 @@ class CosmeticsManager:
         if self.cfg.get("nameplates", {}).get("enabled", True):
             show_for = self.cfg.get("nameplates", {}).get("for", "all")
             if show_for == "all" or (show_for == "team_only" and self._is_teammate(team)):
-                name_np = self._make_nameplate(head_anchor, name)
+                name_np = self._make_nameplate(head_anchor, name, team)
                 name_np.setZ(top + 0.08)
 
         # Teammate caret (always-on-top)
@@ -245,14 +191,24 @@ class CosmeticsManager:
             dist = (head_world - cam_pos).length()
 
             # Nameplate fade
+            watched = pid == self.client.watching.pid  # the screen has their name
+            near = READABLE * max(dist, 0.1)  # so that names do not fill the screen up close
             name_np = d.get("name_np")
             if name_np is not None:
                 self._apply_fade(name_np, dist, np_fade, np_maxd, 1.0)
+                name_np.setScale(min(float(np_cfg.get("scale", 0.6)), near))
+                if watched:
+                    name_np.hide()
 
             # Caret fade (with base alpha)
             caret_np = d.get("caret_np")
             if caret_np is not None:
                 self._apply_fade(caret_np, dist, tm_fade, tm_maxd, tm_alpha)
+                caret_np.setScale(min(float(tm_cfg.get("scale", 0.5)), 0.6 * near))
+                if name_np is not None:
+                    caret_np.setZ(name_np.getZ() + 1.15 * name_np.getScale().x)
+                if watched:
+                    caret_np.hide()
 
     # ---------- Helpers ----------
     def _is_teammate(self, team):
@@ -286,15 +242,16 @@ class CosmeticsManager:
         np.setColorScale(1, 1, 1, a)
 
     # ---------- Builders ----------
-    def _make_nameplate(self, parent, name):
+    def _make_nameplate(self, parent, name, team):
         cfg = self.cfg.get("nameplates", {})
         scale = float(cfg.get("scale", 0.6))
         tn = TextNode(f"name-{name}")
+        tn.setFont(letters(heavy=True))
         tn.setText(name)
         tn.setAlign(TextNode.ACenter)
-        tn.setShadow(0.03, 0.03)
-        tn.setShadowColor(0, 0, 0, 1)
-        tn.setTextColor(1, 1, 1, 1)
+        tn.setShadow(0.04, 0.05)
+        tn.setShadowColor(0, 0, 0, 0.9)
+        tn.setTextColor(*TEAMS.get(team, (1, 1, 1, 1)))
         np = parent.attachNewNode(tn)
         np.setBillboardPointEye()
         np.setScale(scale)
@@ -302,14 +259,7 @@ class CosmeticsManager:
         return np
 
     def _make_caret(self, parent, style="caret"):
-        # Simple caret using text; reliable and cheap
-        tn = TextNode("caret")
-        tn.setText("^" if style == "caret" else "ˇ")
-        tn.setAlign(TextNode.ACenter)
-        tn.setShadow(0.02, 0.02)
-        tn.setShadowColor(0, 0, 0, 1)
-        tn.setTextColor(1, 1, 1, 1)
-        np = parent.attachNewNode(tn)
+        np = Canvas(parent).image(icon("caret"), 0, 0, 1, 1)
         np.setBillboardPointEye()
         scale = float(self.cfg.get("teammate_marker", {}).get("scale", 0.5))
         np.setScale(scale)
@@ -483,6 +433,7 @@ class NetworkClient:
 
 
 CHOOSE = {str(i): blaster for i, blaster in enumerate(BLASTERS, 1)}  # the keys for them
+READABLE = 0.036  # metres high that a name may be, for each metre to it
 CHOOSE_GADGET = {str(i): gadget for i, gadget in enumerate(gadgets.GADGETS, len(BLASTERS) + 1)}
 
 
@@ -504,8 +455,6 @@ class PlayerRole(ClientRole):
     def setup(self) -> None:
         self.last_shot, self._recoil = -1, 0.0  # both kept in step with the server, for spread
         self.app.crosshair.show()
-        self.app.ammo_text.show()
-        self.app.grenade_text.show()
 
     def on_connected(self, welcome: Dict[str, Any]) -> None:
         self.app.local_team = self.app.client.team
@@ -596,7 +545,6 @@ class PlayerRole(ClientRole):
                 app.own_noise("reload")
         else:
             data["fire"] = False
-        app.ammo_text.setText(str(app.shots_left))
 
         if app.held(MouseButton.three()):
             if app._grenade_hold_start is None:
@@ -617,8 +565,6 @@ class PlayerRole(ClientRole):
 class SpectatorRole(ClientRole):
     def setup(self) -> None:
         self.app.crosshair.hide()
-        self.app.ammo_text.hide()
-        self.app.grenade_text.hide()
 
     def on_connected(self, welcome: Dict[str, Any]) -> None:
         self.app.local_team = None
@@ -724,6 +670,7 @@ class GameApp(ShowBase):
         self.new_moves: List[Move] = []
         self._solid_cells: Set[Tuple[int, int, int]] = set()
         self.watching = Watching()
+        self._heard = None  # which update the newest hint was from
         self._faced_round: Optional[int] = None  # the last round that you were turned towards the enemy for
         self._cube = 1.0
         self._own_states: deque = deque(maxlen=1)  # the server's latest word on where you are
@@ -903,77 +850,12 @@ class GameApp(ShowBase):
         self._kill_scale = float(hud_cfg.get("killfeed_font_scale", 0.045))
 
         self._kill_seen = set()            # (t_ms, attacker_pid, victim_pid)
-        # Message feed (top-left) — similar policy to killfeed
-        self._msg_ttl   = float(hud_cfg.get("messagefeed_ttl", self._kill_ttl))
-        self._msg_max   = int(hud_cfg.get("messagefeed_max", self._kill_max))
-        self._msg_scale = float(hud_cfg.get("messagefeed_font_scale", self._kill_scale))
         self._msg_seen = set()             # (t_ms, actor_pid, event)
 
-        # Text styling: define properties for team-colored inline segments
-        try:
-            tpm = TextPropertiesManager.getGlobalPtr()
-            colors = self.cfg.get("colors", {})
-            col_r = colors.get("team_red", (1.0, 0.25, 0.25, 1.0))
-            col_b = colors.get("team_blue", (0.25, 0.5, 1.0, 1.0))
-            tp_r = TextProperties(); tp_r.setTextColor(*col_r)
-            tp_b = TextProperties(); tp_b.setTextColor(*col_b)
-            tpm.setProperties("tr", tp_r)
-            tpm.setProperties("tb", tp_b)
-        except Exception:
-            pass
-
-        # Initialize feeds using a shared component
-        self.kill_feed = HudFeed(x=0.95, y_start=0.92, align=TextNode.ARight,
-                                 scale=self._kill_scale, max_items=self._kill_max, ttl=self._kill_ttl)
         colours = {TEAM_RED: self._get_flag_color(TEAM_RED), TEAM_BLUE: self._get_flag_color(TEAM_BLUE)}
         self.mini_map = MiniMap(self.a2dTopLeft, floor_plan(self._solid_cells, self._cube, starts_of(self.mapdata)), self.mapdata.capture_points, colours, **self._mini_map_wanted())
-        self.msg_feed  = HudFeed(x=-1.25, y_start=self._below_mini_map(), align=TextNode.ALeft,
-                                 scale=self._msg_scale, max_items=self._msg_max, ttl=self._msg_ttl)
-        self.round_timer_text = OnscreenText(
-            text="",
-            pos=(0.0, 0.9),
-            fg=(1, 1, 1, 1),
-            align=TextNode.ACenter,
-            scale=0.08,
-            mayChange=True,
-        )
-        self.round_phase_text = OnscreenText(
-            text="",
-            pos=(0.0, 0.82),
-            fg=(1, 1, 1, 1),
-            align=TextNode.ACenter,
-            scale=0.045,
-            mayChange=True,
-        )
-        self.match_banner = OnscreenText(
-            text="",
-            pos=(0.0, 0.4),
-            fg=(1, 1, 1, 1),
-            shadow=(0, 0, 0, 0.8),
-            align=TextNode.ACenter,
-            scale=0.12,
-            mayChange=True,
-        )
-        self._round_timer_warn_color = (1.0, 0.35, 0.35, 1.0)
-        self._round_timer_base_color = (1.0, 1.0, 1.0, 1.0)
-        # Message feed (top-left) — similar policy to killfeed
-        self._msg_ttl   = float(hud_cfg.get("messagefeed_ttl", self._kill_ttl))
-        self._msg_max   = int(hud_cfg.get("messagefeed_max", self._kill_max))
-        self._msg_scale = float(hud_cfg.get("messagefeed_font_scale", self._kill_scale))
-        self._msg_seen = set()             # (t_ms, actor_pid, event)
-
-        # Text styling: define properties for team-colored inline segments
-        try:
-            tpm = TextPropertiesManager.getGlobalPtr()
-            colors = self.cfg.get("colors", {})
-            col_r = colors.get("team_red", (1.0, 0.25, 0.25, 1.0))
-            col_b = colors.get("team_blue", (0.25, 0.5, 1.0, 1.0))
-            tp_r = TextProperties(); tp_r.setTextColor(*col_r)
-            tp_b = TextProperties(); tp_b.setTextColor(*col_b)
-            tpm.setProperties("tr", tp_r)
-            tpm.setProperties("tb", tp_b)
-        except Exception:
-            pass
+        self.hud = Hud(self, self._kill_scale, self._kill_max, self._kill_ttl, self._below_mini_map())
+        self.hud.hints_on = bool(from_state("commander_hints", True))
         gp_cfg = self.cfg.get("gameplay", {})
         self.blaster = self.wanted_blaster = known(self.settings.get("profile", {}).get("blaster"))
         wanted = self.settings.get("profile", {}).get("gadget")
@@ -992,25 +874,13 @@ class GameApp(ShowBase):
         self.shots_left = int(self.blaster_rules().get("shots_per_mag", 20))
         self.reload_end = 0.0
         self.last_local_fire = 0.0
-        self.ammo_text = OnscreenText(text=str(self.shots_left), pos=(1.25, -0.95), fg=(1,1,1,1), align=TextNode.ARight, scale=0.07, mayChange=True)
-        self.grenade_text = OnscreenText(text="", pos=(1.25, -0.86), fg=(1, 1, 1, 1), align=TextNode.ARight, scale=0.045, mayChange=True)
-        self.health_text = OnscreenText(text="", pos=(1.25, -0.77), fg=(0.45, 1.0, 0.55, 1), align=TextNode.ARight, scale=0.05, mayChange=True)
-        self.blaster_text = OnscreenText(text="", pos=(1.25, -0.68), fg=(1, 1, 1, 1), align=TextNode.ARight, scale=0.05, mayChange=True)
-        self.choice_text = OnscreenText(text="", pos=(-0.62, -0.42), fg=(1, 1, 1, 1), align=TextNode.ALeft, scale=0.055, mayChange=True)
-        self.hit_marker = OnscreenText(text="x", pos=(0, 0), fg=(1, 0.85, 0.3, 1), scale=0.11, mayChange=True)
-        self.hit_marker.hide()
-        self._landed, self._marked_at, self._was_hit_at, self._health = None, -1.0, -1.0, 0
         if self.spectator:
-            self.health_text.hide()
             self.crosshair.hide()
-            self.ammo_text.hide()
-            self.grenade_text.hide()
-            self.blaster_text.hide()
+            self.hud.own(False)
         self.scoreboard = Scoreboard(self)
         self.show_ratings = bool(from_state("show_ratings", self.settings.get("show_ratings", False)))  # how strong everyone is, as a number
         self.notice = ""  # about the connection. Set on the network's thread, and shown by update_task
         self.server_is_back = False  # after it hung up. Then this match is over, and another can begin
-        self.notice_text = OnscreenText(text="", pos=(0, 0.1), fg=(1, 1, 1, 1), shadow=(0, 0, 0, 1), scale=0.07, mayChange=True)
         self._bot_debug_state: Dict[str, Any] = {}
         self._bot_debug_enabled = bool(int(os.environ.get("BOT_DEBUG", "0")))
         self.bot_debug_overlay: Optional[OnscreenText] = OnscreenText(
@@ -1040,11 +910,11 @@ class GameApp(ShowBase):
 
         # key state
         self.keys = set()
-        for key in ["w", "a", "s", "d", "space", "control", "shift", "e", "tab", "m", "n", "r", "-", "=", *CHOOSE, *CHOOSE_GADGET]:
+        for key in ["w", "a", "s", "d", "space", "control", "shift", "e", "tab", "h", "m", "n", "r", "-", "=", *CHOOSE, *CHOOSE_GADGET]:
             self.accept(key, self.on_key, [key, True])
             self.accept(key + "-up", self.on_key, [key, False])
         self.accept("escape", self.pause)
-        self.accept("aspectRatioChanged", lambda: self.paused.sheet.fit() if self.paused else None)
+        self.accept("aspectRatioChanged", self._fit)
         self.accept("f8", self._toggle_nav_debug_overlay)
 
         # mouse update
@@ -1076,10 +946,12 @@ class GameApp(ShowBase):
         if self.paused is not None:
             self.paused.remove()
             self.paused = None
+            self.hud.show()
             self.center_mouse()
             self.win.movePointer(0, self.win.getXSize() // 2, self.win.getYSize() // 2)  # where it was says nothing about where to look
             return
         self.mouse_locked = False
+        self.hud.hide()
         self.keys.clear()
         wp = WindowProperties()
         wp.setCursorHidden(False)
@@ -1088,6 +960,11 @@ class GameApp(ShowBase):
 
     def leave(self) -> None:
         self.left = self.over = True
+
+    def _fit(self) -> None:
+        self.hud.fit()
+        if self.paused is not None:
+            self.paused.sheet.fit()
 
     def held(self, button) -> bool:
         """Return whether a mouse button is held down, other than in the menu."""
@@ -1113,9 +990,11 @@ class GameApp(ShowBase):
             fill_screen(self, bool(value), self.choices)
         elif name == "mini_map.around" and bool(value) != self.mini_map.around:
             self.mini_map.switch()
-            self.msg_feed.move_to(self._below_mini_map())
+            self.hud.news.move_to(self._below_mini_map())
         elif name == "show_ratings":
             self.show_ratings = bool(value)
+        elif name == "commander_hints":
+            self.hud.hints_on = bool(value)
 
     def _build_chunked_world(self, map_file: str) -> None:
         try:
@@ -1946,15 +1825,19 @@ class GameApp(ShowBase):
             return
         if key == "m" and down:
             self.sound_board.muted = not self.sound_board.muted
-            self.msg_feed.add_parts([("Sound off" if self.sound_board.muted else "Sound on", None)])
+            self.hud.news.add([(":speaker", None), ("off" if self.sound_board.muted else "on", None)])
         if down and key in ("n", "-", "="):
             self.mini_map.switch() if key == "n" else self.mini_map.zoom(1 if key == "-" else -1)
-            self.msg_feed.move_to(self._below_mini_map())
+            self.hud.news.move_to(self._below_mini_map())
             keep_in_state("mini_map", {"around": self.mini_map.around, "reach": self.mini_map.reach})
         if down and key == "r":
             self.show_ratings = not self.show_ratings
-            self.msg_feed.add_parts([("Ratings in the scores" if self.show_ratings else "Ratings hidden", None)])
+            self.hud.news.add([(":star", None), ("MMR in the scores" if self.show_ratings else "MMR hidden", None)])
             keep_in_state("show_ratings", self.show_ratings)
+        if down and key == "h":
+            self.hud.hints_on = not self.hud.hints_on
+            self.hud.news.add([(":people", None), ("Commander's hints on" if self.hud.hints_on else "Commander's hints off", None)])
+            keep_in_state("commander_hints", self.hud.hints_on)
         if down and key in CHOOSE:
             self.wanted_blaster = CHOOSE[key]
         if down and key in CHOOSE_GADGET:
@@ -1970,7 +1853,7 @@ class GameApp(ShowBase):
         return {"around": bool(wanted.get("around", False)), "reach": float(wanted.get("reach", 25.0))}
 
     def _below_mini_map(self) -> float:
-        return 0.92 - self.mini_map.height - 0.05
+        return -self.mini_map.height - 0.13
 
     def poll_mouse(self) -> Tuple[float, float]:
         if not self.mouseWatcherNode.hasMouse():
@@ -2017,22 +1900,6 @@ class GameApp(ShowBase):
         tenths = max(0, min(9, tenths))
         return f"{secs:02d}.{tenths}"
 
-    def _show_hits(self, me: Dict[str, Any]) -> None:
-        """Show how many hits you can still take, and mark the ones you land. Older servers do not say."""
-        health, most, landed = float(me.get("hp", 1)), int(me.get("max_hp", 1)), me.get("landed")
-        if health < self._health and me.get("alive"):
-            self._was_hit_at = self.render_time
-        self._health = health
-        hurt = self.render_time - self._was_hit_at < 0.4
-        self.health_text.setText(f"HITS LEFT {health:g}" if most > 1 and me.get("alive") else "")
-        self.health_text.setFg((1.0, 0.3, 0.2, 1.0) if hurt or health <= 1 else (0.45, 1.0, 0.55, 1.0))
-        self.health_text.setScale(0.08 if hurt else 0.05)
-        if landed is not None:
-            if self._landed is not None and landed > self._landed:
-                self._marked_at = self.render_time
-            self._landed = landed
-        self.hit_marker.show() if self.render_time - self._marked_at < 0.2 else self.hit_marker.hide()
-
     def blaster_rules(self) -> Dict[str, Any]:
         """Return the rules of the game for the blaster you have."""
         return rules_for(self.client.gameplay or self.cfg["gameplay"], self.blaster)
@@ -2044,36 +1911,64 @@ class GameApp(ShowBase):
         vx, vy, _ = self.predictor.velocity()
         return math.hypot(vx, vy), self.predictor.on_ground()
 
-    def _show_blasters(self, me: Dict[str, Any], rounds: Dict[str, Any]) -> None:
-        """Show which blaster you have, and before a round also which there are."""
+    def _show_own(self, me: Dict[str, Any], rounds: Dict[str, Any]) -> None:
+        """Show how many hits you can still take, and what you have to shoot and throw. Older servers do not say all of it."""
+        hud, now, alive = self.hud, self.render_time, bool(me.get("alive"))
+        hud.show_health(float(me.get("hp", 1)), int(me.get("max_hp", 1)), alive, now)
+        hud.show_landed(me.get("landed"), now)
         self.blaster = known(me.get("blaster"))
-        name, later = ABOUT[self.blaster][0].upper(), ABOUT[self.wanted_blaster][0]
         taken = rounds.get("phase") == "ready"  # or else it would be yours already
-        self.blaster_text.setText(name if self.wanted_blaster == self.blaster else f"{name}  ({later} is taken)" if taken else f"{name}  (next round: {later})")
-        choosing = rounds.get("phase", "live") != "live" and not self.spectator  # also while the last round is still being shown
-        self.choice_text.setText("\n".join(
-            f"{'>' if b == wanted else ' '} {key}  {about[b][0]}: {about[b][1]}" for keys, about, wanted in (
-                (CHOOSE, ABOUT, self.wanted_blaster), (CHOOSE_GADGET, gadgets.ABOUT, self.wanted_gadget)) for key, b in keys.items()) if choosing else "")
+        hud.show_blaster(self.blaster, self.wanted_blaster if self.wanted_blaster != self.blaster else None, taken)
+        rules = self.blaster_rules()
+        reloading = 1.0 - (self.reload_end - now) / max(0.1, float(rules.get("reload_seconds", 1.5))) if now < self.reload_end else None
+        hud.show_ammo(self.shots_left, int(rules.get("shots_per_mag", 20)), None if reloading is None else max(0.0, reloading))
+        kind = me.get("gadget") if me.get("gadget") in gadgets.ABOUT else gadgets.USUAL
+        pull = 0.0 if self._grenade_hold_start is None else min(1.0, (now - self._grenade_hold_start) / self._longest_pull())
+        hud.show_gadget(kind, int(me.get("grenades", 0)), float(me.get("grenade_in", 0.0)), pull)
+        hud.own(alive)
+        choosing = bool(rounds) and rounds.get("phase") != "live"  # also while the last round is still being shown
+        hud.show_cards(self.wanted_blaster if choosing else None, self.wanted_gadget if choosing else None)
+
+    def _longest_pull(self) -> float:
+        """Return how long to hold the button for the farthest throw, in seconds."""
+        return max(0.1, float({**self.cfg["gameplay"], **(self.client.gameplay or {})}.get("grenade_max_charge", 1.5)))
+
+    def _hear_the_commander(self, latest: Dict[str, Any], me: Optional[Dict[str, Any]], dt: float) -> None:
+        """Show what the commander would have you do, or whoever you are watching."""
+        pid = self.client.pid if me is not None and me.get("alive") else self.watching.pid
+        newest = self.client.state or latest
+        if (newest.get("time"), pid) != self._heard:
+            self._heard = (newest.get("time"), pid)
+            hint = newest.get("hint") if pid == self.client.pid else {int(k): v for k, v in (newest.get("hints") or {}).items()}.get(pid)
+            self.hud.guide.hear(hint, self.render_time)
+        who = next((p for p in latest["players"] if p["pid"] == pid), None)
+        if who is not None:
+            self.hud.guide.update(dt, (who["x"], who["y"], who["z"] - 0.5 * float(self.cfg["gameplay"].get("player_height", 2.0))))
+        self.hud.show_hint(self.render_time)
+        busy = (latest.get("rounds") or {}).get("phase", "live") != "live" or "tab" in self.keys  # with something to read in the middle of the screen
+        self.hud.show_marker(self.render_time, dt, who is not None and not busy)
 
     def _update_round_hud(self, snapshot: Optional[Dict[str, Any]]) -> None:
         """Show the time left in a round and who is still in it, or how long until the flag returns."""
         rounds = (snapshot or {}).get("rounds") or {}
-        text, below, hurry = "", "", False
+        text, hurry, left = "", False, None
         if rounds and rounds["phase"] == "ready" and self._faced_round != rounds["round"] and self.local_team is not None:
             self._faced_round = rounds["round"]
             self._face_the_enemy()
-        if rounds and rounds["phase"] == "live":
-            text, hurry = self._format_round_timer(rounds["seconds"]), rounds["seconds"] <= 10.0
-            alive = self._by_team(rounds["alive"])
-            below = f"\1tr\1RED {alive[TEAM_RED]}\2   \1tb\1BLUE {alive[TEAM_BLUE]}\2"
-        elif not rounds:
+        players = (snapshot or {}).get("players", [])
+        if rounds:
+            wins = self._by_team(rounds["wins"])
+            if rounds["phase"] == "live":
+                text, hurry, left = self._format_round_timer(rounds["seconds"]), rounds["seconds"] <= 10.0, self._by_team(rounds["alive"])
+        else:
+            wins = {team: int(about.get("captures", 0)) for team, about in self._by_team((snapshot or {}).get("teams", {})).items()}
             back_in = max((float(f.get("back_in", 0.0)) for f in (snapshot or {}).get("flags", [])), default=0.0)
             if back_in > 0.0 and not snapshot.get("match_over"):
-                text, below, hurry = str(math.ceil(back_in)), "Flag returns in", back_in <= 3.0
-        self.round_timer_text.setText(text)
-        self.round_timer_text.setFg(self._round_timer_warn_color if hurry else self._round_timer_base_color)
-        watched = next((p["name"] for p in (snapshot or {}).get("players", []) if p["pid"] == self.watching.pid), None)
-        self.round_phase_text.setText(below + (f"\nWatching {watched}  (fire for the next)" if watched else ""))
+                text, hurry = str(math.ceil(back_in)), back_in <= 3.0
+        of = {team: sum(p.get("team") == team for p in players) for team in (TEAM_RED, TEAM_BLUE)}
+        self.hud.show_scores(wins, text, hurry, left, of, self.local_team)
+        watched = next((p for p in players if p["pid"] == self.watching.pid), None)
+        self.hud.show_watched(watched and watched["name"], watched and watched["team"])
 
     def _face_the_enemy(self) -> None:
         """Look from your own base towards the other one."""
@@ -2086,37 +1981,29 @@ class GameApp(ShowBase):
         """Undo what JSON does to numbers used as keys."""
         return {int(k): v for k, v in values.items()}
 
-    def _update_match_banner(self, snapshot: Optional[Dict[str, Any]]) -> None:
-        """Show who won the match or the round, a capture under way, and countdowns."""
-        text, team = self._banner(snapshot or {})
-        key = {TEAM_RED: "team_red", TEAM_BLUE: "team_blue"}.get(team)
-        self.match_banner.setFg(tuple(self.cfg.get("colors", {}).get(key, (1, 1, 1, 1))))
-        self.match_banner.setText(text)
-
-    def _banner(self, snapshot: Dict[str, Any]) -> Tuple[str, Optional[int]]:
+    def _banner(self, snapshot: Dict[str, Any]) -> Banner:
+        """Return what to announce: who won the match or the round, a capture under way, or that a round is about to begin."""
         rounds = snapshot.get("rounds") or {}
         side = {TEAM_RED: "RED", TEAM_BLUE: "BLUE"}
         if snapshot.get("match_over"):
-            winner = self._coerce_team_value(snapshot.get("winner"))
-            text = f"{side[winner]} TEAM WINS" if winner in side else "MATCH OVER"
-            restart_in = snapshot.get("match_restart_in")
-            return text + (f"\nNext match in {math.ceil(float(restart_in))}" if restart_in is not None else ""), winner
+            winner, again = self._coerce_team_value(snapshot.get("winner")), snapshot.get("match_restart_in")
+            return Banner(f"{side[winner]} TEAM WINS" if winner in side else "MATCH OVER", winner, "clock", f"Next match in {math.ceil(float(again))}" if again is not None else "")
         if not rounds:
-            return "", None
+            return Banner()
         if rounds["phase"] == "ready":
-            task = "" if not self.mapdata.assault or self.local_team is None else (
-                "\nYou attack: hold the flag at A or B" if self.local_team == TEAM_RED else "\nYou defend: keep them off A and B")
-            return f"Round {rounds['round']}\n{math.ceil(rounds['seconds'])}{task}", None
+            attack = self.local_team == TEAM_RED
+            task = ("", "") if not self.mapdata.assault or self.local_team is None else ("flag", "Hold the flag at A or B") if attack else ("shield", "Keep the flag off A and B")
+            seconds = float(rounds["seconds"])
+            return Banner(f"Round {rounds['round']}", None, *task, count=math.ceil(seconds), share=round(seconds % 1.0 or 1.0, 1))
         if rounds.get("result"):
             winner, why = rounds["result"]["team"], rounds["result"]["why"]
-            wins = self._by_team(rounds["wins"])
-            how = {"capture": "Flag captured", "elimination": "Last team standing", "time": "Time ran out"}.get(why, "")
-            title = f"{side[winner]} WINS THE ROUND" if winner in side else "DRAW"
-            return f"{title}\n{how}   {wins[TEAM_RED]} : {wins[TEAM_BLUE]}", winner
+            how = {"capture": ("flag", "Flag captured"), "elimination": ("robot", "Last team standing"), "time": ("clock", "Time ran out")}.get(why, ("", ""))
+            return Banner(f"{side[winner]} WINS THE ROUND" if winner in side else "DRAW", winner, *how)
         capture = rounds.get("capture")
         if capture:
-            return f"{side[capture['team']]} IS CAPTURING AT {POINT_NAMES[capture['point']]}\n{capture['seconds']:.1f}", capture["team"]
-        return "", None
+            of = max(0.1, float(capture.get("of", 5.0)))
+            return Banner(team=capture["team"], share=round(1.0 - capture["seconds"] / of, 2), point=POINT_NAMES[capture["point"]], compact=True)
+        return Banner()
 
     def _apply_recoil(self):
         # Accumulate recoil into aim offsets (do not move the camera)
@@ -2474,8 +2361,7 @@ class GameApp(ShowBase):
             return task.cont
         if self.paused is not None:
             self.paused.update()
-        if self.notice_text.getText() != self.notice:
-            self.notice_text.setText(self.notice)
+        self.hud.show_notice(self.notice)
         # Update camera orientation based on relative mouse input
         dx = dy = 0.0
         if (
@@ -2755,15 +2641,10 @@ class GameApp(ShowBase):
                 vic = ev.get('victim_name','?')
                 att_t = pid_team.get(ev.get('attacker'))
                 vic_t = pid_team.get(ev.get('victim'))
-                if cause == 'grenade':
-                    parts = [(att, att_t), " [grenade] ", (vic, vic_t)]
-                elif cause == 'fall':
-                    parts = [(vic, vic_t), " fell off the arena"]
+                if cause == "fall":
+                    self.hud.tags.add([(vic, vic_t), (":down", None)])
                 else:
-                    parts = [(att, att_t), " eliminated ", (vic, vic_t)]
-                # normalize to (text, team) tuples and add
-                norm = [(p, None) if isinstance(p, str) else p for p in parts]
-                self.kill_feed.add_parts(norm)
+                    self.hud.tags.add([(att, att_t), (":blast" if cause == "grenade" else ":crosshair", None), (vic, vic_t)])
 
             # Message feed
             msgs = latest.get("messages", [])
@@ -2775,29 +2656,19 @@ class GameApp(ShowBase):
                 name = ev.get('actor_name', '?')
                 team = pid_team.get(ev.get('actor'))
                 evt = ev.get('event')
-                if evt == 'pickup':
-                    parts = [(name, team), " picked up the flag"]
-                elif evt == 'drop':
-                    parts = [(name, team), " dropped the flag"]
-                elif evt == 'capture':
-                    parts = [(name, team), " captured the flag!"]
-                elif evt == 'flag_back':
-                    parts = ["The flag is back"]
-                elif evt == 'match_start':
-                    parts = ["New match started"]
-                elif evt == 'round_start':
-                    parts = [f"Round {ev.get('round')}: go!"]
-                elif evt == 'capturing':
-                    parts = [(name, team), f" is on point {POINT_NAMES[ev.get('point') or 0]}!"]
-                elif evt in ('round_win', 'round_draw'):
-                    continue  # the banner says so
-                else:
-                    parts = [(name, team), f" {evt}"]
-                norm = [(p, None) if isinstance(p, str) else p for p in parts]
-                self.msg_feed.add_parts(norm)
+                who = (name, team)
+                lines = {
+                    "pickup": [who, (":flag", None)], "drop": [who, (":flag", None), (":down", None)], "capture": [who, (":flag", None), (":star", None)],
+                    "flag_back": [(":flag", None), (":again", None)], "match_start": [(":play", None), ("New match", None)],
+                    "round_start": [(":play", None), (f"Round {ev.get('round')}", None)], "capturing": [who, (":point", None), (POINT_NAMES[ev.get("point") or 0], None)],
+                    "round_win": None, "round_draw": None,  # the banner says so
+                }
+                line = lines.get(evt, [who, (str(evt), None)])
+                if line:
+                    self.hud.news.add(line)
 
         self._update_round_hud(latest)
-        self._update_match_banner(latest)
+        self.hud.show_banner(self._banner(latest or {}))
         if latest:
             me = next((p for p in latest["players"] if p["pid"] == my_pid), None)
             playing = me is not None and me.get("alive", False)
@@ -2806,31 +2677,27 @@ class GameApp(ShowBase):
             x, y = (watched["x"], watched["y"]) if watched is not None and not playing else (at.x, at.y)
             self.mini_map.update(latest, self.local_team, my_pid if playing else self.watching.pid, (x, y, self.yaw), playing)
 
-        # expire old killfeed entries (no fade, simple TTL)
+            self._hear_the_commander(latest, me, dt)
+
         nowt = time.time()
-        # Prune feeds
-        self.kill_feed.prune(nowt)
-        self.msg_feed.prune(nowt)
+        self.hud.tags.prune(nowt)
+        self.hud.news.prune(nowt)
 
         if latest and my_pid is not None:
             me_latest = next((p for p in latest.get("players", [] ) if p["pid"] == my_pid), None)
             if me_latest:
-                self._show_hits(me_latest)
-                self._show_blasters(me_latest, latest.get("rounds") or {})
                 self.shots_left = int(me_latest.get("shots", self.shots_left))
                 if self._own_ammo is not None:
                     # Leave out shots the server has yet to hear about, or they could be fired twice.
                     done, left = self._own_ammo
                     self.shots_left = max(0, left - (self.role.last_shot - done))
-                ready, wait = int(me_latest.get("grenades", 0)), float(me_latest.get("grenade_in", 0.0))
-                name = gadgets.ABOUT.get(me_latest.get("gadget"), gadgets.ABOUT[gadgets.USUAL])[0].upper()
-                self.grenade_text.setText(name if ready == 1 else f"{name} {ready}" if ready else f"{name} IN {math.ceil(wait)}")
-                self.grenade_text.setFg((1.0, 1.0, 1.0, 1.0) if ready else (1.0, 1.0, 1.0, 0.45))
                 reload_left = float(me_latest.get("reload", 0.0))
                 if reload_left > 0:
                     self.reload_end = self.render_time + reload_left
                 if self.render_time >= self.reload_end and self.shots_left == 0:
                     self.shots_left = int(self.blaster_rules().get("shots_per_mag", 20))
+                if not self.spectator:
+                    self._show_own(me_latest, latest.get("rounds") or {})
 
         if "tab" in self.keys:
             self.scoreboard.show()

@@ -233,7 +233,7 @@ class LadderPage:
             for i, m in enumerate(group["members"]):
                 s.text(m["name"] + (" (you)" if m["you"] else ""), x + 0.05, y - 0.19 - 0.065 * i, 0.045, WHITE)
             s.button("Leave the group", x, y - 0.54, w, 0.12, GRAY, self.visit.leave_group, 0.048)
-        s.switch("Easier matches, for young or new players", x, -0.5, w, you["young"], self.visit.set_young)
+        s.switch("Easier matches, for young or new players", x, -0.5, w, you["young"], self.visit.set_young, picture="child")
         s.button("Account", x, -0.69, 0.68, 0.13, GRAY, lambda: self._show(self._account))
         s.button("Back", x + 0.72, -0.69, 0.68, 0.13, GRAY, self._leave)
 

@@ -4,13 +4,14 @@ A sheet is 2 high and 3.2 wide with (0, 0) in the middle, and gets smaller in wi
 """
 from __future__ import annotations
 
-from functools import lru_cache
 from typing import Any, Callable, List, Optional, Sequence, Tuple
 
 from direct.gui import DirectGuiGlobals as DGG
 from direct.gui.DirectGui import DirectButton, DirectEntry, DirectFrame, DirectSlider
-from panda3d.core import DynamicTextFont, NodePath, SamplerState, TextNode, Texture, TransparencyAttrib
-from PIL import Image, ImageDraw
+from panda3d.core import NodePath, TextNode, Texture, TransparencyAttrib
+
+from render.canvas import Canvas, letters, use_our_letters as sharp_letters, width_of
+from render.icons import LONG, icon, key_cap, rounded, texture
 
 Color = Tuple[float, float, float, float]
 
@@ -23,40 +24,17 @@ BLUE, GREEN, ORANGE, RED = rgb(38, 100, 220), rgb(24, 128, 72), rgb(176, 104, 14
 GRAY, DARK, NIGHT = rgb(58, 56, 96), rgb(40, 39, 66), rgb(15, 16, 31)
 WHITE, PALE, DIM, GOLD, PINK = rgb(255, 255, 255), rgb(206, 206, 222), rgb(150, 150, 176), rgb(255, 205, 80), rgb(255, 140, 130)
 WIDE = 1.6  # from the middle to the side of a sheet
+PICTURES = {  # that buttons get by themselves, for what they say
+    "Play": "play", "Play here": "play", "Play together": "people", "Ladder": "trophy", "Watch": "eye", "Servers": "servers", "Settings": "gear", "Quit": "door", "Back": "back",
+    "Add a server": "plus", "Add": "plus", "Remove it from the list": "cross", "Back to the match": "play", "Leave the match": "door", "Back to the menu": "back", "Try again": "again",
+    "Play with friends": "people", "Join friends": "join", "Leave the group": "door", "Account": "person", "Another name": "pen", "Show the code of this account": "eye",
+    "Use another account": "key", "Delete this account": "cross", "Delete": "cross", "Keep it": "back", "I have a code": "key", "Other names": "again", "Getting the robots ready…": "clock",
+}
 LINE = 1.15  # height of a line of text, in letters
-
-
-def texture(image: Image.Image) -> Texture:
-    image = image.convert("RGBA").transpose(Image.Transpose.FLIP_TOP_BOTTOM)
-    t = Texture()
-    t.setup2dTexture(*image.size, Texture.T_unsigned_byte, Texture.F_rgba)
-    t.setRamImageAs(image.tobytes(), "RGBA")
-    t.setMinfilter(SamplerState.FT_linear_mipmap_linear)
-    t.setWrapU(SamplerState.WM_clamp)
-    t.setWrapV(SamplerState.WM_clamp)
-    return t
-
-
-@lru_cache(maxsize=200)
-def rounded(w: float, h: float, corner: float) -> Texture:
-    """Return a white plate with round corners, to be given any colour."""
-    size, fine = (max(8, int(w * 500)), max(8, int(h * 500))), 2
-    image = Image.new("RGBA", (size[0] * fine, size[1] * fine), (255, 255, 255, 0))
-    ImageDraw.Draw(image).rounded_rectangle((0, 0, size[0] * fine - 1, size[1] * fine - 1), corner * 500 * fine, (255, 255, 255, 255))
-    return texture(image.resize(size, Image.Resampling.LANCZOS))
 
 
 def _mix(c: Color, to: float, share: float) -> Color:
     return tuple(a + (to - a) * share for a in c[:3]) + (c[3],)
-
-
-def sharp_letters() -> None:
-    """Draw letters finer than Panda does by itself. Call it once the window is there."""
-    font = TextNode.getDefaultFont()
-    if isinstance(font, DynamicTextFont) and font.getPixelsPerUnit() < 60:
-        font.clear()
-        font.setPageSize(512, 512)
-        font.setPixelsPerUnit(60)
 
 
 class Sheet:
@@ -90,6 +68,8 @@ class Sheet:
     def text(self, what: str, x: float, y: float, size: float = 0.05, color: Color = PALE, align: str = "left", wrap: float = 0.0) -> NodePath:
         """Write something with its first line at a height of ``y``. ``wrap`` is how wide it may get."""
         node = TextNode("text")
+        if size >= 0.055:
+            node.setFont(letters(heavy=True))
         node.setText(what)
         node.setTextColor(*color)
         node.setAlign({"left": TextNode.ALeft, "middle": TextNode.ACenter, "right": TextNode.ARight}[align])
@@ -116,16 +96,38 @@ class Sheet:
         frame.setTransparency(TransparencyAttrib.MAlpha)
         return self._keep(frame)
 
+    def icon(self, name: str, x: float, y: float, size: float, color: Color = PALE) -> float:
+        """Show one of the pictures that the game has for everything, from ``x`` on. Returns how wide it is."""
+        wide = size * LONG.get(name, 1.0)
+        self._keep(Canvas(self.root).icon(name, x + wide / 2, y, size, color))
+        return wide
+
+    def key(self, name: str, x: float, y: float, size: float) -> float:
+        """Show a key of the keyboard, from ``x`` on. Returns how wide it is."""
+        image, wide = key_cap(name)
+        self._keep(Canvas(self.root).image(image, x + size * wide / 2, y, size * wide, size))
+        return size * wide
+
+    def _name(self, what: str, picture: str, x: float, y: float, size: float) -> None:
+        if picture:
+            self.icon(picture, x, y, 1.15 * size)
+            x += 1.75 * size
+        self.text(what, x, y, size)
+
     # ---------- To use ----------
-    def button(self, what: str, x: float, y: float, w: float, h: float, color: Color, then: Callable[[], Any], size: float = 0.055, below: str = "", on: bool = True, align: str = "middle") -> DirectButton:
+    def button(self, what: str, x: float, y: float, w: float, h: float, color: Color, then: Callable[[], Any], size: float = 0.055, below: str = "", on: bool = True, align: str = "middle", picture: str = "") -> DirectButton:
         """Draw a button with its upper left corner at (x, y). ``below`` is a smaller line under what it says."""
-        left = align == "left"
+        left, picture = align == "left", picture or PICTURES.get(what, "")
+        inner = -w / 2 + (min(h, 0.16) + 0.02 if picture else 0.04)  # where words on the left start
+        if picture and not left:  # long words make room for the picture, and get smaller if there is not enough
+            size = min(size, (w / 2 - 0.02 - inner) / width_of(what, 1.0))
+        middle = max(0.0, inner + width_of(what, size) / 2) if picture else 0.0
         half = (0.7 * size + 0.058) / 2  # of both lines together
         b = DirectButton(
             parent=self.root, pos=(x + w / 2, 0, y - h / 2), frameSize=(-w / 2, w / 2, -h / 2, h / 2), relief=DGG.FLAT, pressEffect=0,
             frameTexture=rounded(round(w, 3), round(h, 3), min(0.03, h / 3)), frameColor=(color, _mix(color, 0.0, 0.3), _mix(color, 1.0, 0.16), _mix(color, 0.12, 0.55)),
             text=what, text_scale=size, text_align=TextNode.ALeft if left else TextNode.ACenter,
-            text_pos=(-w / 2 + 0.04 if left else 0, half - 0.7 * size if below else -0.3 * size), text_fg=WHITE if on else DIM,
+            text_font=letters(heavy=True), text_pos=(inner if left else middle, half - 0.7 * size if below else -0.3 * size), text_fg=WHITE if on else DIM,
             command=then, state=DGG.NORMAL if on else DGG.DISABLED, rolloverSound=None, clickSound=None,
         )
         b.setTransparency(TransparencyAttrib.MAlpha)
@@ -136,7 +138,9 @@ class Sheet:
             small.setTextColor(1, 1, 1, 0.75 if on else 0.4)
             path = b.attachNewNode(small)
             path.setScale(0.036)
-            path.setPos(-w / 2 + 0.04 if left else 0, 0, -half)
+            path.setPos(inner if left else middle, 0, -half)
+        if picture:
+            Canvas(b).icon(picture, -w / 2 + min(h, 0.2) * 0.55 + 0.01, 0, min(0.5 * h, 0.1), WHITE if on else DIM)
         return self._keep(b)
 
     def entry(self, x: float, y: float, w: float, value: str = "", size: float = 0.05, letters: int = 64, then: Optional[Callable[[str], Any]] = None, focus: bool = False) -> DirectEntry:
@@ -150,9 +154,9 @@ class Sheet:
         e.setCursorPosition(len(value))
         return self._keep(e)
 
-    def switch(self, what: str, x: float, y: float, w: float, on: bool, then: Callable[[bool], Any], size: float = 0.045) -> DirectButton:
+    def switch(self, what: str, x: float, y: float, w: float, on: bool, then: Callable[[bool], Any], size: float = 0.045, picture: str = "") -> DirectButton:
         """Draw something that is on or off, on a line of its own from x to x + w."""
-        self.text(what, x, y, size)
+        self._name(what, picture, x, y, size)
         h, wide = 0.062, 0.12
         b = DirectButton(parent=self.root, pos=(x + w - wide / 2, 0, y), frameSize=(-wide / 2, wide / 2, -h / 2, h / 2), relief=DGG.FLAT, pressEffect=0,
                          frameTexture=rounded(wide, h, h / 2), frameColor=BLUE if on else GRAY, command=lambda: then(not on), rolloverSound=None, clickSound=None)
@@ -161,9 +165,9 @@ class Sheet:
         knob["state"] = DGG.DISABLED
         return self._keep(b)
 
-    def slider(self, what: str, x: float, y: float, w: float, value: float, low: float, high: float, shown: Callable[[float], str], then: Callable[[float, bool], Any], size: float = 0.045) -> DirectSlider:
+    def slider(self, what: str, x: float, y: float, w: float, value: float, low: float, high: float, shown: Callable[[float], str], then: Callable[[float, bool], Any], size: float = 0.045, picture: str = "") -> DirectSlider:
         """Draw a slider on a line of its own. ``then`` gets the value, and whether the player has let go."""
-        self.text(what, x, y, size)
+        self._name(what, picture, x, y, size)
         told = self.text(shown(value), x + w, y, size, WHITE, "right")
         wide = 0.48 * w
         s = DirectSlider(parent=self.root, pos=(x + 0.6 * w, 0, y), range=(low, high), value=value, pageSize=(high - low) / 10, frameSize=(-wide / 2, wide / 2, -0.03, 0.03),
@@ -185,9 +189,9 @@ class Sheet:
             part.bind(DGG.B1RELEASE, lambda _: then(last[0], True))
         return self._keep(s)
 
-    def choice(self, what: str, x: float, y: float, w: float, names: Sequence[str], now: int, then: Callable[[int], Any], size: float = 0.045) -> None:
+    def choice(self, what: str, x: float, y: float, w: float, names: Sequence[str], now: int, then: Callable[[int], Any], size: float = 0.045, picture: str = "") -> None:
         """Draw a few things to choose one of, on a line of its own."""
-        self.text(what, x, y, size)
+        self._name(what, picture, x, y, size)
         each = 0.66 * w / len(names)
         for i, name in enumerate(names):
             self.button(name, x + 0.34 * w + i * each, y + 0.034, each - 0.012, 0.068, BLUE if i == now else GRAY, lambda i=i: then(i), 0.036)

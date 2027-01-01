@@ -13,6 +13,7 @@ from panda3d.core import CardMaker, ClockObject, WindowProperties
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from game.ladder.visit import PORT as LADDER_PORT
+from render.icons import LONG
 from render.sounds import SoundBoard
 from server_browser_utils import KNOWN_SERVERS_FILE, gather_servers, load_known_servers, save_known_servers
 
@@ -21,9 +22,10 @@ from .look import BLUE, DARK, DIM, GRAY, GREEN, ORANGE, PINK, WHITE, Sheet, shar
 from .memory import Choices, recall, remember
 from .settings_page import draw_settings
 
-KEYS = (
-    ("W A S D", "move"), ("Space", "jump"), ("Shift", "walk, which nobody hears"), ("Mouse", "look, and left button to shoot"), ("Right button", "throw your gadget: hold to throw further"),
-    ("1  2  3", "blaster for the next round"), ("4  5  6", "blast, smoke or sensor"), ("Tab", "scores"), ("R", "ratings in the scores"), ("N  -  =", "mini map, and its zoom"), ("M", "sound"), ("Esc", "menu"),
+KEYS = (  # keys, or pictures of the mouse; pictures of what they are for; and words
+    ("W A S D", "", "move"), ("Space", "", "jump"), ("Shift", "", "walk, which nobody hears"), (":mouse", "", "look around"), (":mouse left", "", "shoot"),
+    (":mouse right", "blast", "throw: hold for farther"), ("1 2 3", "pulse,scatter,longshot", ""), ("4 5 6", "blast,smoke,sensor", ""), ("Tab", "bars", "scores"), ("H", "people", "commander's hints"),
+    ("N - +", "map", "mini map, and its zoom"), ("R", "star", "MMR in the scores"), ("M", "speaker", "sound"), ("Esc", "gear", "menu"),
 )
 AGAIN = 6.0  # seconds until it looks for servers again
 ROWS = 7  # servers in the list
@@ -240,10 +242,14 @@ class MenuApp(ShowBase):
             s.button(name, -1.5 + 0.51 * i, -0.16, 0.48, 0.15, GRAY, then)
         s.button("Quit", -1.5, -0.36, 0.48, 0.12, DARK, self.userExit, 0.045)
         s.plate(0.14, 0.84, 1.36, 1.56)
-        s.text("Keys", 0.2, 0.75, 0.06, WHITE)
-        for i, (key, what) in enumerate(KEYS):
-            s.text(key, 0.2, 0.63 - 0.112 * i, 0.042, WHITE)
-            s.text(what, 0.57, 0.63 - 0.112 * i, 0.042)
+        for i, (keys, pictures, what) in enumerate(KEYS):
+            x, y = 0.2, 0.755 - 0.1075 * i
+            for key in [keys] if keys[0] == ":" else keys.split():
+                x += (s.icon(key[1:], x, y, 0.078, WHITE) if key[0] == ":" else s.key(key, x, y, 0.075)) + 0.012
+            x = 0.58
+            for picture in filter(None, pictures.split(",")):
+                x += s.icon(picture, x, y, 0.1 if picture in LONG else 0.065, WHITE) + 0.03
+            s.text(what, x, y, 0.045)
 
     def _servers_page(self) -> None:
         s, chosen = self.sheet, self._target()
@@ -252,7 +258,7 @@ class MenuApp(ShowBase):
         if not servers:
             s.text("Looking for servers…" if self._servers is None else "None found on this network. Add one that you know the address of.", -1.49, 0.62, 0.05)
         for i, e in enumerate(servers[:ROWS]):
-            s.button(e["name"], -1.5, 0.68 - 0.165 * i, 2.1, 0.15, BLUE if e is chosen else GRAY, lambda e=e: self._choose(e), 0.055, f"{e['host']}:{e['port']}   {people_in(e)}", align="left")
+            s.button(e["name"], -1.5, 0.68 - 0.165 * i, 2.1, 0.15, BLUE if e is chosen else GRAY, lambda e=e: self._choose(e), 0.055, f"{e['host']}:{e['port']}   {people_in(e)}", align="left", picture="signal" if e["online"] else "cross")
         if len(servers) > ROWS:
             s.text(f"and {len(servers) - ROWS} more", -1.49, 0.68 - 0.165 * ROWS - 0.05, 0.045, DIM)
         x, w = 0.72, 0.78

@@ -61,7 +61,7 @@ def render_view(pos, hpr):
 
 
 out["connected"] = run_until(lambda: me() is not None)
-out["banner"] = app.match_banner.getText() if run_until(lambda: app.match_banner.getText()) else ""
+out["banner"] = " ".join(app.hud.banner.words) if run_until(lambda: app.hud.banner.words) else ""
 
 keyboard = app.win.getInputDevice(0)
 w_key = KeyboardButton.asciiKey("w")
@@ -122,14 +122,14 @@ out["tracers_from_muzzle"] = all(gap < 0.01 for _, gap in drawn)
 out["tracers_cleared"] = run_until(lambda: not app.tracers.shots, 3)
 
 keyboard.buttonDown(KeyboardButton.tab())
-run_until(lambda: app.scoreboard.nodes, 3)
-out["scoreboard"] = [n.getText() for n in app.scoreboard.nodes]
+run_until(lambda: app.scoreboard.words, 3)
+out["scoreboard"] = list(app.scoreboard.words)
 app.on_key("r", True)
 run_until(lambda: False, 0.2)
-out["scoreboard_switched"] = [n.getText() for n in app.scoreboard.nodes]
+out["scoreboard_switched"] = list(app.scoreboard.words)
 keyboard.buttonUp(KeyboardButton.tab())
-run_until(lambda: not app.scoreboard.nodes, 3)
-out["scoreboard_hides"] = not app.scoreboard.nodes
+run_until(lambda: not app.scoreboard.words, 3)
+out["scoreboard_hides"] = not app.scoreboard.words
 
 # The menu during a match: it takes the mouse and the keys, and what is set there counts at once.
 app.let_change(menu.memory.Choices(app.settings))
