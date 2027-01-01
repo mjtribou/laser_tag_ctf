@@ -3,6 +3,7 @@ from direct.gui.OnscreenText import OnscreenText
 from panda3d.core import TextNode
 from game.blasters import ABOUT, known
 from game.constants import TEAM_RED, TEAM_BLUE
+from game.ladder.rating import strength
 
 
 def rating_text(player):
@@ -87,9 +88,13 @@ class Scoreboard:
             )
             self.nodes.append(team_line)
             leader = (state.get("commanders") or {}).get(str(team))
-            if leader:
+            known_ratings = [p["rating"] for p in by_team.get(team, []) if p.get("rating") is not None] if rated else []
+            about = [f"Commander {leader}"] if leader else []
+            if known_ratings:
+                about.append(f"Team MMR {strength(known_ratings):.0f}")
+            if about:
                 self.nodes.append(OnscreenText(
-                    f"Commander {leader}", pos=(base_x + 0.6, y), align=TextNode.ALeft, fg=self.team_colors[team], scale=0.045,
+                    "   ".join(about), pos=(base_x + 0.6, y), align=TextNode.ALeft, fg=self.team_colors[team], scale=0.045,
                 ))
             y -= line
             for p in by_team.get(team, []):

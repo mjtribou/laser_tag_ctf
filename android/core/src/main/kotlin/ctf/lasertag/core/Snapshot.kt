@@ -1,5 +1,7 @@
 package ctf.lasertag.core
 
+import kotlin.math.roundToInt
+
 // What the server says about the game, 30 times a second. Fields this app does not know are
 // ignored, and missing ones get a default, so that the server can move ahead of the app.
 
@@ -29,6 +31,9 @@ data class Rating(val value: Int, val guess: Boolean = false) {
 
     companion object {
         fun parse(m: Map<String, Any?>): Rating? = m.intOrNull("rating")?.let { Rating(it, m.bool("guess")) }
+
+        /** How strong a team is: the average of those whose rating is known, or null if none is. */
+        fun of(team: List<PlayerState>): Int? = team.mapNotNull { it.rating?.value }.ifEmpty { null }?.average()?.roundToInt()
     }
 }
 

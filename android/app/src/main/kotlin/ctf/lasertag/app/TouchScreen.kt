@@ -25,6 +25,7 @@ import ctf.lasertag.core.HintLine
 import ctf.lasertag.core.HudState
 import ctf.lasertag.core.PlayerState
 import ctf.lasertag.core.RED
+import ctf.lasertag.core.Rating
 import ctf.lasertag.core.Status
 import ctf.lasertag.core.WatchControls
 import ctf.lasertag.core.WatchHud
@@ -712,7 +713,13 @@ class TouchScreen(context: Context, private val settings: Settings, private val 
             write(c, if (t == RED) "RED  ${hud.score[RED]}" else "BLUE  ${hud.score[BLUE]}", x, y0 + line, 15f, color(t), Paint.Align.LEFT)
             for ((name, at) in columns) write(c, name, x + w * at, y0 + line, 10f, Color.LTGRAY, heavy = false)
             // Below the score, who leads them.
-            hud.commanders[t]?.let { write(c, "Commander $it", x, y0 + line * 2, 13f, Color.WHITE, Paint.Align.LEFT) }
+            val leader = hud.commanders[t]?.let { "Commander $it" }
+            leader?.let { write(c, it, x, y0 + line * 2, 13f, Color.WHITE, Paint.Align.LEFT) }
+            if (rated) Rating.of(team)?.let {
+                text.textSize = dp(13f); text.typeface = bold
+                val after = if (leader == null) 0f else text.measureText(leader) + dp(12f)
+                write(c, "Team MMR $it", x + after, y0 + line * 2, 13f, Color.LTGRAY, Paint.Align.LEFT)
+            }
             for ((i, p) in team.withIndex()) {
                 val y = y0 + line * (i + 3)
                 if (p.pid == me) {

@@ -75,6 +75,13 @@ class LadderTest {
         assertEquals("4798d716cce10175727e0c022f61eb4f3919573baf5f15ea740de2039036fc95", heard.take()["answer"])
     }
 
+    @Test fun aTeamIsAsStrongAsItsPlayersOnAverage() {
+        fun team(vararg ratings: String) = Snapshot.parse(Json.parseObject("""{"players": [${ratings.joinToString { "{\"pid\": 1$it}" }}]}""")).players
+        assertEquals(1101, Rating.of(team(""", "rating": 1000""", """, "rating": 1201, "guess": true""", "")))  // one is not known
+        assertNull(Rating.of(team("", "")))
+        assertNull(Rating.of(emptyList()))
+    }
+
     @Test fun saysWhatIsWrong() {
         talk("""{"type": "question", "question": "q", "known": true}""", """{"type": "sorry", "why": "account"}""") { _, next, _ ->
             assertEquals("This code does not fit the account", (next(LobbyState.Lost::class.java) as LobbyState.Lost).why)
