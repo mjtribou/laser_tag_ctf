@@ -25,6 +25,7 @@ GRAY, DARK, NIGHT = rgb(58, 56, 96), rgb(40, 39, 66), rgb(15, 16, 31)
 WHITE, PALE, DIM, GOLD, PINK = rgb(255, 255, 255), rgb(206, 206, 222), rgb(150, 150, 176), rgb(255, 205, 80), rgb(255, 140, 130)
 WIDE = 1.6  # from the middle to the side of a sheet
 PICTURES = {  # that buttons get by themselves, for what they say
+    "Your robot": "robot", "Surprise me": "star",
     "Play": "play", "Play here": "play", "Play together": "people", "Ladder": "trophy", "Watch": "eye", "Servers": "servers", "Settings": "gear", "Quit": "door", "Back": "back",
     "Add a server": "plus", "Add": "plus", "Remove it from the list": "cross", "Back to the match": "play", "Leave the match": "door", "Back to the menu": "back", "Try again": "again",
     "Play with friends": "people", "Join friends": "join", "Leave the group": "door", "Account": "person", "Another name": "pen", "Show the code of this account": "eye",
@@ -153,6 +154,13 @@ class Sheet:
         e.guiItem.getCursorDef().setColor(*WHITE)
         e.setCursorPosition(len(value))
         return self._keep(e)
+
+    def spot(self, image: Texture, x: float, y: float, size: float, then: Callable[[], Any]) -> DirectButton:
+        """Draw a round picture to press, with its middle at (x, y)."""
+        b = DirectButton(parent=self.root, pos=(x, 0, y), frameSize=(-size / 2, size / 2, -size / 2, size / 2), relief=DGG.FLAT, pressEffect=0, frameTexture=image, frameColor=WHITE,
+                         command=then, rolloverSound=None, clickSound=None)
+        b.setTransparency(TransparencyAttrib.MAlpha)
+        return self._keep(b)
 
     def switch(self, what: str, x: float, y: float, w: float, on: bool, then: Callable[[bool], Any], size: float = 0.045, picture: str = "") -> DirectButton:
         """Draw something that is on or off, on a line of its own from x to x + w."""

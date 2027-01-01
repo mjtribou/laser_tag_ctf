@@ -48,6 +48,9 @@ If you leave the app for more than a few seconds it leaves the match, and joins 
 
 **Share log** in the menu passes on the app's notes about its connection and its pictures, for example to find out why you were pulled back. They do not say where the server is.
 
+## Your robot
+**Your robot** in the menu has hats, patterns and colours to choose, with the robot beside them. Tap the robot to see it in the other team. Everyone sees your choice from the next match on.
+
 ## Sound
 You hear where things happen, and headphones make that a lot clearer: with them each ear hears a sound as it would round a head. What is behind you is duller, and what is behind a wall much duller and quieter. The app finds out whether you wear any. If it guesses wrong, set **Made for** in the settings. Running gives you away from about 30 m, and walking hardly at all.
 

@@ -145,13 +145,28 @@ uniform vec3 uTeam;
 uniform float uShine;  // of what glows
 uniform float uFlash;
 uniform float uAlpha;
+// What the player has colours of their own for: up to two areas.
+uniform vec4 uArea[2];  // how much counts of each of the marks in the texture, and of everything in the team's colour
+uniform sampler2D uPalettes;  // a row for each palette
+uniform vec2 uRow;      // which one each area has
+uniform vec2 uLift;
+uniform float uTurns;   // how often its colours go round along a side of the texture
 in vec2 vTexture;
 in vec3 vNormal;
 in vec4 vTangent;
 void main() {
     vec4 base = texture(uBase, vTexture);
     vec4 detail = texture(uDetail, vTexture);
+    vec4 lit = texture(uGlow, vTexture);  // how much it glows, and the marks
+    vec4 marks = vec4(lit.gba, base.a * (1.0 - lit.r));
+    float first = dot(marks, uArea[0]); float second = dot(marks, uArea[1]);
+    float along = (vTexture.x + vTexture.y) * uTurns;
+    vec3 firstOwn = texture(uPalettes, vec2(along, uRow.x)).rgb;
+    vec3 secondOwn = texture(uPalettes, vec2(along, uRow.y)).rgb;
+    float plain = dot(base.rgb, vec3(1.0 / 3.0));
     vec3 paint = base.rgb * (1.0 - base.a + base.a * uTeam);
+    paint = mix(paint, plain * uLift.x * firstOwn, first);
+    paint = mix(paint, plain * uLift.y * secondOwn, second);
     vec2 bump = detail.xy * 2.0 - 1.0;
     vec3 n = normalize(vNormal);
     if (dot(vTangent.xyz, vTangent.xyz) > 1e-6) {
@@ -159,7 +174,7 @@ void main() {
         n = normalize(t * bump.x + cross(n, t) * vTangent.w * bump.y + n * sqrt(max(0.05, 1.0 - dot(bump, bump))));
     }
     if (dot(n, uEye - vPlace) < 0.0) n = reflect(n, normalize(uEye - vPlace));  // both sides are drawn
-    vec3 glow = pow(texture(uGlow, vTexture).r, 2.2) * pow(uTeam, vec3(1.7)) * uShine + uFlash * paint;
+    vec3 glow = pow(lit.r, 2.2) * mix(pow(uTeam, vec3(1.7)), pow(secondOwn, vec3(1.7)), second) * uShine + uFlash * paint;
     color = vec4(shade(paint, detail.a, detail.b, n, glow), uAlpha);
 }
 """

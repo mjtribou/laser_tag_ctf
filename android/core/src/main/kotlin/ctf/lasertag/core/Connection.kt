@@ -67,6 +67,8 @@ class Visit(
     val code: String = "",
     /** For a match on the ladder, which nobody else can join, and after which there is no other. */
     val ticket: String = "",
+    /** How your robot looks. */
+    val outfit: Outfit = Outfit(),
 )
 
 /** One stay on a server, from joining to leaving. */
@@ -146,7 +148,7 @@ class Session private constructor(
         fun join(host: String, port: Int, arena: Arena, visit: Visit): Session {
             val socket = connect(host, port)
             try {
-                val hello = mapOf("type" to "hello", "name" to visit.name, "team_preference" to "auto", "hat" to null, "spectator" to visit.watch, "packed" to true) +
+                val hello = mapOf("type" to "hello", "name" to visit.name, "team_preference" to "auto", "hat" to visit.outfit.said, "spectator" to visit.watch, "packed" to true) +
                     (if (visit.code.isEmpty()) emptyMap() else mapOf("code" to visit.code)) + (if (visit.ticket.isEmpty()) emptyMap() else mapOf("ticket" to visit.ticket))
                 socket.getOutputStream().write((Json.write(hello) + "\n").toByteArray())
                 val reader = PackedLines(socket.getInputStream())

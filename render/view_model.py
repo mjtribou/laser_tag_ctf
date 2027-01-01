@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 import random
-from typing import Optional, Sequence, Tuple
+from typing import Any, Optional, Sequence, Tuple
 
 from panda3d.core import DepthOffsetAttrib, NodePath, Point3, PointLight, Vec3
 
@@ -57,6 +57,7 @@ class BlasterView:
         self._arm.setLight(self._light)  # always on, but dark until a shot, and only for the arm
         self._light_left = 0.0
         self._color: Optional[Tuple[float, ...]] = None
+        self._look: Any = None
         self._kick = self._flash_left = 0.0
         self._carried = Vec3(0)  # the velocity the arm has caught up with
         self._shift = Vec3(0)  # right, forward, up
@@ -65,15 +66,15 @@ class BlasterView:
         self.hide()
 
     # ---------- What happens to it ----------
-    def paint(self, color: Sequence[float], blaster: str = USUAL) -> None:
-        """Take a team's colours, and show a blaster."""
+    def paint(self, color: Sequence[float], blaster: str = USUAL, look: Any = None) -> None:
+        """Take a team's colours, and the player's own for small areas, and show a blaster."""
         color = tuple(color)[:3]
-        if (color, blaster) == (self._color, self._blaster):
+        if (color, blaster, look) == (self._color, self._blaster, self._look):
             return
-        self._color, self._blaster = color, blaster
-        self._skin.apply(self._arm, color)  # before the blaster, which has paint of its own
+        self._color, self._blaster, self._look = color, blaster, look
+        self._skin.apply(self._arm, color, look)  # before the blaster, which has paint of its own
         if self._models is not None:
-            self._muzzle = self._models.fit(self._tip, blaster, color)
+            self._muzzle = self._models.fit(self._tip, blaster, color, look)
         if self._flash is not None:
             self._flash.removeNode()
         self._flash = make_star("muzzle_flash", self.root, vivid(color))

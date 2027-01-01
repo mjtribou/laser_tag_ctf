@@ -35,7 +35,7 @@ python server.py --config configs/defaults.json
 ```bash
 python client.py
 ```
-opens the menu: play or watch on a server, play on the [ladder](#ladder), add servers, and settings for the mouse, the view, sound and the screen. `Esc` opens it during a match.
+opens the menu: play or watch on a server, play on the [ladder](#ladder), add servers, [dress your robot](#how-your-robot-looks), and settings for the mouse, the view, sound and the screen. `Esc` opens it during a match.
 To join a specific host at once:
 ```bash
 python client.py --host 192.168.1.50 --port 50007 --name "Player"
@@ -149,12 +149,15 @@ The tiles are drawn by `tools/make_block_textures.py`. Edit it and run `python t
 ### Robot paint
 `tools/make_robot_textures.py` paints the robots. Edit it and run `python tools/make_robot_textures.py` to rebuild `models/robot_textured.glb` and the `robot_*.jpg` images. The shapes come from `models/robot.glb`, so run it again if you change that model. Armour and lights take the `team_red` and `team_blue` colours from `configs/defaults.json`.
 
-### Hats
-Every player gets a hat in their team's colours: `ballcap`, `top_hat`, `headband`, `helmet` or `crown`, in a `classic`, `stripes`, `camo` or `circuit` skin. By default the hat is picked from the player's name. To choose one:
-- for yourself: `profile.headgear` in `configs/client_settings.json`. Everyone in the game sees it
-- for any player by name, on your own computer only: `cosmetics.headgear.assignments` in `configs/defaults.json`, such as `{"Ann": {"type": "crown", "skin": "camo"}}`
+### How your robot looks
+**Your robot** in the menu, and in the Android app, is where you choose your hat, its pattern, and colours for the stripes, for the wheels and joints, and for your blaster, which also has patterns of its own. Besides plain colours there are mixes, such as a rainbow, a sunset or a bumblebee's. Everyone sees your choice from your next match on. The armour and all lights but those on the joints keep the team's colour, so that nobody shoots at a friend by mistake. None of the plain colours is close to a team's.
 
-Both take a `type` and a `skin`, and `any` leaves the choice to the game. Shapes and skins are made by `tools/make_hat_textures.py`; run it again after editing (it takes about 20 seconds).
+The choices are in `game/hats.py`, and the app has the same ones in `Hats.kt`; a test compares them. The server passes on only what it knows. Which areas they paint is in `robot_own.png` and `blasters_own.png`, which the two tools for robots and blasters make.
+
+### Hats
+Every player gets a hat in their team's colours: `ballcap`, `top_hat`, `headband`, `helmet` or `crown`, in a `classic`, `stripes`, `camo` or `circuit` skin. Until you choose one, it is picked from your name. On your own computer only, you can also give one to any player by name: `cosmetics.headgear.assignments` in `configs/defaults.json`, such as `{"Ann": {"type": "crown", "skin": "camo"}}`. It takes a `type` and a `skin`, and `any` leaves the choice to the game. `profile.headgear` in `configs/client_settings.json` still counts if you have chosen nothing in the menu.
+
+Shapes and skins are made by `tools/make_hat_textures.py`; run it again after editing (it takes about 20 seconds).
 
 The flag comes from `tools/make_flag.py`, and `render/flag.py` makes it wave. The grenade's shape and paint come from `tools/make_grenade.py`. `render/grenades.py` gives it its light.
 

@@ -79,6 +79,7 @@ def test_a_walk_through_the_menu_and_a_match_on_the_ladder(tmp_path):
     result = [line for line in walk.stdout.splitlines() if line.startswith("RESULT ")]
     assert result, walk.stdout[-3000:]
     seen = json.loads(result[0][len("RESULT "):])
+    assert seen.pop("look_kept") == {"type": "crown", "blaster_skin": "lightning", "blaster": "white", "wheels": "bee"}
     assert seen.pop("settings_kept") == {"controls.invert_y": True, "audio.muted": True}
     assert seen.pop("wanted") == {"host": "127.0.0.1", "port": server, "spectator": False}
     assert len(seen.pop("code_kept")) == 19

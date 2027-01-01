@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from panda3d.core import GeomVertexReader, NodePath
 
-from game.hats import HATS, SKINS, choose_hat, clean_choice
+from game.hats import BLASTER_SKINS, HATS, PALETTES, SKINS, SOLID, blaster_areas, choose_hat, clean_choice, robot_areas
 from render.hats import HatRack
 
 RED, BLUE = (0.85, 0.2, 0.1, 1), (0.15, 0.45, 0.95, 1)
@@ -93,3 +93,23 @@ def test_configured_hats_are_valid():
     for spec in [headgear["default"], profile, *headgear["assignments"].values()]:
         assert set(spec) == {"type", "skin"}
         assert spec["type"] in (*HATS, "any") and spec["skin"] in (*SKINS, "any")
+
+
+def test_a_look_keeps_only_what_is_known():
+    look = {"stripes": "bee", "wheels": "red", "blaster": ["pink"], "blaster_skin": "camo", "junk": {}}
+    assert clean_choice(look) == {"stripes": "bee", "blaster_skin": "camo"}
+    for odd in (None, 3, [], "bee", {"stripes": {}}, {"wheels": 1}):
+        assert clean_choice(odd) is None and robot_areas(odd) == blaster_areas(odd) == ()
+
+
+def test_every_palette_has_six_colours():
+    for bands, six in PALETTES.values():
+        assert len(six) == 6 and isinstance(bands, bool)
+        assert all(len(c) == 3 and 0.0 <= min(c) and max(c) <= 1.0 for c in six)
+
+
+def test_which_areas_a_look_paints():
+    assert robot_areas({"wheels": "pink", "stripes": "bee"}) == ((0, "bee"), (1, "pink"))
+    assert blaster_areas({"blaster": "pink"}) == ((SOLID, "pink"),)
+    assert blaster_areas({"blaster_skin": "stripes"}) == ((0, "white"),)
+    assert [blaster_areas({"blaster": "bee", "blaster_skin": s})[0][0] for s in BLASTER_SKINS] == [SOLID, 0, 1, 2]

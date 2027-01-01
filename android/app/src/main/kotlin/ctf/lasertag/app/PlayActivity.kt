@@ -102,7 +102,7 @@ class PlayActivity : Activity() {
         if (client == null) {
             val ticket = intent.getStringExtra(TICKET).orEmpty()
             val (host, port) = if (ticket.isEmpty()) settings.host to settings.port else settings.ladder.first to intent.getIntExtra(PORT, 0)
-            val visit = Visit(settings.name, watch != null, renderer.usualRules, notes::add, if (ticket.isEmpty()) settings.code else "", ticket)
+            val visit = Visit(settings.name, watch != null, renderer.usualRules, notes::add, if (ticket.isEmpty()) settings.code else "", ticket, settings.outfit)
             client = GameClient(host, port, visit, renderer::loadArena).also {
                 it.onOver = { runOnUiThread { finish() } }
                 renderer.client = it
@@ -278,7 +278,7 @@ class PlayActivity : Activity() {
 }
 
 /** Asks for smooth edges if possible, and always for a fine depth buffer. */
-private class ChooseConfig(private val samples: Int) : GLSurfaceView.EGLConfigChooser {
+class ChooseConfig(private val samples: Int) : GLSurfaceView.EGLConfigChooser {
     override fun chooseConfig(egl: EGL10, display: EGLDisplay): EGLConfig {
         for (depth in listOf(24, 16)) for (n in listOf(samples, 0).distinct()) {
             val want = intArrayOf(

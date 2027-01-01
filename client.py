@@ -640,7 +640,7 @@ class GameApp(ShowBase):
 
         self.cfg = cfg
         self.client = NetworkClient(
-            cfg, name=name, team_pref=team_pref, spectator=self.spectator, hat=self.settings.get("profile", {}).get("headgear"),
+            cfg, name=name, team_pref=team_pref, spectator=self.spectator, hat=from_state("look", None) or self.settings.get("profile", {}).get("headgear"),
             code=str(self.settings.get("network", {}).get("join_code") or ""), ticket=ticket,
         )
         self.choices: Optional[Choices] = None  # what the player has set, if it can be changed from here
@@ -2472,7 +2472,7 @@ class GameApp(ShowBase):
                             model.setZ(-0.5 * ph)
                         # Apply team tint to specific materials on the copied model
                         try:
-                            self.robot_skin.apply(model, self._get_flag_color(team))
+                            self.robot_skin.apply(model, self._get_flag_color(team), (p1 or p0).get("hat"))
                         except Exception as e:
                             print(f"[players] tinting materials failed: {e}")
                         # Cache references to articulated parts by name for later animation
@@ -2528,7 +2528,7 @@ class GameApp(ShowBase):
 
             has = known((p1 or p0).get("blaster"))
             if parts and parts.get("blaster") is not None and parts.get("has") != has and self.blaster_models is not None:
-                parts["has"], parts["muzzle"] = has, self.blaster_models.fit(parts["blaster"], has, self._get_flag_color((p1 or p0)["team"]))
+                parts["has"], parts["muzzle"] = has, self.blaster_models.fit(parts["blaster"], has, self._get_flag_color((p1 or p0)["team"]), (p1 or p0).get("hat"))
 
             alive_state = bool(((p1 or p0) or {}).get("alive", True))
             if not alive_state:
@@ -2612,7 +2612,7 @@ class GameApp(ShowBase):
                 if self.blaster_view is not None:
                     if (me1 or me0).get("alive", True):
                         team = self.local_team if self.local_team is not None else self.client.team
-                        self.blaster_view.paint(self._get_flag_color(team), self.blaster)
+                        self.blaster_view.paint(self._get_flag_color(team), self.blaster, self.client.hat)
                         self.blaster_view.update(
                             dt, self.yaw, self.pitch, self.predictor.velocity() if self.predictor is not None else (0.0, 0.0, 0.0)
                         )

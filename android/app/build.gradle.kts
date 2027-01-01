@@ -27,7 +27,7 @@ abstract class CopyGameFiles : DefaultTask() {
                 include("configs/maps/*.json", "configs/themes.json", "configs/defaults.json", "configs/noises.json")
                 include("sounds/*")
                 include("models/robot_textured.glb", "models/hats.glb", "models/flag.glb", "models/grenade.glb", "models/blasters.glb")
-                include("models/textures/*.jpg")
+                include("models/textures/*.jpg", "models/textures/*.png")
             }
             into(output)
         }
@@ -47,8 +47,8 @@ android {
         applicationId = "ctf.lasertag.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "2.11"
+        versionCode = 23
+        versionName = "2.12"
         buildConfigField("String", "SERVER", "\"${address("laserTag.server")}\"")
         buildConfigField("String", "CODE", "\"${address("laserTag.code")}\"")
         buildConfigField("String", "FORMER_SERVER", "\"${address("laserTag.formerServer")}\"")

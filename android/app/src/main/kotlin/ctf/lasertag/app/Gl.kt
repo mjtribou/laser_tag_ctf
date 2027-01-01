@@ -49,9 +49,11 @@ class Program(vertex: String, fragment: String) {
     private fun at(name: String) = places.getOrPut(name) { glGetUniformLocation(id, name) }
     fun set(name: String, value: Int) = glUniform1i(at(name), value)
     fun set(name: String, value: Float) = glUniform1f(at(name), value)
+    fun set(name: String, x: Float, y: Float) = glUniform2f(at(name), x, y)
     fun set(name: String, x: Float, y: Float, z: Float) = glUniform3f(at(name), x, y, z)
     fun set(name: String, x: Float, y: Float, z: Float, w: Float) = glUniform4f(at(name), x, y, z, w)
     fun vectors(name: String, value: FloatArray) = glUniform3fv(at(name), value.size / 3, value, 0)
+    fun vectors4(name: String, value: FloatArray) = glUniform4fv(at(name), value.size / 4, value, 0)
     fun matrix(name: String, value: FloatArray) =
         if (value.size == 9) glUniformMatrix3fv(at(name), 1, false, value, 0) else glUniformMatrix4fv(at(name), 1, false, value, 0)
 }

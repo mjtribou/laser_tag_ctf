@@ -11,6 +11,7 @@ Reads models/robot.glb (geometry only) and writes:
     models/textures/robot_normal.jpg   panel lines, bolts and treads
     models/textures/robot_rough.jpg    green = roughness, blue = metalness
     models/textures/robot_glow.jpg     areas that light up in the team colour
+    models/textures/robot_own.png      what players colour themselves: red = stripes and marks, green = wheels and joints
 
 Every part is wrapped around its own axis: a "side" chart (angle across, height
 up) plus flat "cap" charts for its ends. Painting happens in metres of the
@@ -60,6 +61,8 @@ class Paint:
         self.rough = np.full(shape, 0.5)
         self.metal = np.zeros(shape)
         self.glow = np.zeros(shape)
+        self.stripes, self.joints = np.zeros(shape), np.zeros(shape)
+        self.own = None  # other areas that players can give colours to, if not those two
         self.soft = 1.5 * abs(float(y[1, 0] - y[0, 0]))
 
     # masks
@@ -89,6 +92,8 @@ class Paint:
         self.team = self.team * (1 - mask)
         self.metal = self.metal * (1 - mask) + metal * mask
         self.glow = self.glow * (1 - mask)
+        self.joints = self.joints * (1 - mask)
+        self.stripes = np.maximum(self.stripes, mask) if rgb is WHITE else self.stripes * (1 - mask)
         if rough is not None:
             self.rough = self.rough * (1 - mask) + rough * mask
 
@@ -96,6 +101,10 @@ class Paint:
         """Team-coloured paint."""
         self.fill(mask, (shade, shade, shade), rough=0.38)
         self.team = np.maximum(self.team, mask)
+
+    def joint(self, mask):
+        """Say what belongs to the wheels and joints, of what has the team's colour so far."""
+        self.joints = np.maximum(self.joints, mask * self.team)
 
     def raise_(self, mask, amount):
         self.height += mask * amount
@@ -134,6 +143,8 @@ class Paint:
         m = smooth(0.70, 0.78, noise) * amount
         self.color = self.color * (1 - m[..., None]) + np.asarray(STEEL) * m[..., None]
         self.team *= 1 - m
+        self.stripes *= 1 - m
+        self.joints *= 1 - m
         self.rough += 0.2 * m
 
 
@@ -277,6 +288,7 @@ def wheel_cap(p: Paint):
     p.light(p.ring(0.465, 0.485))
     p.armour(p.ring(-1, 0.15))
     p.raise_(p.ring(-1, 0.15), 3.0)
+    p.joint(np.ones_like(p.x))
     for k in range(5):
         a = k * 2 * math.pi / 5
         p.bolt(0.10 * math.cos(a), 0.10 * math.sin(a), 0.016)
@@ -301,6 +313,7 @@ def shoulder_cap(p: Paint):
     p.fill(p.ring(-1, 0.13), STEEL, rough=0.35, metal=0.3)
     p.raise_(p.ring(-1, 0.13), 3.0)
     p.light(p.ring(0.055, 0.085))
+    p.joint(p.ring(-1, 0.19))
     for k in range(6):
         a = k * math.pi / 3
         p.bolt(0.158 * math.cos(a), 0.158 * math.sin(a), 0.012)
@@ -319,6 +332,7 @@ def arm_side(p: Paint):
     p.height += 3 * rings
     p.color *= (1 - 0.5 * p.band(0.70, 0.90) + 0.6 * rings)[..., None]
     p.light(p.band(0.655, 0.685) + p.band(0.925, 0.955))
+    p.joint(np.ones_like(p.x))
 
 
 def arm_cap(p: Paint):
@@ -346,6 +360,7 @@ def visor_side(p: Paint):
 def rod(p: Paint):
     p.fill(np.ones_like(p.x), STEEL, rough=0.35, metal=0.4)
     p.light(p.y * 0 + smooth(0.72, 0.74, p.y))  # the ball on top
+    p.joint(np.ones_like(p.x))
 
 
 class Chart(NamedTuple):
@@ -407,6 +422,7 @@ def paint_atlas(charts: Dict[str, Chart], size: int = SIZE) -> Dict[str, Image.I
         "normal": np.zeros((size, size, 3)) + (0.5, 0.5, 1.0),
         "rough": np.zeros((size, size, 3)) + (1.0, 0.6, 0.0),
         "glow": np.zeros((size, size)),
+        "own": np.zeros((size, size, 3)),
     }
     for index, chart in enumerate(charts.values()):
         px, py, w, h = chart.rect
@@ -431,6 +447,7 @@ def paint_atlas(charts: Dict[str, Chart], size: int = SIZE) -> Dict[str, Image.I
         sheets["normal"][area] = normal * 0.5 + 0.5
         sheets["rough"][area] = np.dstack([np.ones((h, w)), np.clip(paint.rough, 0.05, 1), paint.metal])
         sheets["glow"][area] = paint.glow
+        sheets["own"][area] = np.dstack(paint.own or [paint.stripes, paint.joints, np.zeros((h, w))])
     return {
         name: Image.fromarray((np.clip(data, 0, 1) * 255 + 0.5).astype(np.uint8)) for name, data in sheets.items()
     }
@@ -584,16 +601,23 @@ def build_model() -> bytes:
     return pack_glb("tools/make_robot_textures.py", "Robot", scene, meshes)
 
 
-def save_sheets(prefix: str, charts: Dict[str, Chart], size: int = SIZE) -> None:
+def save_sheets(prefix: str, charts: Dict[str, Chart], size: int = SIZE, own: bool = False) -> None:
+    """Write the images. ``own`` is for what players can give colours of their own."""
     OUT.mkdir(parents=True, exist_ok=True)
     for name, sheet in paint_atlas(charts, size).items():
-        path = OUT / f"{prefix}_{name}.jpg"
-        sheet.save(path, quality=92, subsampling=0)
+        if name == "own":
+            if not own:
+                continue
+            path = OUT / f"{prefix}_{name}.png"  # the colours of a jpg would run into each other
+            sheet.save(path, optimize=True)
+        else:
+            path = OUT / f"{prefix}_{name}.jpg"
+            sheet.save(path, quality=92, subsampling=0)
         print(f"{path.relative_to(ROOT)}: {path.stat().st_size // 1024} KB")
 
 
 def main() -> None:
-    save_sheets("robot", CHARTS)
+    save_sheets("robot", CHARTS, own=True)
     TARGET.write_bytes(build_model())
     print(f"{TARGET.relative_to(ROOT)}: {TARGET.stat().st_size // 1024} KB")
 

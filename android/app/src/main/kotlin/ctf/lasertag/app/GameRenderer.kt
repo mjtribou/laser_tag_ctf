@@ -68,7 +68,9 @@ class GameRenderer(
     private val banners = HashMap<Int, Banner>()
     private lateinit var lights: GlowShapes
     private lateinit var marks: Marks
+    private val outfit = settings.outfit  // of your own arm
     private var emptyArray = 0
+    private var palettes = 0
     private var robotMiddle = 0.0
     private var pictures: PictureLoader? = null
     private val textures = HashMap<String, Int>()
@@ -91,6 +93,7 @@ class GameRenderer(
         lights = GlowShapes()
         marks = Marks()
         emptyArray = newVertexArray()
+        palettes = paletteTexture()
         textures.clear(); signs.clear()
         sceneShapes = null
         pictures?.stop()
@@ -378,16 +381,18 @@ class GameRenderer(
         glDisable(GL_POLYGON_OFFSET_FILL)
     }
 
-    private fun wear(skin: Skin, team: FloatArray) {
-        for ((unit, texture) in listOf(skin.base, skin.detail, skin.glow).withIndex()) bind(unit, GL_TEXTURE_2D, texture)
-        modelProgram.vectors("uTeam", team)
+    private fun wear(skin: Skin, team: FloatArray, outfit: Outfit? = null, blaster: Boolean = false) = when {
+        outfit == null -> skin.wear(modelProgram, team)
+        blaster -> skin.wearBlaster(modelProgram, team, outfit)
+        else -> skin.wearRobot(modelProgram, team, outfit)
     }
 
     private fun skin(name: String) = Skin(textures["$name.base"]!!, textures["$name.detail"]!!, textures["$name.glow"]!!)
 
     private fun drawModels(scene: SceneShapes, g: Match, camera: FloatArray, eye: Vec, dt: Double) {
         light(modelProgram, scene, camera, eye)
-        modelProgram.set("uBase", 0); modelProgram.set("uDetail", 1); modelProgram.set("uGlow", 2)
+        modelProgram.set("uBase", 0); modelProgram.set("uDetail", 1); modelProgram.set("uGlow", 2); modelProgram.set("uPalettes", 4)
+        bind(4, GL_TEXTURE_2D, palettes)
         modelProgram.set("uAlpha", 1f)
         modelProgram.set("uShine", 1f)
         modelProgram.set("uFlash", 0f)
@@ -396,12 +401,12 @@ class GameRenderer(
         val seen = g.players.filter { it.state.pid in robots && frustum.sees(it.at - body, it.at + body) }
         val robotSkin = skin("robot"); val hatSkin = skin("hats")
         for (p in seen) {
-            wear(robotSkin, color(p.state.team))
+            wear(robotSkin, color(p.state.team), p.state.outfit)
             robot.draw(modelProgram, robots[p.state.pid]!!, wires = !p.state.alive)
         }
         val hatPlace = robot.model.find("Hat")
         for (p in seen) {
-            val hat = hats.model.find(Hats.choose(p.state.name, p.state.hat, p.state.hatSkin))
+            val hat = hats.model.find(Hats.choose(p.state.name, p.state.outfit.hat, p.state.outfit.skin))
             if (hat < 0) continue
             wear(hatSkin, color(p.state.team))
             hats.draw(modelProgram, hat, Mat4.times(robots[p.state.pid]!![hatPlace], hats.model.nodes[hat].local), wires = !p.state.alive)
@@ -412,7 +417,7 @@ class GameRenderer(
             if (shape >= 0) blasters.draw(modelProgram, shape, Mat4.times(place, blasters.model.nodes[shape].local), wires)
         }
         for (p in seen) {
-            wear(blasterSkin, color(p.state.team))
+            wear(blasterSkin, color(p.state.team), p.state.outfit, blaster = true)
             hold(p.state.blaster, robots[p.state.pid]!![tip], wires = !p.state.alive)
         }
         val grenadeSkin = skin("grenade")
@@ -423,13 +428,13 @@ class GameRenderer(
         }
         modelProgram.set("uShine", 1f)
         val inside = g.players.firstOrNull { it.state.pid == g.inside }?.state
-        val holder = if (g is Game && g.alive) g.team to g.blaster else inside?.let { it.team to it.blaster }
+        val holder = if (g is Game && g.alive) Triple(g.team, g.blaster, outfit) else inside?.let { Triple(it.team, it.blaster, it.outfit) }
         if (holder != null) {
-            wear(robotSkin, color(holder.first))
+            wear(robotSkin, color(holder.first), holder.third)
             modelProgram.set("uFlash", 1.5f * arm.glare)
             glDepthRangef(0f, 0.05f)  // so that walls never cut into it
             for (n in arm.nodes) robot.draw(modelProgram, n, arm.places[n])
-            wear(blasterSkin, color(holder.first))
+            wear(blasterSkin, color(holder.first), holder.third, blaster = true)
             hold(holder.second, arm.tip)
             glDepthRangef(0f, 1f)
             modelProgram.set("uFlash", 0f)

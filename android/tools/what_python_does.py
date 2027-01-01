@@ -19,7 +19,7 @@ os.chdir(ROOT)
 from game.arena_features import ArenaFeatures
 from game.blasters import BLASTERS, rules_for
 from game.floor_plan import floor_plan, starts_of
-from game.hats import choose_hat
+from game.hats import PALETTES, choose_hat
 from game.map_gen import load_from_file
 from game.noise import heard, kinds, landing, rolling, wall_between
 from game.noise_finder import NoiseFinder, OwnNoises
@@ -208,6 +208,7 @@ save("arenas", arenas)
 save("runs", {"every": EVERY, "gameplay": GAMEPLAY, "runs": runs})
 save("shots", shots)
 names = ["Player", "BotR1", "BotB5", "Zoë", "某人", "🤖", ""] + [f"n{i}" for i in range(40)]
+save("colours", PALETTES)
 save("hats", {name: "-".join(choose_hat(name, {})) for name in names})
 moving = ((0.0, True, 0.0), (3.5, True, 1.0), (7.0, True, 0.4), (1.0, False, 0.0), (12.0, True, 0.0))
 save("spread", [[blaster, *how, spread_degrees(rules_for(GAMEPLAY, blaster), *how)] for how in moving for blaster in BLASTERS])

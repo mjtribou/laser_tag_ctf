@@ -20,6 +20,7 @@ from server_browser_utils import KNOWN_SERVERS_FILE, gather_servers, load_known_
 from .ladder_page import LadderPage
 from .look import BLUE, DARK, DIM, GRAY, GREEN, ORANGE, PINK, WHITE, Sheet, sharp_letters, texture
 from .memory import Choices, recall, remember
+from .robot_page import RobotPage
 from .settings_page import draw_settings
 
 KEYS = (  # keys, or pictures of the mouse; pictures of what they are for; and words
@@ -97,6 +98,8 @@ class MenuApp(ShowBase):
         choices.watchers.append(self._changed)
         self.sheet = Sheet(self)
         self.ladder: Optional[LadderPage] = None
+        self.robot: Optional[RobotPage] = None
+        self._colors = cfg.get("colors", {})
         self._page, self._drawn = page, False
         self._fields: Dict[str, Any] = {}
         self.accept("escape", self._back)
@@ -116,6 +119,9 @@ class MenuApp(ShowBase):
     def go_to(self, page: str) -> None:
         """Show another page, with the next frame."""
         self._keep_fields()
+        if self.robot is not None:
+            self.robot.close()
+            self.robot = None
         self._page, self._drawn, self._notice = page, False, ""
 
     def _redraw(self) -> None:
@@ -147,9 +153,11 @@ class MenuApp(ShowBase):
             self._drawn = True
             self.sheet.clear()
             self._fields = {}
-            {"home": self._home, "servers": self._servers_page, "add": self._add_page, "settings": self._settings_page, "ladder": self._ladder_page}[self._page]()
+            {"home": self._home, "servers": self._servers_page, "add": self._add_page, "settings": self._settings_page, "ladder": self._ladder_page, "robot": self._robot_page}[self._page]()
         if self.ladder is not None:
             self.ladder.update()
+        if self.robot is not None:
+            self.robot.update(clock.getDt())
         return task.cont
 
     def _to_front(self) -> None:
@@ -240,7 +248,8 @@ class MenuApp(ShowBase):
         s.button("Ladder", -1.5, 0.09, 1.5, 0.2, ORANGE, lambda: self.go_to("ladder"), 0.075, "Matches against robots that are as good as you, alone or with friends")
         for i, (name, then) in enumerate((("Watch", lambda: self._play(True)), ("Servers", lambda: self.go_to("servers")), ("Settings", lambda: self.go_to("settings")))):
             s.button(name, -1.5 + 0.51 * i, -0.16, 0.48, 0.15, GRAY, then)
-        s.button("Quit", -1.5, -0.36, 0.48, 0.12, DARK, self.userExit, 0.045)
+        s.button("Your robot", -1.5, -0.34, 0.99, 0.15, GRAY, lambda: self.go_to("robot"))
+        s.button("Quit", -0.48, -0.34, 0.48, 0.15, DARK, self.userExit, 0.045)
         s.plate(0.14, 0.84, 1.36, 1.56)
         for i, (keys, pictures, what) in enumerate(KEYS):
             x, y = 0.2, 0.755 - 0.1075 * i
@@ -310,6 +319,11 @@ class MenuApp(ShowBase):
         self.sheet.plate(-1.56, 0.68, 3.12, 1.05)
         draw_settings(self.sheet, self.choices, -1.5, 0.59, 3.0, self._redraw)
         self.sheet.button("Back", -1.5, -0.44, 0.78, 0.13, GRAY, self._back)
+
+    def _robot_page(self) -> None:
+        if self.robot is None:
+            self.robot = RobotPage(self, self.sheet, self.name, self._colors, self._redraw, self._back, self.choices.settings().get("profile", {}).get("headgear"))
+        self.robot.draw()
 
     def _ladder_page(self) -> None:
         entry, usual = self._target(), recall("ladder")

@@ -99,6 +99,26 @@ class SameAsPythonTest {
             assertEquals(row[4] as Double, Shooting.spreadDegrees(rules.of(Blaster.of(row[0] as String)), row[1] as Double, row[2] as Boolean, row[3] as Double), 1e-12)
     }
 
+    @Test fun robotsHaveTheSameColours() {
+        val python = load("colours").asMap()
+        assertEquals(python.keys.toList(), Outfit.PALETTES.keys.toList())
+        for ((name, p) in Outfit.PALETTES) {
+            val (bands, six) = python[name].asList()
+            assertEquals(name, bands, p.bands)
+            assertEquals(name, six.asList().map { c -> c.asList().map { (it as Number).toFloat() } }, p.six.map { it.toList() })
+        }
+    }
+
+    @Test fun takesOnlyWhatItKnowsOfALook() {
+        val look = Outfit.of(mapOf("type" to "crown", "skin" to 7, "stripes" to "rainbow", "wheels" to "red", "blaster_skin" to "camo"))
+        assertEquals(Outfit("crown", null, "rainbow", null, null, "camo"), look)
+        assertEquals(mapOf("type" to "crown", "stripes" to "rainbow", "blaster_skin" to "camo"), look.said)
+        assertEquals(listOf(0 to "rainbow"), look.robotAreas)
+        assertEquals(listOf(1 to "white"), look.blasterAreas)
+        assertEquals(listOf(Outfit.SOLID to "bee"), Outfit(blaster = "bee").blasterAreas)
+        assertEquals(null, Outfit().said)
+    }
+
     @Test fun everyoneWearsTheSameHat() {
         for ((name, hat) in load("hats").asMap()) assertEquals(name, hat, Hats.choose(name, null, null))
     }

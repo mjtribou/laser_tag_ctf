@@ -17,17 +17,18 @@ from __future__ import annotations
 import math
 import sys
 from pathlib import Path
-from typing import Dict, List, Sequence, Tuple
+from typing import Callable, Dict, List, Sequence, Tuple
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from game.blasters import LONGSHOT, PULSE, SCATTER
-from make_robot_textures import DARK, ROOT, STEEL, WHITE, Chart, MeshRows, Paint, pack_glb, place, save_sheets
+from make_robot_textures import DARK, ROOT, STEEL, WHITE, Chart, MeshRows, Paint, pack_glb, place, save_sheets, smooth
 
 TARGET = ROOT / "models" / "blasters.glb"
 SHEET = 1024
+Painter = Callable[[Paint], None]
 SIDES = 20
 MUZZLES = {PULSE: 0.19, SCATTER: 0.05, LONGSHOT: 0.36}  # how far in front of the arm
 
@@ -50,7 +51,7 @@ def paint_barrel(p: Paint) -> None:
     p.height += 2 * rings
     p.color *= (0.7 + 0.5 * rings)[..., None]
     p.light(p.band(0.30, 0.315) + p.band(0.42, 0.435))
-    p.armour(p.band(0.04, 0.12))
+    p.armour(p.band(0.04, 0.28))
 
 
 def paint_plain(p: Paint) -> None:
@@ -104,6 +105,25 @@ def paint_coil(p: Paint) -> None:
     p.fill(p.band(0.007, 0.017), DARK, rough=0.5)
 
 
+def patterned(painter: Painter) -> Painter:
+    """Add where the patterns of game/hats.py go, which players can choose: diagonal stripes, blotches and lightning."""
+    def paint(p: Paint) -> None:
+        painter(p)
+        room = p.team * (1 - p.glow)
+        turn = p.x / (p.period or 2 * math.pi * 0.075)
+        edge = 0.12
+        stripes = smooth(0.5 - edge, 0.5 + edge, 2 * np.abs((3 * turn + p.y / 0.07) % 1 - 0.5))
+        rng = np.random.default_rng(7)
+        field, width = np.zeros_like(p.x), p.period or float(np.ptp(p.x))
+        for _ in range(int(900 * width * float(np.ptp(p.y))) + 3):
+            x0, y0 = rng.uniform(-width / 2, width / 2), rng.uniform(p.y.min(), p.y.max())
+            field += np.exp(-((p.dx(x0) / rng.uniform(0.02, 0.035)) ** 2) - ((p.y - y0) / rng.uniform(0.010, 0.018)) ** 2)
+        zigzag = np.abs((8 * turn) % 2 - 1) * 0.6 + np.abs((4 * turn) % 2 - 1) * 0.25
+        lightning = smooth(0.55 - edge, 0.55 + edge, 2 * np.abs((p.y / 0.065 + zigzag) % 1 - 0.5))
+        p.own = [room * mask for mask in (stripes, smooth(0.55, 0.65, field), lightning)]
+    return paint
+
+
 CHARTS: Dict[str, Chart] = {
     "drum": Chart((0, 0, 1024, 340), paint_drum, 0.1, (0.0, 0.2), True),
     "barrel": Chart((0, 340, 512, 460), paint_barrel, 0.035, (0.0, 0.5), True),
@@ -115,6 +135,7 @@ CHARTS: Dict[str, Chart] = {
     "core": Chart((704, 960, 64, 64), paint_core, 0.02, (0.0, 0.3), True),
     "coil": Chart((768, 960, 256, 64), paint_coil, 0.036, (0.0, 0.024), True),
 }
+CHARTS = {name: chart._replace(painter=patterned(chart.painter)) for name, chart in CHARTS.items()}
 
 
 # ---------- Shape ----------
@@ -237,7 +258,7 @@ def longshot() -> MeshRows:
 
 
 def main() -> None:
-    save_sheets("blasters", CHARTS, SHEET)
+    save_sheets("blasters", CHARTS, SHEET, own=True)
     meshes = [(PULSE, pulse()), (SCATTER, scatter()), (LONGSHOT, longshot())]
     nodes = [{"name": name, "mesh": i} for i, (name, _) in enumerate(meshes)]
     nodes += [{"name": f"{name}-muzzle", "translation": [0.0, 0.0, -MUZZLES[name]]} for name, _ in meshes]

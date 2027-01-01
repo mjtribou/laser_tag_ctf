@@ -10,10 +10,12 @@ import android.graphics.Typeface
 import android.opengl.GLES11Ext
 import android.opengl.GLES30.*
 import android.opengl.GLUtils
+import ctf.lasertag.core.Outfit
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.pow
 
 /** Pixels ready to give to the graphics chip. With [layers], a stack of pictures of the same size. */
 class Pixels(val name: String, val size: Int, val layers: Int, val format: Int, val data: ByteBuffer)
@@ -22,7 +24,7 @@ class Pixels(val name: String, val size: Int, val layers: Int, val format: Int, 
  * Unpacks the game's textures on a thread of its own and packs several into one, to save memory
  * and lookups. The graphics thread takes them one at a time, so that few are in memory at once.
  */
-class PictureLoader(private val assets: AssetManager, private val sheets: List<String>) {
+class PictureLoader(private val assets: AssetManager, private val sheets: List<String>, private val models: List<String> = listOf("robot", "hats", "grenade", "blasters", "flag")) {
     val ready = ArrayBlockingQueue<Pixels>(1)
     private val stopped = AtomicBoolean()
     private val thread = Thread({ try { load() } catch (_: InterruptedException) {} }, "pictures").apply { start() }
@@ -32,10 +34,10 @@ class PictureLoader(private val assets: AssetManager, private val sheets: List<S
         thread.interrupt()
     }
 
-    private fun read(name: String, shrink: Int): Bitmap {
+    private fun read(name: String, shrink: Int, kind: String = "jpg"): Bitmap {
         if (stopped.get()) throw InterruptedException()
         val options = BitmapFactory.Options().apply { inSampleSize = shrink; inPremultiplied = false }
-        return assets.open("models/textures/$name.jpg").use { BitmapFactory.decodeStream(it, null, options)!! }
+        return assets.open("models/textures/$name.$kind").use { BitmapFactory.decodeStream(it, null, options)!! }
     }
 
     private fun load() {
@@ -44,14 +46,16 @@ class PictureLoader(private val assets: AssetManager, private val sheets: List<S
             blocks("$sheet.normal", 2, GL_RGBA8, "${sheet}_normal", null)
             blocks("$sheet.glow", 2, GL_SRGB8_ALPHA8, "${sheet}_glow", null)
         }
-        for (model in listOf("robot", "hats", "grenade", "blasters", "flag")) {
+        for (model in models) {
             val shrink = if (model == "flag") 1 else 2  // its sheet is half as wide as those of the others
             pack("$model.base", GL_SRGB8_ALPHA8, read("${model}_base", shrink), read("${model}_team", shrink)) { base, team -> (base and 0xffffff) or (team shl 16 and 0xff.shl(24)) }
             // Roughness is in the green of its image, and metal in the blue.
             pack("$model.detail", GL_RGBA8, read("${model}_normal", shrink), read("${model}_rough", shrink)) { normal, rough ->
                 (normal and 0xffff00) or (rough shr 8 and 0xff) or (rough and 0xff shl 24)
             }
-            glow("$model.glow", read("${model}_glow", shrink))
+            // What players can give colours of their own goes with what glows.
+            if (model == "robot" || model == "blasters") pack("$model.glow", GL_RGBA8, read("${model}_glow", shrink), read("${model}_own", shrink, "png")) { glow, own -> (glow and 0xff0000) or (own shr 8 and 0xffff) or (own shl 24) }
+            else glow("$model.glow", read("${model}_glow", shrink))
         }
     }
 
@@ -110,7 +114,7 @@ class PictureLoader(private val assets: AssetManager, private val sheets: List<S
     }
 
     /** How many there will be. */
-    val count = 15 + 3 * sheets.size
+    val count = 3 * (models.size + sheets.size)
 }
 
 private fun smooth(target: Int, repeat: Boolean, mipmaps: Boolean) {
@@ -144,6 +148,19 @@ fun upload(p: Pixels): Int {
     val id = newTexture(GL_TEXTURE_2D)
     glTexImage2D(GL_TEXTURE_2D, 0, p.format, p.size, p.size, 0, kind, GL_UNSIGNED_BYTE, p.data)
     smooth(GL_TEXTURE_2D, repeat = true, mipmaps = true)
+    return id
+}
+
+/** Makes a texture with a row for each of the palettes that players can choose, which go all the way round. */
+fun paletteTexture(): Int {
+    val wide = 192; val all = Outfit.PALETTES.values
+    val pixels = ByteBuffer.allocateDirect(4 * wide * all.size)
+    fun shown(v: Float) = (255 * (if (v <= 0.0031308f) 12.92f * v else 1.055f * v.pow(1 / 2.4f) - 0.055f) + 0.5f).toInt().toByte()
+    for (palette in all) for (x in 0 until wide) { for (v in palette.at((x + 0.5f) / wide)) pixels.put(shown(v)); pixels.put(-1) }
+    pixels.flip()
+    val id = newTexture(GL_TEXTURE_2D)
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, wide, all.size, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels)
+    smooth(GL_TEXTURE_2D, repeat = true, mipmaps = false)
     return id
 }
 

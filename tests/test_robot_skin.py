@@ -4,7 +4,8 @@ import numpy as np
 import pytest
 from panda3d.core import GeomVertexReader, MaterialAttrib, NodePath, TextureAttrib, TextureStage
 
-from render.robot_skin import RobotSkin
+from game.hats import BLASTER_SKINS, PALETTES, blaster_areas
+from render.robot_skin import MOST_SPECIAL, RobotSkin, colours_along
 
 RED, BLUE = (0.85, 0.2, 0.1, 1), (0.15, 0.45, 0.95, 1)
 
@@ -78,3 +79,56 @@ def test_configured_team_colours_give_different_paint(skin):
     with open("configs/defaults.json") as f:
         colors = json.load(f)["colors"]
     assert skin.state_for(colors["team_red"]) != skin.state_for(colors["team_blue"])
+
+
+@pytest.fixture(scope="module")
+def blasters():
+    return RobotSkin("models/textures/blasters", areas=blaster_areas)
+
+
+def _painted(skin, look):
+    """Return the images with a player's own colours, and how much each pixel changed."""
+    before, glow = skin.colored_base(BLUE), skin.colored_glow(BLUE)
+    base, light = before.copy(), glow.copy()
+    skin.own_colours(base, light, BLUE, skin._choices(look))
+    return base, np.abs(base.astype(int) - before).max(axis=-1) > 24, np.abs(light.astype(int) - glow).max(axis=-1) > 24
+
+
+@pytest.mark.parametrize("part", ["stripes", "wheels"])
+def test_a_players_colours_cover_only_small_areas(skin, part):
+    base, changed, _ = _painted(skin, {part: "pink"})
+    armour = skin._team > 250
+    assert 0.002 < changed.mean() < 0.1
+    assert changed[armour].mean() < 0.15  # the team must stay plain to see
+    r, g, b = base[changed].astype(int).mean(axis=0)
+    assert r > 1.3 * g and r > b
+
+
+def test_the_blasters_lights_keep_the_teams_colour(blasters):
+    for name in BLASTER_SKINS:
+        _, changed, lights = _painted(blasters, {"blaster": "gold", "blaster_skin": name})
+        assert changed.mean() > 0.03 and not lights.any()
+        assert not changed[blasters._glow > 250].any()
+
+
+def test_blaster_patterns_leave_some_of_the_teams_colour(blasters):
+    share = {name: _painted(blasters, {"blaster": "gold", "blaster_skin": name})[1].mean() for name in BLASTER_SKINS}
+    for name in BLASTER_SKINS[1:]:
+        assert 0.15 * share["solid"] < share[name] < 0.85 * share["solid"]
+
+
+def test_palettes_go_all_the_way_round():
+    turn = np.array([0.0, 1 / 12, 1 / 6, 0.9999, 1.0])
+    for name, (bands, six) in PALETTES.items():
+        seen = colours_along(name, turn)
+        assert np.allclose(seen[0], six[0]) and np.allclose(seen[2], six[1], atol=1e-6) and np.allclose(seen[3], six[0], atol=0.01) and np.allclose(seen[4], six[0])
+        assert np.allclose(seen[1], six[0] if bands else (np.array(six[0]) + six[1]) / 2)
+
+
+def test_looks_are_shared_but_not_kept_forever(skin):
+    first = skin.state_for(RED, {"stripes": "pink", "type": "crown"})
+    assert first is skin.state_for(RED, {"stripes": "pink", "type": "helmet"}) and first is not skin.state_for(RED)
+    assert skin.state_for(RED, {"stripes": "red"}) is skin.state_for(RED, {}) is skin.state_for(RED)
+    for name in list(PALETTES)[:MOST_SPECIAL]:
+        skin.state_for(BLUE, {"wheels": name})
+    assert len(skin._special) == MOST_SPECIAL and skin.state_for(RED, {"stripes": "pink"}) is not first

@@ -62,6 +62,7 @@ class MenuActivity : Activity() {
         val join = column(
             label("LASER TAG", 28f, Color.WHITE),
             button("Ladder: play against robots", Color.rgb(150, 92, 12)) { climb() }.apply { id = R.id.ladder },
+            button("Your robot", Color.rgb(58, 56, 96)) { keepName(); startActivity(Intent(this, RobotActivity::class.java)) }.apply { id = R.id.robot },
             label("Servers"), list,
             who, start,
             label("Or fill in where to play"), where,
@@ -155,6 +156,8 @@ class MenuActivity : Activity() {
         startActivity(Intent.createChooser(send, "Share log"))
     }
 
+    private fun keepName() { settings.name = name.text.toString().trim().ifEmpty { "Player" } }
+
     private fun climb() {
         val typed = host.text.toString().trim()
         if (typed.isNotEmpty()) settings.host = Settings.split(typed, settings.port).first
@@ -171,7 +174,7 @@ class MenuActivity : Activity() {
         settings.port = number
         settings.code = code.text.toString().trim()
         settings.joining()
-        settings.name = name.text.toString().trim().ifEmpty { "Player" }
+        keepName()
         host.setText(address)
         port.setText(number.toString())
         startActivity(Intent(this, PlayActivity::class.java).putExtra(PlayActivity.WATCH, watch))

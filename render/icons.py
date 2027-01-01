@@ -6,10 +6,12 @@ from __future__ import annotations
 
 import math
 from functools import lru_cache
-from typing import Callable, Dict, List, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from panda3d.core import SamplerState, Texture
 from PIL import Image, ImageDraw, ImageFont
+
+from game.hats import PALETTES
 
 FINE = 4  # times finer than it is shown, for smooth edges
 SIZE = 128
@@ -403,6 +405,23 @@ def disc(edge: float = 0.0) -> Texture:
     """Return a full circle, or only its edge if that has a width."""
     pen = Pen(192)
     pen.ring(0, 0, 0.98 - edge / 2, edge) if edge else pen.dot(0, 0, 0.98)
+    return texture(pen.done())
+
+
+@lru_cache(maxsize=None)
+def swatch(name: Optional[str], chosen: bool = False) -> Texture:
+    """Return a round spot for one of the PALETTES of game/hats.py, or for leaving it as usual."""
+    pen = Pen(96)
+    pen.dot(0, 0, 0.98, WHITE if chosen else (255, 255, 255, 70))
+    pen.dot(0, 0, 0.84, (20, 20, 40, 255))
+    if name is None:
+        pen.line((-0.4, 0.4), (0.4, -0.4), width=0.14, color=(200, 200, 220, 255))
+    else:
+        bands, six = PALETTES[name]
+        for i in range(72):
+            first, share = i // 12, 0.0 if bands else i % 12 / 12
+            light = [(1 - share) * a + share * b for a, b in zip(six[first], six[(first + 1) % 6])]
+            pen.draw.pieslice((*pen.at(-0.76, -0.76), *pen.at(0.76, 0.76)), 5 * i - 90, 5 * i - 84, (*(round(255 * v ** (1 / 2.2)) for v in light), 255))
     return texture(pen.done())
 
 

@@ -10,7 +10,7 @@ class PlayerState(
     val yaw: Double, val pitch: Double, val alive: Boolean,
     val shots: Int, val reload: Double,
     val tags: Int, val outs: Int, val captures: Int, val defences: Int, val ping: Int,
-    val hat: String?, val hatSkin: String?,
+    val outfit: Outfit,
     /** How many grenades they have, or null if the server does not limit them, and seconds until the next. */
     val grenades: Int?, val grenadeIn: Double,
     /** Only for how much noise they make. */
@@ -150,13 +150,12 @@ class Snapshot(
         private fun Map<String, Any?>.xyz() = Vec(num("x"), num("y"), num("z"))
 
         private fun player(m: Map<String, Any?>): PlayerState {
-            val hat = m["hat"].asMap()
             return PlayerState(
                 pid = m.int("pid", -1), name = m.text("name", "?"), team = m.int("team"), at = m.xyz(),
                 yaw = m.num("yaw"), pitch = m.num("pitch"), alive = m.bool("alive", true),
                 shots = m.int("shots"), reload = m.num("reload"),
                 tags = m.int("tags"), outs = m.int("outs"), captures = m.int("captures"), defences = m.int("defences"),
-                ping = m.int("ping"), hat = hat["type"] as? String, hatSkin = hat["skin"] as? String,
+                ping = m.int("ping"), outfit = Outfit.of(m["hat"].asMap()),
                 grenades = m.intOrNull("grenades"), grenadeIn = m.num("grenade_in"),
                 crouching = m.bool("crouching"),
                 health = m.num("hp", 1.0), mostHealth = m.int("max_hp", 1), landed = m.intOrNull("landed"),

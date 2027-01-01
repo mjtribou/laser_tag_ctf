@@ -3,11 +3,37 @@ package ctf.lasertag.app
 import android.opengl.GLES30.*
 import ctf.lasertag.core.Mat4
 import ctf.lasertag.core.Model
+import ctf.lasertag.core.Outfit
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /** Three textures that paint a model. */
-class Skin(val base: Int, val detail: Int, val glow: Int)
+class Skin(val base: Int, val detail: Int, val glow: Int) {
+    /** Paints what is drawn next in a team's colour, and the [areas] in a player's own. */
+    fun wear(program: Program, team: FloatArray, areas: List<Pair<Int, String>> = emptyList(), turns: Float = ROBOT_TURNS, liftMarks: Boolean = true) {
+        for ((unit, texture) in listOf(base, detail, glow).withIndex()) { glActiveTexture(GL_TEXTURE0 + unit); glBindTexture(GL_TEXTURE_2D, texture) }
+        program.vectors("uTeam", team)
+        weights.fill(0f); lift.fill(1f); rows.fill(0f)
+        for ((area, name) in areas) {
+            // The wheels are always second, as what glows there has their colour.
+            val slot = if (area == 1 && liftMarks) 1 else 0
+            weights[4 * slot + area] = 1f
+            rows[slot] = (Outfit.PALETTES.keys.indexOf(name) + 0.5f) / Outfit.PALETTES.size
+            if (area == 0 && liftMarks) lift[slot] = 1 / 0.65f  // how bright the robot's marks are in the texture
+        }
+        program.vectors4("uArea", weights)
+        program.set("uRow", rows[0], rows[1]); program.set("uLift", lift[0], lift[1]); program.set("uTurns", turns)
+    }
+
+    /** The same for a robot and for a blaster. */
+    fun wearRobot(program: Program, team: FloatArray, outfit: Outfit) = wear(program, team, outfit.robotAreas)
+    fun wearBlaster(program: Program, team: FloatArray, outfit: Outfit) = wear(program, team, outfit.blasterAreas, liftMarks = false)
+
+    private companion object {
+        const val ROBOT_TURNS = 2048f / 448f
+        val weights = FloatArray(8); val rows = FloatArray(2); val lift = FloatArray(2)  // only for the thread that draws
+    }
+}
 
 /** A model on the graphics chip, with all its parts in one buffer. */
 class ModelShapes(val model: Model) {

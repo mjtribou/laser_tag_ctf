@@ -6,6 +6,7 @@ import ctf.lasertag.core.Blaster
 import ctf.lasertag.core.Gadget
 import ctf.lasertag.core.Lobby
 import ctf.lasertag.core.Notes
+import ctf.lasertag.core.Outfit
 import ctf.lasertag.core.UsualServer
 import java.io.File
 import kotlin.math.atan
@@ -57,6 +58,11 @@ class Settings(context: Context) {
     var name: String
         get() = kept.getString("name", null) ?: "Player"
         set(v) = kept.edit().putString("name", v).apply()
+
+    /** How the player's robot looks. */
+    var outfit: Outfit
+        get() = Outfit.of(Outfit.KEYS.associateWith { kept.getString("look_$it", null) })
+        set(v) = kept.edit().run { for (key in Outfit.KEYS) v.said?.get(key).let { if (it == null) remove("look_$key") else putString("look_$key", it) }; this }.apply()
 
     // Read many times a second, so these are kept at hand.
     @Volatile var sensitivity = kept.getInt("sensitivity", 50)
