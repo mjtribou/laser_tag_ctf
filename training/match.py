@@ -59,6 +59,7 @@ class Result:
     falls: Tuple[int, int] = (0, 0)
     events: List[Tuple[float, str, int]] = field(default_factory=list)  # when, what, and which team did it
     arms: Tuple[Counter, Counter] = field(default_factory=lambda: (Counter(), Counter()))  # how many robots of each team began a round with each blaster
+    gadgets: Tuple[Counter, Counter] = field(default_factory=lambda: (Counter(), Counter()))  # and with each kind of grenade
     duels: Counter = field(default_factory=Counter)  # who put whom out by shooting, by blaster: "scatter>pulse"
     ranges: Dict[str, List[int]] = field(default_factory=dict)  # and from how far each time, in whole metres
 
@@ -131,6 +132,7 @@ class Match:
     def _note_arms(self) -> None:
         for p in self.server.gs.players.values():
             self.result.arms[TEAMS.index(p.team)][p.blaster] += 1
+            self.result.gadgets[TEAMS.index(p.team)][p.gadget] += 1
 
     def _start_with_drill(self) -> None:
         if self.setup.drill not in drills.DRILLS or not self.server.mapdata.capture_points:

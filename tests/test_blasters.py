@@ -12,12 +12,13 @@ from game.blasters import BLASTERS, LONGSHOT, PULSE, SCATTER, known, rules_for
 from game.commander.desk import make_commander
 from game.constants import TEAM_BLUE, TEAM_RED
 from game.ecs import Weapon
+from game.gadgets import GADGETS
 from game.map_gen import load_from_file
 from game.shooting import distance_to_wall
 from game.surface_nav import ANY, OPEN, TIGHT, SurfaceNav
 from game.bot_vision import open_between
 from training.match import Match, Setup
-from training.report import REACHES, _by_reach
+from training.report import REACHES, _by_reach, _gadgets
 
 ROOT = Path(__file__).resolve().parents[1]
 GAMEPLAY = json.loads((ROOT / "configs" / "defaults.json").read_text())["gameplay"]
@@ -255,9 +256,24 @@ def test_matches_count_who_had_what_and_which_blaster_won():
     result = Match(Setup("longreach", "Vulture", "Shade", seed=4, seconds=60.0, per_team=5, to_win=9, pauses=False)).run()
     begun = [sum(has.values()) for has in result.arms]
     assert begun[0] == begun[1] >= 5 and begun[0] % 5 == 0
+    assert [sum(has.values()) for has in result.gadgets] == begun and all(set(has) <= set(GADGETS) for has in result.gadgets)
     assert 0 < sum(result.duels.values()) <= sum(result.tags) and all(set(d.split(">")) <= set(BLASTERS) for d in result.duels)
     assert {who: len(metres) for who, metres in result.ranges.items()} == result.duels
     assert all(0 <= m < 150 for metres in result.ranges.values() for m in metres)
+
+
+def test_the_training_page_shows_who_picks_which_grenade():
+    new, old = {"name": "Raider", "file": "Raider-0002.npz"}, {"name": "Raider-0001", "file": "Raider-0001.npz"}
+    matches = [
+        {"round": 1, "red": new, "blue": {"name": "Warden"}},  # from before they were noted down
+        {"round": 2, "red": new, "blue": {"name": "Warden"}, "gadgets": [{"smoke": 3, "blast": 1}, {"sensor": 4}]},
+        {"round": 2, "red": old, "blue": {"name": "Warden"}, "gadgets": [{"blast": 4}, {"blast": 4}]},
+        {"round": 3, "red": new, "blue": {"name": "Warden"}, "gadgets": [{"smoke": 4}, {"sensor": 4}]},  # nobody has learned from this yet
+    ]
+    found = _gadgets(matches, matches, {1: 0.1, 2: 0.2})
+    assert found["now"]["Raider"] == {"blast": [0.125, 8], "smoke": [0.875, 8], "sensor": [0.0, 8]} and found["now"]["Warden"]["sensor"] == [0.667, 12]
+    assert set(found["lines"]) == {"Raider"} and found["lines"]["Raider"]["smoke"] == [[0.2, 0.75, 4]]
+    assert _gadgets(matches[:1], matches[:1], {1: 0.1}) == {}
 
 
 def test_who_wins_from_how_far():

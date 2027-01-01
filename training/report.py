@@ -24,6 +24,7 @@ from game.blasters import BLASTERS
 from game.commander.assault import ABOUT
 from game.commander.point_scripted import POINT_PERSONALITIES
 from game.commander.scripted import PERSONALITIES
+from game.gadgets import GADGETS
 
 from . import journal, situations
 from .plan import KINDS
@@ -142,6 +143,28 @@ def _by_reach(matches: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
         both = list(zip(*pairs[a].values()))
         pairs[a]["all"] = [[round(float(np.mean([s[0] for s in two])), 3), sum(s[1] for s in two)] if all(two) else None for two in both]
     return {"ends": REACHES, "pairs": pairs}
+
+
+# ---------- Grenades ----------
+def _gadgets(matches: Sequence[Dict[str, Any]], late: Sequence[Dict[str, Any]], hours: Dict[int, float]) -> Dict[str, Any]:
+    """Return what share of each commander's robots begin a round with each kind of grenade, now and, for those who learn, by round of training."""
+    now: Dict[str, Counter] = defaultdict(Counter)
+    through: Dict[str, Dict[int, Counter]] = defaultdict(lambda: defaultdict(Counter))
+
+    def share(has: Counter, gadget: str) -> List[float]:
+        return [round(has[gadget] / sum(has.values()), 3), sum(has.values())]
+
+    for e in late:
+        for side, has in zip(("red", "blue"), e.get("gadgets", ())):
+            now[e[side]["name"]].update(has)
+    for e in matches:
+        for side, has in zip(("red", "blue"), e.get("gadgets", ())):
+            if e["round"] in hours and e[side].get("file") and "-" not in e[side]["name"]:  # no older copies
+                through[e[side]["name"]][e["round"]].update(has)
+    return {
+        "now": {n: {g: share(has, g) for g in GADGETS} for n, has in now.items() if has},
+        "lines": {n: {g: [[hours[r], *share(has, g)] for r, has in sorted(rows.items()) if has] for g in GADGETS} for n, rows in through.items()},
+    } if any(now.values()) else {}
 
 
 # ---------- The agent that robots share ----------
@@ -272,7 +295,7 @@ def collect(folder: Path, recent: int = RECENT, since: int = 0) -> Dict[str, Any
         "habits": {n: {h: round(float(np.mean([x.get(h, 0.0) for x in rows])), 3) for h in HABITS} for n, rows in habits.items()},
         "arms": {n: {b: round(has[b] / sum(has.values()), 3) for b in BLASTERS} for n, has in arms.items() if has},
         "duels": {a: {b: [round(duels[f"{a}>{b}"] / n, 3), n] for b in BLASTERS if a != b and (n := duels[f"{a}>{b}"] + duels[f"{b}>{a}"])} for a in BLASTERS} if duels else {},
-        "reach": _by_reach(late),
+        "reach": _by_reach(late), "gadgets": _gadgets(matches, late, hours),
         "arenas": {n: {a: [round(float(np.mean(v)), 3), len(v)] for a, v in row.items()} for n, row in arenas.items()},
         "agents": {name: agent for name in AGENTS if (agent := _agent(folder, name, matches, hours, since))},
         "sides": {what: [s.name for s in likes.values() if s.side == team] for team, what in enumerate(("Attackers", "Defenders"))} if towns else {},

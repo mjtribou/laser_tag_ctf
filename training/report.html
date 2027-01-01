@@ -167,6 +167,7 @@ function draw() {
   if (kinds.length) card('Blasters', 'Which ones robots begin a round with, and how fights between two of them end. All in %.', ...(D.reach?.pairs ? reach(D.reach) : []), small(
     ['Who picks what', 'Of the robots of each commander.', heat(shown.filter(n => D.arms[n]), kinds, (a, b) => { const v = D.arms[a]?.[b]; return v != null && {text:Math.round(100 * v), value:v, tip:`${pct(v)}\n${a}: ${b}`}; }, v => `color-mix(in srgb, rgb(var(--high)) ${Math.round(v * 60)}%, var(--card))`)],
     ['What beats what', 'How often each row puts out each column rather than the other way round.', heat(kinds, kinds, (a, b) => { const s = D.duels[a]?.[b]; return s && {text:Math.round(100 * s[0]), value:s[0], tip:`${pct(s[0])}\n${a} against ${b}\n${s[1].toLocaleString()} fights`}; }, split)]));
+  grenades(sides, shown);
   before(D.agents?.duel, 'fights'); before(D.agents?.fighter, 'where to look');
   const line = key => learners().map(n => [n, smooth(of(n, key))]);
   part('Under the hood', 'For whoever looks after the training.', small(
@@ -186,6 +187,19 @@ function reach({ends, pairs}) {
   return [heading('Who wins from how far'), el('p', {textContent:'How far apart the two robots were when one put the other out, and how often it was the first one named that was left. Blue is winning, red is losing. Empty below 30 fights.'}),
     table({'Scatter against Pulse':['scatter', 'pulse'], 'Scatter against Longshot':['scatter', 'longshot'], 'Longshot against Pulse':['longshot', 'pulse']}),
     heading('Each blaster against the other two'), el('p', {textContent:'Both others count the same, however often they meet.'}), table(Object.fromEntries(Object.keys(pairs).map(b => [name(b), [b, 'all']])))];
+}
+
+// ---------- Grenades ----------
+const GRENADES = {blast:['Blast', 'Goes off and takes out whoever is close.'], smoke:['Smoke', 'Hides what is behind it from everyone.'], sensor:['Sensor', 'Shows its own team who comes near.']};
+function grenades(sides, shown) {
+  const {now, lines} = D.gadgets ?? {}; if (!now) return;
+  const box = card('Grenades', 'Each robot takes one kind into a round. This is the share of each commander’s robots that begin with it. A third each would be no preference.', legend()), rank = n => D.lines[n] ? 0 : D.scripted[n] ? 1 : 2;
+  for (const [side, names] of sides.length ? sides : [['', learners()]]) {
+    const line = g => names.map(n => [n, smooth(lines[n]?.[g] ?? [])]), high = 1.08 * Math.max(.4, ...Object.keys(GRENADES).flatMap(line).flatMap(([, p]) => p.map(q => q[1])));  // the same for all three, to compare them
+    box.append(small(...Object.entries(GRENADES).map(([g, [title, what]]) => [side ? `${side}: ${title.toLowerCase()}` : title, what, chart(line(g), {low:0, high, mark:1 / 3, unit:'robots'})])));
+  }
+  box.append(heading('Who picks what now'), el('p', {textContent:`In %, over the last ${D.recent.toLocaleString()} matches. Darker is more.`}),
+    heat([...(sides.length ? sides.flatMap(([, names]) => names) : learners()), ...shown.filter(n => rank(n)).sort((a, b) => rank(a) - rank(b))].filter(n => now[n]), Object.keys(GRENADES), (n, g) => { const s = now[n][g]; return {text:Math.round(100 * s[0]), value:s[0], tip:`${pct(s[0])}\n${n}: ${g}\n${s[1].toLocaleString()} robots`}; }, v => `color-mix(in srgb, rgb(var(--high)) ${Math.round(v * 60)}%, var(--card))`));
 }
 
 // ---------- The agent that robots share ----------
