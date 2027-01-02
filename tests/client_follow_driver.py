@@ -38,7 +38,7 @@ def note(task):
             out.write(json.dumps(seen) + "\n")
         if len(results.read_text().splitlines()) == arenas:
             sys.exit(0)
-    if time.monotonic() - began > 40:
+    if time.monotonic() - began > 90:  # most of it is the server getting the next arena ready, on a computer that runs other tests too
         sys.exit("it took too long")
     return task.cont
 

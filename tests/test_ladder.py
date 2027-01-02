@@ -98,7 +98,7 @@ def test_losing_a_lot_makes_it_easier():
     assert wanted(False, 3) == pytest.approx(0.6) and wanted(True, 20) == 0.75
 
 
-def test_leagues_only_go_up():
+def test_leagues_go_by_the_rating():
     begins = floors()
     assert list(begins) == [1, 2, 3, 4, 5] and begins[5] == levels()[-1].rating
     seen = [standing(Skill(r, 0.0)) for r in range(0, 2400, 5)]
@@ -106,9 +106,16 @@ def test_leagues_only_go_up():
     assert steps == sorted(steps) and steps[0] == (0, 0) and steps[-1] == (len(LEAGUES) - 1, STARS)
     assert {s for s in steps} == {(i, n) for i in range(len(LEAGUES)) for n in range(STARS + 1)}
     assert all(0.0 <= s.progress <= 1.0 for s in seen)
-    low = standing(Skill(200, 0.0), best=2)
-    assert (low.league, low.stars) == (2, 0)
-    assert standing(Skill(1500, 400)).league < standing(Skill(1500, 0.0)).league  # it has to be sure
+    assert standing(Skill(1500, 400)).league < standing(Skill(1500, 0.0)).league  # a first guess does not count for much yet
+    assert standing(Skill(1500, 95)) == standing(Skill(1500, 0.0))  # but nobody stays below where they belong for good
+
+
+def test_people_drop_out_of_a_league_but_not_for_a_single_round():
+    gold, star = floors()[2], (floors()[2] - floors()[1]) / (STARS + 1)
+    at = lambda rating, was: standing(Skill(rating, 90), was)[:2]
+    assert at(gold + 1, 1) == (2, 0) and at(gold - 0.4 * star, 2) == (2, 0)
+    assert at(gold - 0.4 * star, 1) == (1, STARS), "who comes from below has to get there first"
+    assert at(gold - 0.6 * star, 2) == (1, STARS) and at(200, 2)[0] == 0
 
 
 def test_codes():
@@ -118,6 +125,25 @@ def test_codes():
     assert sec.read_code(code.lower().replace("-", " ")) == secret
     assert sec.read_code("") is None and sec.read_code(code[:-1]) is None and sec.read_code(code[:-1] + "*") is None
     assert len({sec.new_code() for _ in range(100)}) == 100
+
+
+def test_players_end_up_in_the_league_where_they_belong():
+    off = []
+    for level in range(1, 11):
+        true, dice = levels()[level - 1].rating, random.Random(level)
+        for _ in range(8):
+            there = standing(play(true, fresh(), 70, dice)[0])
+            where = standing(Skill(true, 0.0))
+            off.append((there.league - where.league) * (STARS + 1) + there.stars - where.stars)
+    assert abs(sum(off) / len(off)) < 0.8 and sum(abs(o) <= 2 for o in off) > 0.85 * len(off)
+
+
+def test_a_robot_can_climb_in_real_matches():
+    from training.climb import climb, summary
+
+    found = climb((9, 1, 2))
+    assert len(found) >= 2 and all(r["level"] == 9 for r in found) and found[-1]["unsure"] < 320
+    assert summary([found])["climbs"] == 1
 
 
 def test_accounts(tmp_path):
@@ -140,7 +166,7 @@ def test_accounts(tmp_path):
     book.close()
     book = acc.Accounts(path)
     again = book.find(who)
-    assert again == me and again.rounds == acc.KEEPS + 20 and again.best >= 1
+    assert again == me and again.rounds == acc.KEEPS + 20 and again.league >= 1
     assert len(book.history(me)) <= acc.KEEPS
     assert set(me.shown()) == {"name", "young", "rounds", "won", "league", "number", "stars", "of", "progress", "rating", "guess"}
     book.forget(me)

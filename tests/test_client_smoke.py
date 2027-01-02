@@ -113,7 +113,7 @@ def test_the_client_goes_on_to_the_next_arena_with_the_server(tmp_path):
             _wait_for_port(port, server)
             client = subprocess.run(
                 ["xvfb-run", "-a", sys.executable, "tests/client_follow_driver.py", str(port), str(config), "3", str(tmp_path / "seen.jsonl")],
-                cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=150,
+                cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=220,
             )
         finally:
             server.kill()

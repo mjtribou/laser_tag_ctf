@@ -17,6 +17,7 @@ NEW, YOUNG = 4, 1  # the levels that a new player is thought to be like, and one
 UNSURE, SUREST = 320.0, 55.0
 DRIFT = 9.0  # how much a player may change from one round to the next
 MOST = 150.0  # that one round may change it
+PROVEN, CAUTION = 100.0, 3.0  # when unsure by more than this, leagues go by a lower rating, by so much for each point
 SETTLED = 120.0  # as sure as this, the number is no longer a first guess
 DUEL_WORTH = 0.5  # duels of one round are not independent of each other, nor all there is to playing well
 
@@ -29,9 +30,9 @@ class Skill:
     unsure: float = UNSURE
 
     @property
-    def safe(self) -> float:
-        """A rating that the player very likely has reached."""
-        return self.rating - 2.0 * self.unsure
+    def proven(self) -> float:
+        """The rating, and less than that as long as it is mostly a guess. It rarely gets surer than 90, so this has to stop mattering before that."""
+        return self.rating - CAUTION * max(0.0, self.unsure - PROVEN)
 
     def shown(self) -> Dict[str, Any]:
         """Return the number to show, and whether it is still a guess."""

@@ -52,7 +52,7 @@ class Account:
     name: str
     young: bool
     skill: Skill
-    best: int = 0  # the best league so far
+    league: int = 0  # the one they are in, which matters where two meet. The file calls it "best", as it was until 2027
     rounds: int = 0
     won: int = 0
     lost_in_a_row: int = 0
@@ -63,7 +63,7 @@ class Account:
 
     def shown(self) -> Dict[str, Any]:
         """Return what the player gets to see."""
-        return {"name": self.name, "young": self.young, "rounds": self.rounds, "won": self.won, **standing(self.skill, self.best).snapshot(), **self.skill.shown()}
+        return {"name": self.name, "young": self.young, "rounds": self.rounds, "won": self.won, **standing(self.skill, self.league).snapshot(), **self.skill.shown()}
 
 
 class Accounts:
@@ -129,11 +129,11 @@ class Accounts:
 
     def played(self, account: Account, skill: Skill, won: bool, about: Optional[Mapping[str, Any]] = None) -> Account:
         """Write down a round, and return the account as it is after that."""
-        best = max(account.best, standing(skill, account.best).league)
-        now = replace(account, skill=skill, best=best, rounds=account.rounds + 1, won=account.won + won, lost_in_a_row=0 if won else account.lost_in_a_row + 1)
+        league = standing(skill, account.league).league
+        now = replace(account, skill=skill, league=league, rounds=account.rounds + 1, won=account.won + won, lost_in_a_row=0 if won else account.lost_in_a_row + 1)
         with self._db:
             self._db.execute("UPDATE players SET rating = ?, unsure = ?, best = ?, rounds = ?, won = ?, lost = ?, seen = ? WHERE number = ?",
-                             (skill.rating, skill.unsure, best, now.rounds, now.won, now.lost_in_a_row, time.time(), account.number))
+                             (skill.rating, skill.unsure, league, now.rounds, now.won, now.lost_in_a_row, time.time(), account.number))
             self._db.execute("INSERT INTO rounds VALUES (?, ?, ?)", (account.number, time.time(), json.dumps({"won": won, "rating": round(skill.rating), **(about or {})})))
             self._db.execute("DELETE FROM rounds WHERE player = ? AND at < (SELECT at FROM rounds WHERE player = ? ORDER BY at DESC LIMIT 1 OFFSET ?)",
                              (account.number, account.number, KEEPS - 1))

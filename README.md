@@ -47,7 +47,7 @@ To play on an Android phone, build the app in [`android/`](android/README.md).
 If the game runs slowly, turn off shadows in the settings. What you set is kept in `configs/client_state.json`, together with the last server and the code of your account on the ladder, and goes on top of `configs/client_settings.json`, which has more to set.
 
 ### Ladder
-Matches against robots that are about as good as you are, alone or with up to three friends on your side. You rise through leagues and never drop out of one.
+Matches against robots that are about as good as you are, alone or with up to three friends on your side. Your league goes by your rating, up as well as down. Newcomers begin lower, and climb while the ladder finds out how good they are. `python -m training.climb` sends robots of known levels up the ladder to check that they end up where they belong; do that after `python -m training.levels`.
 ```bash
 python -m game.ladder.lobby --players players.db
 ```
