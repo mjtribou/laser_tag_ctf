@@ -85,6 +85,18 @@ def with_likes(weights: Mapping[str, np.ndarray], part: str) -> Dict[str, np.nda
     return {**weights, "gadget.bias": np.log(np.array(LIKED[part], np.float32))}
 
 
+def sharper(weights: Mapping[str, np.ndarray], warmth: float) -> Dict[str, np.ndarray]:
+    """Return a network that chooses as this one does with that ``warmth``, so that it goes on learning from there."""
+    out = {k: np.array(v) for k, v in weights.items()}
+    for name in ("orders", "plan_says", "plan", "arm", "gadget", "goto", "eye", "from", "lob", "aimed"):
+        for part in (f"{name}.weight", f"{name}.bias"):
+            if part in out:
+                out[part] /= warmth
+    if "pull.weight" in out:
+        out["pull.weight"][0, 1:] /= warmth  # the first is not about choosing, but about what it looks at
+    return out
+
+
 def for_side(weights: Mapping[str, np.ndarray], part: str, to: Layout = LAYOUT, plans: float = 0.5) -> Dict[str, np.ndarray]:
     """Return the network for one who only attacks or only defends, given plans if it had none.
 

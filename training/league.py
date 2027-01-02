@@ -50,7 +50,7 @@ from .reflex_school import Apprentice
 from .ratings import print_ratings, rate
 from .rewards import Style, styles
 from .crew import Crew
-from .upgrade import for_side, upgrade
+from .upgrade import for_side, sharper, upgrade
 from .rollout import Game, Player, pack
 from .taste import head_start
 
@@ -111,6 +111,7 @@ class Plan:
     reflexes: float = 0.0  # share of matches in which robots use what they are learning; in half of those only one team, to see what it is worth
     sure: bool = False  # those robots try nothing out: they choose what they think best, and do not learn
     only: Optional[int] = None  # the one team whose commanders learn. The others stay as they are, and are all that those play live
+    turns: int = 0  # where one team attacks: for so many rounds of training only one side learns, and then the other. Both at once, if 0
 
 
 @dataclass
@@ -282,7 +283,7 @@ class League:
         self._enter(SCHOOL, "", load(start)[0] if start else network(self.kind.layout).weights())
         self.save()
 
-    def take_over(self, folder: Path, olds: int = 3, steady: float = 0.0, together: bool = False) -> None:
+    def take_over(self, folder: Path, olds: int = 3, steady: float = 0.0, together: bool = False, warmth: float = 1.0) -> None:
         """Go on with the commanders of another league, given a map if they had none.
 
         They meet those they were, some from before, and the very first.
@@ -291,6 +292,7 @@ class League:
         time won as much against each other with a push of 6, which made it 57%,
         but two or three rounds in a hundred less against the scripted ones.
         ``together`` is for those who share weights already, see training.unite.
+        ``warmth`` below 1 has them choose what they like best more often, from then on.
         """
         before = State.read(folder / "league.json")
         for x in before.learners:
@@ -300,6 +302,7 @@ class League:
                 self.state.past.append({**p, "name": f"{p['name']}-old", "file": self._bring(folder, p["file"])})
             weights, about = load(self._bring(folder, x.file))
             weights = weights if about["version"] == self.kind.layout.version else upgrade(weights, to=self.kind.layout)
+            weights = sharper(weights, warmth)
             weights["orders.bias"] = np.array(weights["orders.bias"])
             weights["orders.bias"][self.kind.layout.slices["keep"].start + 1] += steady
             self._enter(x.name, x.style, weights)
@@ -397,15 +400,25 @@ class League:
             return Player(pick, past[pick]["file"]), False
         return Player(self._tough(learner.name, list(self.kind.scripted))), False
 
+    def _whose_turn(self, number: int) -> Optional[int]:
+        """Return the only team that learns in a round of training, or None if everyone does.
+
+        Against someone who changes as well, it is hard to find out what works.
+        """
+        if self.plan.only is not None or not self.plan.turns:
+            return self.plan.only
+        return (TEAM_BLUE, TEAM_RED)[(number - 1) // self.plan.turns % 2]
+
     def draw(self) -> List[Game]:
         """Draw up a round of matches."""
-        games, pupils = [], [x for x in self.state.learners if self.plan.only is None or self.side(x.name) == self.plan.only]
+        only = self._whose_turn(self.state.round + 1)
+        games, pupils = [], [x for x in self.state.learners if only is None or self.side(x.name) == only]
         for i in range(self.plan.matches):
             learner = pupils[i % len(pupils)]
             me, (you, live) = self._latest(learner), self.opponent(learner)
             side = self.side(learner.name)
             home = self.dice.random() < 0.5 if side is None else side == TEAM_RED
-            keep = (TEAM_RED, TEAM_BLUE) if live and self.plan.only is None else (TEAM_RED if home else TEAM_BLUE,)
+            keep = (TEAM_RED, TEAM_BLUE) if live and only is None else (TEAM_RED if home else TEAM_BLUE,)
             roll, latest = self.dice.random() / self.plan.reflexes if self.plan.reflexes else 1.0, self.state.reflex
             reflexes = ("", "") if roll >= 1.0 else (latest, latest) if roll >= 0.5 else (latest, "") if roll >= 0.25 else ("", latest)
             games.append(Game(setup(self.dice, kind=self.state.kind, arenas=self.plan.arenas, drills=self.plan.drills,
@@ -451,7 +464,7 @@ class League:
         state.seconds += waited
         self.save()
         print(f"round {state.round} ({state.stage}, {state.seconds / 3600:.2f} h): {len(entries) / waited * 60:.0f} matches a minute, "
-              + (", ".join(f"{x.name} {self.against_scripted(x):.2f}" for x in state.learners) if self.plan.only is None else self._against_still(entries)) + self._practised(entries), flush=True)
+              + (", ".join(f"{x.name} {self.against_scripted(x):.2f}" for x in state.learners) if self._whose_turn(state.round) is None else self._against_still(entries)) + self._practised(entries), flush=True)
 
     def _practised(self, entries: List[Dict[str, Any]]) -> str:
         """Return how attackers did in each kind of practice."""
@@ -466,8 +479,9 @@ class League:
 
     def _against_still(self, entries: List[Dict[str, Any]]) -> str:
         """Return how those who learn did in a round against those who do not."""
-        rounds = np.array([e["captures"][::-1 if self.plan.only == TEAM_BLUE else 1] for e in journal.whole(entries) if all(e[s]["name"] in self.nets for s in ("red", "blue"))]).reshape(-1, 2).sum(axis=0)
-        return f"{100 * rounds[0] / max(1, rounds.sum()):.1f}% of {rounds.sum()} rounds won against those who stay as they are"
+        side = self._whose_turn(self.state.round)
+        rounds = np.array([e["captures"][::-1 if side == TEAM_BLUE else 1] for e in journal.whole(entries) if all(e[s]["name"] in self.nets for s in ("red", "blue"))]).reshape(-1, 2).sum(axis=0)
+        return f"{SIDES[side]} learn, {100 * rounds[0] / max(1, rounds.sum()):.1f}% of {rounds.sum()} rounds won against those who stay as they are"
 
     def learn(self) -> None:
         """Learn from the last round, if that is still to be done."""
@@ -575,6 +589,8 @@ def main() -> None:
     parser.add_argument("--only", choices=list(SIDES.values()), help="with --kind assault: just these learn, and the others stay as they are")
     parser.add_argument("--taste", type=float, default=Recipe.taste, help="how much their styles matter")
     parser.add_argument("--steady", type=float, default=0.0, help="with --upgrade: how much likelier they are to keep an order to begin with")
+    parser.add_argument("--warmth", type=float, default=1.0, help="with --upgrade: below 1 they leave less to chance, from then on")
+    parser.add_argument("--turns", type=int, default=0, metavar="ROUNDS", help="with --kind assault: for so many rounds of training only one side learns, and then the other")
     parser.add_argument("--shared", action="store_true", help="with --upgrade of a run from training.unite, or --kind assault: everyone learns from all matches, or all of their side")
     parser.add_argument("--duty", type=float, default=Recipe.duty, help="what it costs attackers to leave the flag lying with nobody sent for it, each time they decide, when winning a round is worth 1")
     parser.add_argument("--effort", type=float, default=Recipe.effort, help="what a new order costs, when winning a round is worth 1")
@@ -591,8 +607,8 @@ def main() -> None:
     arenas = tuple(a for a in args.arenas.split(",") if a)
     if unknown := set(arenas) - set(KINDS[args.kind].arenas):
         parser.error(f"--arenas: nobody plays {args.kind} on {', '.join(sorted(unknown))}")
-    if args.only and args.kind != "assault":
-        parser.error("--only is for --kind assault")
+    if (args.only or args.turns) and args.kind != "assault":
+        parser.error("--only and --turns are for --kind assault")
     if args.reflexes and args.kind == "classic":
         parser.error("--reflexes are for rounds")
     if args.drills and args.kind == "classic":
@@ -601,11 +617,11 @@ def main() -> None:
         parser.error("That drill is for --kind assault")
     torch.set_num_threads(args.threads)
     torch.manual_seed(args.seed)
-    league = League(journal.RUNS / args.run, Plan(matches=args.matches, live=args.live, past=args.past, arenas=arenas, drills=args.drills, drill=args.drill, reflexes=args.reflexes, sure=args.sure, only=next((side for side, name in SIDES.items() if name == args.only), None)), Recipe(rate=args.rate, taste=args.taste, effort=args.effort, duty=args.duty, openness=args.openness), args.seed, args.kind, args.device)
+    league = League(journal.RUNS / args.run, Plan(matches=args.matches, live=args.live, past=args.past, arenas=arenas, drills=args.drills, drill=args.drill, reflexes=args.reflexes, sure=args.sure, only=next((side for side, name in SIDES.items() if name == args.only), None), turns=args.turns), Recipe(rate=args.rate, taste=args.taste, effort=args.effort, duty=args.duty, openness=args.openness), args.seed, args.kind, args.device)
     with Crew(args.workers, kind=league.state.kind, door=league.folder / "helpers.sock" if args.helpers else None) as crew:
         if not league.state.learners:
             if args.upgrade:
-                league.take_over(args.upgrade, steady=args.steady, together=args.shared)
+                league.take_over(args.upgrade, steady=args.steady, together=args.shared, warmth=args.warmth)
             elif league.kind.sides:
                 league.begin_sides(args.start, args.shared)
             else:

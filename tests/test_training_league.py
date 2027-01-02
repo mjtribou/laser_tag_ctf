@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from game.commander.scripted import PERSONALITIES
+from training.match import Match, Setup
 from training import journal
 from training.plan import KINDS, setup
 from training.ratings import rate, table
@@ -516,4 +517,38 @@ def test_only_one_side_learns(tmp_path):
     assert all(now[n][1] == 1 and now[n][0] != was[n] for n in ("Raider", "Legion", "Phantom"))
     assert all(now[n] == (was[n], 0) for n in ("Bastion", "Spider", "Hawk"))
     entries = [{"red": {"name": "Raider"}, "blue": {"name": "Hawk"}, "captures": [3, 1]}, {"red": {"name": "Raider"}, "blue": {"name": "Comet"}, "captures": [0, 4]}]
-    assert league._against_still(entries).startswith("75.0% of 4 rounds")
+    assert league._against_still(entries).startswith("attackers learn, 75.0% of 4 rounds")
+
+
+def test_the_sides_take_turns_to_learn(tmp_path):
+    from game.constants import TEAM_BLUE, TEAM_RED
+
+    torch.manual_seed(1)
+    league = League(tmp_path, Plan(matches=6, live=1.0, past=0.0, turns=2), Recipe(rounds=1, size=64, taste=0.0), seed=1, kind="assault")
+    league.begin_sides(None, True)
+    attackers = {x.name for x in league.state.learners if league.side(x.name) == TEAM_RED}
+    for number, side in ((1, TEAM_BLUE), (2, TEAM_BLUE), (3, TEAM_RED), (4, TEAM_RED), (5, TEAM_BLUE)):
+        was = {x.name: x.updates for x in league.state.learners}
+        assert all(g.keep == (side,) for g in league.draw())
+        league.round(HereAndNow(4.0, "terraces"))
+        league.learn()
+        assert {x.name for x in league.state.learners if x.updates > was[x.name]} == ({*was} - attackers if side == TEAM_BLUE else attackers), number
+
+
+def test_sharper_commanders_choose_as_with_less_warmth(tmp_path):
+    from game.commander.plans import LAYOUT
+    from game.commander.policy import command, learned, load
+    from training.upgrade import sharper
+
+    def played(weights, warmth):
+        said, chief = [], command("Raider", weights, LAYOUT.version, 3, warmth=warmth, mirror=False)
+        note = chief.note
+        chief.note = lambda view, actions, likely, value: (said.append((actions, likely, value)), note(view, actions, likely, value))
+        Match(Setup("terraces", chief, "Hawk", seed=2, seconds=20.0, pauses=False)).run()
+        return said
+
+    weights, _ = load(learned(side="attack")["Raider"])
+    some, same = played(weights, 0.7), played(sharper(weights, 0.7), 1.0)
+    assert len(some) == len(same) > 5
+    for (a, p, v), (b, q, w) in zip(some, same):
+        assert np.array_equal(a, b) and np.allclose(p, q, atol=1e-3) and v == pytest.approx(w, abs=1e-4)
