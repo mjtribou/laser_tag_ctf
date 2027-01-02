@@ -51,7 +51,7 @@ def _player(player: Player) -> Dict[str, Any]:
 def match_entry(played: Played, **more: Any) -> Dict[str, Any]:
     s, r = played.game.setup, played.result
     return {
-        **more, "arena": s.arena, "seed": s.seed, "seconds": s.seconds, "per_team": s.per_team, "to_win": s.to_win, "skill": s.skill, **({} if s.pauses else {"pauses": False}), **({"drill": s.drill} if s.drill else {}), **({"moments": s.moments} if s.moments else {}),
+        **more, "arena": s.arena, "seed": s.seed, "seconds": s.seconds, "per_team": s.per_team, "to_win": s.to_win, "skill": s.skill, **({} if s.pauses else {"pauses": False}), **({} if s.hz == 60 else {"hz": s.hz}), **({"drill": s.drill} if s.drill else {}), **({"moments": s.moments} if s.moments else {}),
         **({"reflexes": list(played.game.reflexes)} if any(played.game.reflexes) else {}), **({"sure": True} if played.game.sure else {}),
         "red": _player(played.game.red), "blue": _player(played.game.blue), "lasted": r.seconds, "captures": r.captures,
         "tags": r.tags, "pickups": r.pickups, "falls": r.falls,
@@ -63,7 +63,7 @@ def match_entry(played: Played, **more: Any) -> Dict[str, Any]:
 def game_of(entry: Dict[str, Any]) -> Game:
     """Return the game that a line of matches.jsonl is about, to play it again."""
     setup = Setup(entry["arena"], seed=entry["seed"], seconds=entry["seconds"], per_team=entry["per_team"], to_win=entry["to_win"], skill=entry["skill"],
-                  pauses=entry.get("pauses", True), drill=entry.get("drill", ""), moments=tuple(entry.get("moments", ())))
+                  pauses=entry.get("pauses", True), hz=entry.get("hz", 60), drill=entry.get("drill", ""), moments=tuple(entry.get("moments", ())))
     return Game(setup, Player(**entry["red"]), Player(**entry["blue"]), reflexes=tuple(entry.get("reflexes", ("", ""))), sure=entry.get("sure", False))
 
 

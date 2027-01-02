@@ -3,6 +3,7 @@ import json
 import random
 import time
 from collections import Counter
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -12,7 +13,7 @@ from training.match import Match, Setup
 from training import journal
 from training.plan import KINDS, setup
 from training.ratings import rate, table
-from training.rollout import Player, play
+from training.rollout import Game, Player, play
 
 torch = pytest.importorskip("torch")
 from training.league import League, Lessons, Plan, State  # noqa: E402
@@ -552,3 +553,13 @@ def test_sharper_commanders_choose_as_with_less_warmth(tmp_path):
     assert len(some) == len(same) > 5
     for (a, p, v), (b, q, w) in zip(some, same):
         assert np.array_equal(a, b) and np.allclose(p, q, atol=1e-3) and v == pytest.approx(w, abs=1e-4)
+
+
+def test_training_takes_fewer_steps_and_says_so():
+    made = setup(random.Random(1), kind="assault")
+    assert made.hz == 30 and Setup().hz == 60
+    played = play(Game(replace(made, seconds=5.0), Player("Convoy"), Player("Warden")))
+    entry = json.loads(json.dumps(journal.match_entry(played)))
+    assert entry["hz"] == 30 and journal.game_of(entry).setup.hz == 30
+    del entry["hz"]
+    assert journal.game_of(entry).setup.hz == 60  # from before

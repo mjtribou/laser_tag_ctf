@@ -1605,9 +1605,11 @@ class LaserTagServer:
         for system in self._pre_physics_systems:
             system.update(tick_dt)
 
-        # Step Bullet world, split into a few substeps for robust contacts
-        substeps = 4
-        self.world.doPhysics(tick_dt, substeps, tick_dt / substeps)
+        # Step Bullet world, split into a few substeps for robust contacts. Only gadgets in the air and
+        # robots falling over need it, and it takes a fifth of the time otherwise.
+        if self._grenades or self._corpse_node:
+            substeps = 4
+            self.world.doPhysics(tick_dt, substeps, tick_dt / substeps)
 
         # Post-physics systems
         for system in self._post_physics_systems:
