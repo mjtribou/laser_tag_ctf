@@ -131,6 +131,24 @@ function meetings() {
       return [n, `Now ${pct(q[1])} ± ${Math.round(100 * q[3])}.${stretches ? m.moved ? ' It has moved more than luck explains.' : ' No clear change so far.' : ''}`, chart([[n, m.line]], {H:150, mark:.5, low:.5 - far, high:.5 + far, unit:'matches'})]; })));
 }
 
+function thenAndNow() {
+  const {window:count, first, sides, versions} = D.then, [attackers, defenders] = Object.values(D.sides), since = first ? `${first.toFixed(1)} h into this run` : 'the start of this run';
+  const near = (a, b) => `${Math.round(100 * (a[0] - b[0]))} ± ${Math.round(100 * Math.hypot(a[1], b[1]))}`, named = (v, h) => v === 'now' ? 'Today' : h ? `${h.toFixed(1)} h` : 'The start';
+  const panel = (i, they, we) => {
+    const s = sides[i], old = `against ${they} from ${first ? 'then' : 'the start'}`, today = `against today’s ${they}`, a = s.rows.all[versions[0][0]], b = s.rows.all.now, clear = a && b && Math.abs(a[0] - b[0]) > Math.hypot(a[1], b[1]);
+    SLOT[old] = 'var(--s2)'; SLOT[today] = 'var(--s1)';
+    return [`Have the ${they} learned?`, !a || !b ? 'Too few matches lately to tell.' : `Today’s ${we} win ${pct(a[0])} against ${they} from ${since}, and ${pct(b[0])} against today’s: ${near(a, b)} points ${clear ? a[0] > b[0] ? `apart, so the ${they} have probably got better.` : `apart, so the ${they} have probably got worse.` : 'apart, which is no clear difference.'}`,
+      chart([[old, s.then], [today, s.now]], {...PAIR(), mark:.5, low:.35, high:.7, unit:'matches'})];
+  };
+  const key = el('div', {className:'legend'}); for (const [c, text] of [['--s2', `Against the others as they were at ${since}`], ['--s1', 'Against the others as they are now']]) { const i = el('i'); i.style.borderColor = `var(${c})`; key.append(el('span', {}, i, text)); }
+  const heads = versions.map(([v, h]) => named(v, h)), cell = (n, head) => { const v = versions[heads.indexOf(head)][0], s = sides[attackers.includes(n) || n === 'All attackers' ? 0 : 1].rows[n.startsWith('All') ? 'all' : n][v];
+    return s && {text:`${Math.round(100 * s[0])} ± ${Math.round(100 * s[1])}`, value:s[0], tip:`${pct(s[0])} ± ${Math.round(100 * s[1])}\n${n}, against the others from: ${head.toLowerCase()}\n${s[2]} matches`}; };
+  card('Then and now', `Both sides may learn and still be level with each other. This takes that apart: it has today’s commanders play the other side as it used to be. If they win more against the old ones than against today’s, then the others have found answers since. Every opponent counts the same, over the last ${count} rounds of training, and the shaded bands are how far luck could move it.`,
+    key, small(panel(0, 'defenders', 'attackers'), panel(1, 'attackers', 'defenders')),
+    el('h3', {textContent:'Today’s commanders against the others, by when those are from', style:'font-size:14px;margin:16px 0 0'}), el('p', {textContent:'Rounds won, in %. Empty where some of them met too seldom lately.'}),
+    heat(['All attackers', ...attackers, 'All defenders', ...defenders], heads, cell, split));
+}
+
 // ---------- The page ----------
 const state = el('span', {className:'state'}), more = el('nav');
 function draw() {
@@ -153,6 +171,7 @@ function draw() {
       : [el('div', {className:'plot'}, chart(learners().map(n => [n, smooth(of(n, 'scripted'))]), {W, H:W > 600 ? 320 : 260, mark:.5, ends:true}))]));
   if (D.balance?.lines) balance();
   if (Object.keys(D.meetings?.pairs ?? {}).length) meetings();
+  if (D.then?.sides) thenAndNow();
   reflexes(D.agents?.reflex);
   const plain = scripted.some(n => n.startsWith('Comet')) ? 'Comet only rushes and shoots: above 50% means that tactics pay. ' : '';
   card(`Share of ${point} won, by opponent`, `${plain}Each point counts at least the last ten rounds of training, so small wiggles are luck.`, small(...scripted.map(o =>

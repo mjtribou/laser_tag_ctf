@@ -462,3 +462,37 @@ def test_luck_alone_rarely_counts_as_moving():
         said = np.mean([report._beyond_luck(x, free) for x in dice.chisquare(free, 4000)])
         assert 0.004 < said < 0.018, (free, said)
     assert not report._beyond_luck(0.0, 0) and report._beyond_luck(40.0, 7)
+
+
+def test_the_report_tells_who_has_learned():
+    """Attackers who get better while defenders stay as they are, in a league that has everyone play the hard ones more often."""
+    from training import report
+
+    dice, hours, matches = np.random.default_rng(4), {r: r / 10 for r in range(1, 41)}, []
+    sides, easy = [["Raider", "Legion"], ["Bastion", "Hawk"]], "Hawk"
+
+    def play(r, red, blue, chance, count):
+        for _ in range(count):
+            won = int(dice.binomial(6, chance))
+            matches.append({"round": r, "red": dict(zip(("name", "file"), red)), "blue": dict(zip(("name", "file"), blue)), "captures": [won, 6 - won]})
+
+    for r in range(1, 41):
+        for a in sides[0]:
+            for b in sides[1]:
+                now, then, plus = 0.4 + r / 200, 0.4, 0.2 if b == easy else 0.0
+                newest = [(a, f"w/{a}-{r:04}.npz"), (b, f"w/{b}-{r:04}.npz")]
+                play(r, *newest, now + plus, 12)
+                play(r, newest[0], (f"{b}-old", f"olds/before_{b}-0109.npz"), now + plus, 1 if b == easy else 8)
+                play(r, (f"{a}-old", f"olds/before_{a}-0109.npz"), newest[1], then + plus, 4)
+                play(r, newest[0], (f"{b}-3-old", f"olds/before_{b}-0054.npz"), 0.0, 4)
+                if r > 20:
+                    play(r, newest[0], (f"{b}-1", f"w/{b}-0018.npz"), now + plus, 2)
+    out = report._then_and_now(matches, hours, sides)
+    assert out["versions"] == [["old", 0.0], ["1", 1.8], ["now", None]] and out["first"] == 0.0, "nothing from runs before this one but what it began with"
+    attackers, defenders = (s["rows"]["all"] for s in out["sides"])
+    assert abs(attackers["old"][0] - attackers["now"][0]) < 0.04 and attackers["old"][0] == pytest.approx(0.65, abs=0.03), "the easy one counts as much as the other"
+    assert defenders["old"][0] - defenders["now"][0] == pytest.approx(0.15, abs=0.04) and defenders["old"][1] < 0.04
+    assert out["sides"][1]["rows"]["Hawk"]["now"][0] < 0.3 < out["sides"][1]["rows"]["Bastion"]["now"][0]
+    then, now = (out["sides"][1][k] for k in ("then", "now"))
+    assert then[0][0] == 2.0 and then[-1][0] == 4.0 and now[-1][1] < now[0][1] - 0.05 and abs(then[-1][1] - then[0][1]) < 0.06
+    assert report._then_and_now([m for m in matches if "-" not in m["red"]["name"] + m["blue"]["name"]], hours, sides) == {}, "no older copies"

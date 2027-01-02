@@ -212,6 +212,55 @@ def _meetings(matches: List[Dict[str, Any]], hours: Dict[int, float]) -> Dict[st
     return {"pairs": pairs, "moved": _beyond_luck(unlike, free), "stretches": free > 0, "window": WINDOW}
 
 
+ENOUGH_EACH = 8  # matches of two commanders for their share to count
+
+
+def _evenly(met: Dict[Any, List[Tuple[int, int, int]]], mine: Sequence[str], theirs: Sequence[str], version: str, last: int) -> Optional[List[float]]:
+    """Return what share of the rounds some win against others of one version, how unsure that is, and how many matches it is from, up to a round of training.
+
+    Everyone counts the same, however often they met: the league has them play the
+    hard ones more often, so a plain average would make old copies look strong.
+    """
+    cells = []
+    for me in mine:
+        for you in theirs:
+            pairs = [c for r, *c in met.get((me, you, version), ()) if last - LATELY < r <= last]
+            if len(pairs) < ENOUGH_EACH or not (share := _of_rounds(pairs)):
+                return None
+            cells.append(share)
+    return [round(float(np.mean([c[0] for c in cells])), 4), round(sum(c[1] ** 2 for c in cells) ** 0.5 / len(cells), 4), sum(c[2] for c in cells)]
+
+
+def _then_and_now(matches: List[Dict[str, Any]], hours: Dict[int, float], sides: Sequence[Sequence[str]]) -> Dict[str, Any]:
+    """Return how today's commanders do against the other side as it was at some time and as it is now. What they do worse now is what the others have learned."""
+    met: Dict[Any, List[Tuple[int, int, int]]] = defaultdict(list)
+    age = {"now": None}
+    for e in matches:
+        for i, (side, other) in enumerate((("red", "blue"), ("blue", "red"))):
+            me, you = e[side], e[other]
+            if not me.get("file") or "-" in me["name"] or not you.get("file"):
+                continue
+            name, _, copy = you["name"].partition("-")
+            if copy.isdigit():
+                made = Path(you["file"]).stem.rpartition("-")[2]
+                age[copy] = hours.get(int(made), 0.0) if made.isdigit() else 0.0
+            elif copy == "old":  # what this run began with. Those of runs before have longer names
+                age[copy] = 0.0
+            elif copy:
+                continue
+            met[me["name"], name, copy or "now"].append((e["round"], e["captures"][i], e["captures"][1 - i]))
+    then = sorted((v for v in age if v != "now"), key=lambda v: age[v])
+    last = max(hours, default=0)
+    if not then or not last:
+        return {}
+    out: Dict[str, Any] = {"window": LATELY, "first": age[then[0]], "sides": [], "versions": [[v, age[v]] for v in then] + [["now", None]]}
+    for mine, theirs in (sides, sides[::-1]):
+        lines = {v: [[hours[r], s[0], s[2], s[1]] for r in range(LATELY, last + 1, max(1, last // POINTS)) if r in hours and (s := _evenly(met, mine, theirs, v, r))] for v in (then[0], "now")}
+        rows = {n: {v: _evenly(met, some, theirs, v, last) for v in age} for n, some in [("all", mine), *((n, [n]) for n in mine)]}
+        out["sides"].append({"then": lines[then[0]], "now": lines["now"], "rows": rows})
+    return out if any(s["now"] for s in out["sides"]) else {}
+
+
 # ---------- The agent that robots share ----------
 # By name, where a match says which teams had it. Before there was one for everything, there was one for fights and one for looking.
 AGENTS = {"reflex": "reflexes", "duel": "duels", "fighter": "fighters"}
@@ -344,7 +393,8 @@ def collect(folder: Path, recent: int = RECENT, since: int = 0) -> Dict[str, Any
         "arenas": {n: {a: [round(float(np.mean(v)), 3), len(v)] for a, v in row.items()} for n, row in arenas.items()},
         "agents": {name: agent for name in AGENTS if (agent := _agent(folder, name, matches, hours, since))},
         "sides": {what: [s.name for s in likes.values() if s.side == team] for team, what in enumerate(("Attackers", "Defenders"))} if towns else {},
-        "balance": _balance(matches, hours, since) if towns else {}, "meetings": _meetings(matches, hours) if towns else {}, "lines": lines, "styles": {s.name: s.about for s in likes.values()},
+        "balance": _balance(matches, hours, since) if towns else {}, "meetings": _meetings(matches, hours) if towns else {},
+        "then": _then_and_now(matches, hours, [[s.name for s in likes.values() if s.side == team] for team in (0, 1)]) if towns else {}, "lines": lines, "styles": {s.name: s.about for s in likes.values()},
         "captures": round(float(np.mean([sum(e["captures"]) for e in late])), 2) if late else 0,
     }
 
