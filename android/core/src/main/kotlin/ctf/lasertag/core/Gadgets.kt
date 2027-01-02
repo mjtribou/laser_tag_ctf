@@ -8,7 +8,7 @@ import kotlin.math.sqrt
 
 /** What to take along besides a blaster, as in game/gadgets.py. What each of them does is in the server's [Rules]. */
 enum class Gadget(val key: String, val label: String, val about: List<String>) {
-    BLAST("blast", "Blast", listOf("takes out whoever", "is near")),
+    BLAST("blast", "Blast", listOf("takes two bars from", "whoever is near")),
     SMOKE("smoke", "Smoke", listOf("nobody sees", "through the cloud")),
     SENSOR("sensor", "Sensor", listOf("shows enemies near", "it on your map"));
 

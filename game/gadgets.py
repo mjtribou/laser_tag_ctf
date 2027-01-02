@@ -18,7 +18,7 @@ BLAST, SMOKE, SENSOR = "blast", "smoke", "sensor"
 GADGETS = (BLAST, SMOKE, SENSOR)  # in the order in which they are listed, and in which networks know them
 USUAL = BLAST
 ABOUT = {  # for those who have to choose
-    BLAST: ("Blast", "takes out whoever is near when it goes off"),
+    BLAST: ("Blast", "takes two bars from whoever is near when it goes off"),
     SMOKE: ("Smoke", "nobody sees through the cloud"),
     SENSOR: ("Sensor", "shows enemies near it on your team's map"),
 }

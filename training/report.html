@@ -233,7 +233,7 @@ function reach({ends, pairs}) {
 }
 
 // ---------- Grenades ----------
-const GRENADES = {blast:['Blast', 'Goes off and takes out whoever is close.'], smoke:['Smoke', 'Hides what is behind it from everyone.'], sensor:['Sensor', 'Shows its own team who comes near.']};
+const GRENADES = {blast:['Blast', 'Goes off and takes two of three bars from whoever is close.'], smoke:['Smoke', 'Hides what is behind it from everyone.'], sensor:['Sensor', 'Shows its own team who comes near.']};
 function grenades(sides, shown) {
   const {now, lines} = D.gadgets ?? {}; if (!now) return;
   const box = card('Grenades', 'Each robot takes one kind into a round. This is the share of each commander’s robots that begin with it. A third each would be no preference.', legend()), rank = n => D.lines[n] ? 0 : D.scripted[n] ? 1 : 2;

@@ -72,7 +72,7 @@
     "grenade_fuse": 3.0,
     "grenade_radius": 10.0,
     "grenade_knockback": 100.0,
-    "grenade_hits": 3,
+    "grenade_hits": 2,
     "grenade_supply": 1,
     "grenade_wait_seconds": 15.0,
     "shots_per_mag": 20,

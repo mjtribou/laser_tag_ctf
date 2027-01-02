@@ -73,6 +73,18 @@ def test_what_a_grenade_costs(costs, alive):
         assert blue.alive is alive and red.alive
 
 
+def test_in_the_game_one_blast_hurts_and_two_take_out():
+    match, server, red, blue = _duel(grenade_fuse=0.0)
+    with match.world():
+        while server.game_mode.phase != "live":
+            match.tick()
+        for left in (1, 0):
+            server._spawn_grenade(red, 0.0)
+            list(server._grenades.values())[-1]["ball"].at = (blue.x + 1.0, blue.y, blue.z)
+            server._update_grenades()
+            assert blue.alive is bool(left) and round(3 * blue.health) == left
+
+
 def test_commanders_know_how_much_their_robots_can_take():
     match, server, red, blue = _duel()
     with match.world():

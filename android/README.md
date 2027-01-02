@@ -36,7 +36,7 @@ The menu lists the servers on your local network by themselves, with the arena a
 | Scoreboard | Top right | Y or Select |
 | Menu | Top left, or go back | Start |
 
-Before every round you choose a gadget to throw: Blast takes out whoever is near, Smoke hides what is behind it from people and robots, and a Sensor shows enemies near it on the map. Shoot enemy sensors to break them. You choose a blaster, too: Pulse, Scatter for close up, or Longshot for far away. What you choose while you are out you get in the next round, and the app remembers it. Only two in a team can have the same blaster; if yours is taken, its card says what you get instead. The marks of the crosshair move apart as far as your shots may stray, which is more the faster you go.
+Before every round you choose a gadget to throw: Blast takes two of the three bars from whoever is near, Smoke hides what is behind it from people and robots, and a Sensor shows enemies near it on the map. Shoot enemy sensors to break them. You choose a blaster, too: Pulse, Scatter for close up, or Longshot for far away. What you choose while you are out you get in the next round, and the app remembers it. Only two in a team can have the same blaster; if yours is taken, its card says what you get instead. The marks of the crosshair move apart as far as your shots may stray, which is more the faster you go.
 
 A tap fires one shot at what was in the crosshair when your finger came down, also while other fingers move and aim. It has to be shorter than 0.2 seconds and hardly move, or it is a slide. **Tap to fire** and **Show fire buttons** in the settings turn either way of firing off, though the buttons stay if you turn tapping off. While you are out of a round, a tap goes on to the next teammate.
 
