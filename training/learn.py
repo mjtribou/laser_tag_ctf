@@ -2,15 +2,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, Iterator, List, Optional, Sequence
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 import numpy as np
 import torch
 
 from game.commander.plans import PLAN_COLUMN
 
-from .net import Batch, MapNet, Maps, Net, all_parameters, judge, judge_spots
+from .net import Batch, Choir, MapNet, Maps, Net, all_parameters, choir, judge, judge_spots
 from .rewards import Style
+from .rollout import join
 from .taste import WELL_STAFFED, neglect, regret, staffing, taste
 
 
@@ -31,8 +32,8 @@ class Recipe:
 
 def _batches(data: Dict[str, np.ndarray], size: int, device: Any = "cpu") -> Iterator[Dict[str, torch.Tensor]]:
     data = dict(data)
-    maps = {k: torch.from_numpy(v).to(device) for k, v in data.pop("maps", {}).items()}  # the same for all
-    tensors = {k: torch.from_numpy(v).to(device) for k, v in data.items()}
+    maps = {k: torch.as_tensor(v, device=device) for k, v in data.pop("maps", {}).items()}  # the same for all
+    tensors = {k: torch.as_tensor(v, device=device) for k, v in data.items()}
     n = len(data["whole"])
     for pick in torch.randperm(n).to(device).split(size):
         if len(pick) >= min(64, n):
@@ -48,6 +49,14 @@ def _look(net: Net, b: Dict[str, torch.Tensor]):
     outputs, values = net(seen)
     likely, choice = judge(outputs, b["actions"], b["may_keep"], net.layout)
     return likely, choice, values, outputs
+
+
+def _look_together(net: Choir, b: Dict[str, torch.Tensor], maps: Dict[str, torch.Tensor]) -> List[Tuple[torch.Tensor, ...]]:
+    """Return what _look does for each of those who sing in a choir."""
+    count, many = len(b["which"]) // net.size, len(maps["facts"])
+    whose = torch.arange(net.size, device=b["which"].device).repeat_interleave(count)
+    found = _look(net, {**b, **{k: v.repeat(net.size, *[1] * (v.dim() - 1)) for k, v in maps.items()}, "which": b["which"] + many * whose})
+    return list(zip(*(v.split(count) for v in found)))
 
 
 def imitate(net: Net, optimiser: torch.optim.Optimizer, data: Dict[str, np.ndarray], size: int = 512, train: bool = True) -> Dict[str, float]:
@@ -107,26 +116,36 @@ def improve_all(pupils: Sequence[Pupil], optimiser: torch.optim.Optimizer, recip
         datas.append({**p.data, "gain": (gain - gain.mean()) / (gain.std() + 1e-6)})
     logs: List[Dict[str, list]] = [{k: [] for k in ("policy", "value_miss", "openness", "change", "clipped", "taste", "staffing", "neglect")} for _ in pupils]
     parameters, done, device = all_parameters([p.net for p in pupils]), 0, next(pupils[0].net.parameters()).device
+    counts, all_ = [len(d["whole"]) for d in datas], join(datas)
+    maps = {k: torch.as_tensor(v, device=device) for k, v in all_.pop("maps", {}).items()}
+    rows, together = {k: torch.as_tensor(v, device=device) for k, v in all_.items()}, choir([p.net for p in pupils])
     for _ in range(recipe.rounds):
-        for batches in zip(*(_batches(d, recipe.size, device) for d in datas)):
+        picks = [(torch.randperm(n) + sum(counts[:i])).split(recipe.size) for i, n in enumerate(counts)]
+        for some in zip(*([pick for pick in each if len(pick) >= min(64, n)] for each, n in zip(picks, counts))):
+            b, sizes = {k: v[torch.cat(some).to(device)] for k, v in rows.items()}, [len(pick) for pick in some]
+            batches = [{**dict(zip(b, parts)), **maps} for parts in zip(*(v.split(sizes) for v in b.values()))]
+            if together is not None and len(set(sizes)) == 1:
+                looks = _look_together(together, b, maps)
+            else:
+                looks = [_look(p.net, one) for p, one in zip(pupils, batches)]
             optimiser.zero_grad()
-            for p, b, price, log in zip(pupils, batches, prices, logs):
-                (_loss(p, b, price, recipe, log) / len(pupils)).backward()
+            (sum(_loss(p, one, look, price, recipe, log) for p, one, look, price, log in zip(pupils, batches, looks, prices, logs)) / len(pupils)).backward()
             torch.nn.utils.clip_grad_norm_(parameters, 0.5)
             optimiser.step()
         done += 1
-        if np.mean([log["change"][-8:] for log in logs]) > recipe.enough:
+        if torch.stack([v for log in logs for v in log["change"][-8:]]).mean() > recipe.enough:
             break
     out = []
-    for data, log in zip(datas, logs):
-        spread, means = float(np.var(data["returns"])), {k: round(float(np.mean(v)), 4) for k, v in log.items() if v}
+    logs = [{k: [x for x in torch.stack(v).tolist() if x == x] if v else [] for k, v in log.items()} for log in logs]  # all at once, as asking the graphics card for a number means waiting for it
+    for p, log in zip(pupils, logs):
+        spread, means = float(np.var(p.data["returns"])), {k: round(float(np.mean(v)), 4) for k, v in log.items() if v}
         out.append({**means, "rounds": done, "explained": round(1 - means["value_miss"] / max(spread, 1e-6), 3)})
     return out
 
 
-def _loss(p: Pupil, b: Dict[str, torch.Tensor], price: float, recipe: Recipe, log: Dict[str, list]) -> torch.Tensor:
+def _loss(p: Pupil, b: Dict[str, torch.Tensor], look: Tuple[torch.Tensor, ...], price: float, recipe: Recipe, log: Dict[str, list]) -> torch.Tensor:
     net, style = p.net, p.style
-    likely, choice, values, outputs = _look(net, b)
+    likely, choice, values, outputs = look
     bots = b["is_bot"].float()
     n = bots.sum()
     shift = likely - b["likely"]
@@ -142,13 +161,12 @@ def _loss(p: Pupil, b: Dict[str, torch.Tensor], price: float, recipe: Recipe, lo
     if p.attacks:  # whether anyone is sent is known when orders are given, too
         left, loose = neglect(outputs, b["is_bot"], b["mates"], b["whole"], b["may_keep"], net.layout)
         duty = price * recipe.duty * (regret(left) * loose).sum() / n
-        if loose.sum() > 0:
-            log["neglect"].append(float((left * loose).sum().detach() / loose.sum()))
+        log["neglect"].append(((left * loose).sum() / loose.sum()).detach())  # not a number if it never does
     staffed = staffing(outputs, b["is_bot"], b["mates"], net.layout)
     with torch.no_grad():
-        log["change"].append(float((((ratio - 1) - shift) * bots).sum() / n))
-        log["clipped"].append(float((((ratio - 1).abs() > recipe.clip) * bots).sum() / n))
+        log["change"].append((((ratio - 1) - shift) * bots).sum() / n)
+        log["clipped"].append((((ratio - 1).abs() > recipe.clip) * bots).sum() / n)
     for k, v in (("policy", policy), ("value_miss", miss), ("openness", openness), ("taste", liking), ("staffing", staffed)):
-        log[k].append(float(v.detach()))
+        log[k].append(v.detach())
     return (policy + effort + duty + recipe.value * miss - recipe.openness * openness - recipe.taste * p.indulge * liking.clamp(max=style.plenty if style else 0.0)
             - recipe.staffing * staffed.clamp(max=WELL_STAFFED))

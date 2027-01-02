@@ -13,10 +13,10 @@ from game.commander.plans import LAYOUT  # noqa: E402
 from game.commander.policy import load  # noqa: E402
 from training.crew import Crew  # noqa: E402
 from training.league import TOGETHER, League, Plan  # noqa: E402
-from training.learn import Pupil, Recipe, improve_all  # noqa: E402
-from training.net import all_parameters, network, share, shared  # noqa: E402
+from training.learn import Pupil, Recipe, _look, _look_together, improve_all  # noqa: E402
+from training.net import all_parameters, choir, network, share, shared  # noqa: E402
 from training.plan import KINDS, setup  # noqa: E402
-from training.rollout import Game, Player, pack, play  # noqa: E402
+from training.rollout import Game, Player, join, pack, play  # noqa: E402
 from training.unite import unite  # noqa: E402
 
 
@@ -65,6 +65,34 @@ def test_they_learn_from_each_others_matches(matches):
     assert len(logs) == 2 and all(log["rounds"] == 1 for log in logs)
     assert shared(after) and not np.array_equal(after[0]["trunk1.weight"], before[0]["trunk1.weight"])
     assert not np.array_equal(after[0]["orders.bias"] - before[0]["orders.bias"], after[1]["orders.bias"] - before[1]["orders.bias"])
+
+
+def test_matches_can_be_packed_one_at_a_time(matches):
+    traces = matches[1][0] + matches[1][1]
+    at_once, later = pack(traces), join([pack([t]) for t in traces])
+    assert set(at_once) == set(later)
+    for name in set(at_once) - {"maps", "which"}:
+        assert at_once[name].dtype == later[name].dtype and np.array_equal(at_once[name], later[name]), name
+    assert len(at_once["maps"]["facts"]) == len(later["maps"]["facts"])
+    for name, tables in at_once["maps"].items():
+        assert np.array_equal(tables[at_once["which"]], later["maps"][name][later["which"]]), name
+
+
+def test_a_choir_sings_what_each_would_alone(matches):
+    nets, traces = [_different(5), _different(6)], matches[1]
+    assert choir(nets) is None and choir(nets[:1]) is None
+    share(nets)
+    packs = [pack(t) for t in traces]
+    n = min(len(p["whole"]) for p in packs)
+    both = join([{k: v if k == "maps" else v[:n] for k, v in p.items()} for p in packs])
+    maps = {k: torch.as_tensor(v) for k, v in both.pop("maps").items()}
+    b = {k: torch.as_tensor(v) for k, v in both.items()}
+    sung = _look_together(choir(nets), b, maps)
+    for i, net in enumerate(nets):
+        for one, other in zip(_look(net, {**{k: v[i * n:(i + 1) * n] for k, v in b.items()}, **maps}), sung[i]):
+            assert torch.allclose(one, other, atol=1e-4)
+    sum(s[2].sum() for s in sung).backward()
+    assert not torch.allclose(nets[0].value1.bias.grad, nets[1].value1.bias.grad) and nets[0].trunk1.weight.grad is not None
 
 
 def test_a_shared_network_learns_to_play_like_each_of_them(matches):

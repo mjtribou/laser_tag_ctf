@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -16,7 +16,7 @@ from game.reflexes import load as load_reflexes
 
 from .drills import LateWatcher, Watcher
 from .fights import Record
-from .maps import pack_maps
+from .maps import NOWHERE, pack_maps
 from .match import Match, Result, Setup
 from .plan import KINDS
 from .rewards import HABITS, habits, standing, styles, won
@@ -245,4 +245,35 @@ def pack(traces: List[Trace], gamma: float = 0.99, smooth: float = 0.95) -> Dict
         out["likely"] = padded([k for t in traces for k in t.likely], most[0])
     if isinstance(views[0], SpotView):
         out.update(pack_maps(views))
+    return out
+
+
+def join(packs: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """Put together what came of ``pack``, as if it had been packed at once. Each map is there once."""
+    names, out = [k for k in packs[0] if all(k in p for p in packs)], {}
+    for name in names:
+        if name == "maps":
+            continue
+        rows = [p[name] for p in packs]
+        if rows[0].ndim < 2 or len({r.shape[1:] for r in rows}) == 1:
+            out[name] = np.concatenate(rows)
+            continue
+        size, ends = max(r.shape[1] for r in rows), np.cumsum([len(r) for r in rows])
+        full = np.full((ends[-1], size, *rows[0].shape[2:]), NOWHERE if name == "at" else 0, rows[0].dtype)
+        for r, end in zip(rows, ends):
+            full[end - len(r):end, :r.shape[1]] = r
+        out[name] = full
+    if "maps" in names:
+        numbers: Dict[bytes, int] = {}
+        kept, which = [], []
+        for p in packs:
+            new = []
+            for i, facts in enumerate(p["maps"]["facts"]):
+                mark = facts.tobytes()
+                if mark not in numbers:
+                    numbers[mark] = len(numbers)
+                    kept.append({k: v[i] for k, v in p["maps"].items()})
+                new.append(numbers[mark])
+            which.append(np.array(new)[p["which"]])
+        out["which"], out["maps"] = np.concatenate(which), {k: np.stack([m[k] for m in kept]) for k in kept[0]}
     return out

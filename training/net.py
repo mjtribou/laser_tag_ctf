@@ -1,6 +1,7 @@
 """The commander's network in PyTorch, for training. game/commander/policy.py runs the same weights with numpy."""
 from __future__ import annotations
 
+from functools import lru_cache
 from typing import Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 import numpy as np
@@ -83,6 +84,12 @@ def all_parameters(nets: Sequence[Net]) -> List[nn.Parameter]:
     return list(dict.fromkeys(p for net in nets for p in net.parameters()))
 
 
+@lru_cache(maxsize=None)
+def _among(some: Tuple[int, ...], many: int, device: torch.device) -> torch.Tensor:
+    """Return 1 for some numbers and 0 for the others. Kept, as sending a list to the graphics card takes as long as a lot of sums there."""
+    return torch.tensor([float(i in some) for i in range(many)], device=device)
+
+
 def judge(outputs: torch.Tensor, actions: torch.Tensor, may_keep: torch.Tensor, layout: Layout = CLASSIC) -> Tuple[torch.Tensor, torch.Tensor]:
     """Return how likely each bot's action was, and how open its choice, both as in policy.choose.
 
@@ -99,10 +106,12 @@ def judge(outputs: torch.Tensor, actions: torch.Tensor, may_keep: torch.Tensor, 
     for name in likely:
         if name == "keep":
             continue
-        jobs = [int(j) for j in layout.matters.get(name, Job)]
-        counts = sum((actions[..., 1] == j).float() for j in jobs)
-        rest = rest + counts * likely[name]
-        choice = choice + (p_job[..., jobs].sum(-1) if name in layout.matters else 1.0) * open_[name]
+        if name not in layout.matters:  # it does for every job
+            rest, choice = rest + likely[name], choice + open_[name]
+            continue
+        counts = _among(tuple(int(j) for j in layout.matters[name]), p_job.shape[-1], p_job.device)
+        rest = rest + counts[actions[..., 1]] * likely[name]
+        choice = choice + (p_job @ counts) * open_[name]
     keep = torch.where(may_keep, likely["keep"], torch.zeros_like(likely["keep"]))
     total = keep + (1 - actions[..., 0].float()) * rest
     p_new = torch.where(may_keep, logs["keep"][..., 0].exp(), torch.ones_like(keep))
@@ -237,3 +246,40 @@ def judge_spots(net: MapNet, r: Reading, m: Maps, actions: torch.Tensor, may_kee
 
 def network(layout: Layout) -> Net:
     return MapNet(layout) if layout.more else Net(layout)
+
+
+# ---------- Several at once ----------
+class _Voices(nn.Module):
+    """A layer of several networks that share its weights: of the rows that go in, each gets as many, one after the other."""
+
+    def __init__(self, each: Sequence[nn.Linear]) -> None:
+        super().__init__()
+        self.each = nn.ModuleList(each)
+
+    @property
+    def weight(self) -> nn.Parameter:
+        return self.each[0].weight
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        biases = torch.stack([one.bias for one in self.each]).repeat_interleave(len(x) // len(self.each), 0)
+        return nn.functional.linear(x, self.weight) + biases.view(len(x), *[1] * (x.dim() - 2), -1)
+
+
+class Choir(MapNet):
+    """Several networks that share weights, as one. It takes little longer than one of them, as most of the work is in starting each sum.
+
+    What goes in is that of the first, then as much of the second and so on. So are the maps, with all of them for each.
+    """
+
+    def __init__(self, nets: Sequence[MapNet]) -> None:
+        nn.Module.__init__(self)
+        self.layout, self.size = nets[0].layout, len(nets)
+        for name, _ in nets[0].named_children():
+            setattr(self, name, _Voices([getattr(net, name) for net in nets]))
+
+
+def choir(nets: Sequence[Net]) -> Optional[Choir]:
+    """Return several networks as one, or None if they do not share weights, or there is only one."""
+    if len(nets) < 2 or not all(isinstance(net, MapNet) for net in nets):
+        return None
+    return Choir(nets) if all(layer.weight is getattr(nets[0], name).weight for net in nets for name, layer in net.named_children()) else None

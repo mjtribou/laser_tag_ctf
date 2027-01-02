@@ -51,7 +51,7 @@ from .ratings import print_ratings, rate
 from .rewards import Style, styles
 from .crew import Crew
 from .upgrade import for_side, sharper, upgrade
-from .rollout import Game, Player, pack
+from .rollout import Game, Player, join, pack
 from .taste import head_start
 
 SCHOOL = "Rookie"
@@ -111,6 +111,7 @@ class Plan:
     reflexes: float = 0.0  # share of matches in which robots use what they are learning; in half of those only one team, to see what it is worth
     sure: bool = False  # those robots try nothing out: they choose what they think best, and do not learn
     only: Optional[int] = None  # the one team whose commanders learn. The others stay as they are, and are all that those play live
+    overlap: bool = False  # whether the next round begins while they still learn from the last one, with them as they were before
     turns: int = 0  # where one team attacks: for so many rounds of training only one side learns, and then the other. Both at once, if 0
 
 
@@ -124,6 +125,7 @@ class Lessons:
     indulge: Dict[str, float]  # as things were at the end of it
     fights: List[Dict[str, np.ndarray]] = field(default_factory=list)  # what robots chose by themselves
     sure: bool = False  # and whether without trying anything out
+    packs: Dict[str, list] = field(default_factory=dict)  # what the traces come to, if that has been worked out already
 
 
 class Teacher:
@@ -154,16 +156,22 @@ class Teacher:
                 self._crew.look_again()
 
     def ready(self, game: Game) -> Optional[Game]:
-        """Return a match with everyone as they are now, or None if one of them is still learning."""
+        """Return a match with everyone as they are now, or None if one of them is still learning.
+
+        With ``overlap`` they play as they were before that. What they learn from
+        such matches later is one update behind, which makes next to no
+        difference as every choice comes with how likely it was. But otherwise
+        all computers wait, which was a quarter of the time.
+        """
         if self._error:
             raise self._error
         who = {}
         for side in ("red", "blue"):
             player = getattr(game, side)
             if any(player.name == x.name for x in self._learners):
-                if player.name not in self._done:
+                if player.name not in self._done and not self._league.plan.overlap:
                     return None
-                who[side] = replace(player, file=self._done[player.name].file)
+                who[side] = replace(player, file=next(x.file for x in self._learners if x.name == player.name))
         latest = self._league.state.reflex  # matches do not wait for this one: it learns from what its last few versions did just as well
         return replace(game, **who, reflexes=tuple(f and latest for f in game.reflexes))
 
@@ -435,14 +443,16 @@ class League:
     def round(self, crew: Crew) -> None:
         """Play a round of matches, while everyone learns from the one before.
 
-        Nobody plays before they have learned from it. But they do not wait for
-        the others, so that the workers have something to do in the meantime.
+        Nobody plays before they have learned from it, unless the plan has an
+        overlap. But they do not wait for the others, so that the workers have
+        something to do in the meantime.
         """
         began, state = time.time(), self.state
         games = self.draw()
         teacher = Teacher(self, crew)
         state.round += 1
         traces: Dict[str, list] = {x.name: [] for x in state.learners}
+        packs: Dict[str, list] = {x.name: [] for x in state.learners}
         entries, fights = [], []
         for played in crew.play(games, ready=teacher.ready):
             entry = journal.match_entry(played, round=state.round, stage=state.stage)
@@ -455,11 +465,15 @@ class League:
             players = (played.game.red, played.game.blue)
             for team, me, you in ((TEAM_RED, *players), (TEAM_BLUE, *players[::-1])):
                 if team in played.traces:
-                    traces[me.name].append(played.traces[team])
+                    trace = played.traces[team]
+                    traces[me.name].append(trace)
+                    if trace.views:
+                        packs[me.name].append(pack([trace]))  # now, while others play, as it takes a while for a whole round
+                        trace.views = []  # which takes a lot of room, and has done its work
                     if me.name != you.name and not played.game.setup.drill:
                         self._note(me.name, you.name, played.result.score(team))
         teacher.finish()
-        self.lessons = Lessons(state.round, traces, entries, {x.name: self.indulge(x) for x in state.learners}, fights, self.plan.sure)
+        self.lessons = Lessons(state.round, traces, entries, {x.name: self.indulge(x) for x in state.learners}, fights, self.plan.sure, packs)
         waited = time.time() - began
         state.seconds += waited
         self.save()
@@ -493,7 +507,7 @@ class League:
         found = [(x, lessons.traces.pop(x.name)) for x in learners if lessons.traces.get(x.name)]
         if not found:
             return
-        pupils = [Pupil(self.nets[x.name], pack(traces), self.styles.get(x.style), lessons.indulge[x.name], self.kind.sides and self.side(x.name) == TEAM_RED) for x, traces in found]
+        pupils = [Pupil(self.nets[x.name], join(lessons.packs.pop(x.name)) if lessons.packs.get(x.name) else pack(traces), self.styles.get(x.style), lessons.indulge[x.name], self.kind.sides and self.side(x.name) == TEAM_RED) for x, traces in found]
         logs = improve_all(pupils, self.optimisers[self._together(learners)], self.recipe)
         for (learner, traces), log in zip(found, logs):
             self._graded(learner, traces, lessons, log)
@@ -591,6 +605,7 @@ def main() -> None:
     parser.add_argument("--steady", type=float, default=0.0, help="with --upgrade: how much likelier they are to keep an order to begin with")
     parser.add_argument("--warmth", type=float, default=1.0, help="with --upgrade: below 1 they leave less to chance, from then on")
     parser.add_argument("--turns", type=int, default=0, metavar="ROUNDS", help="with --kind assault: for so many rounds of training only one side learns, and then the other")
+    parser.add_argument("--overlap", action="store_true", help="begin the next round while they still learn from the last one")
     parser.add_argument("--shared", action="store_true", help="with --upgrade of a run from training.unite, or --kind assault: everyone learns from all matches, or all of their side")
     parser.add_argument("--duty", type=float, default=Recipe.duty, help="what it costs attackers to leave the flag lying with nobody sent for it, each time they decide, when winning a round is worth 1")
     parser.add_argument("--effort", type=float, default=Recipe.effort, help="what a new order costs, when winning a round is worth 1")
@@ -617,7 +632,7 @@ def main() -> None:
         parser.error("That drill is for --kind assault")
     torch.set_num_threads(args.threads)
     torch.manual_seed(args.seed)
-    league = League(journal.RUNS / args.run, Plan(matches=args.matches, live=args.live, past=args.past, arenas=arenas, drills=args.drills, drill=args.drill, reflexes=args.reflexes, sure=args.sure, only=next((side for side, name in SIDES.items() if name == args.only), None), turns=args.turns), Recipe(rate=args.rate, taste=args.taste, effort=args.effort, duty=args.duty, openness=args.openness), args.seed, args.kind, args.device)
+    league = League(journal.RUNS / args.run, Plan(matches=args.matches, live=args.live, past=args.past, arenas=arenas, drills=args.drills, drill=args.drill, reflexes=args.reflexes, sure=args.sure, only=next((side for side, name in SIDES.items() if name == args.only), None), turns=args.turns, overlap=args.overlap), Recipe(rate=args.rate, taste=args.taste, effort=args.effort, duty=args.duty, openness=args.openness), args.seed, args.kind, args.device)
     with Crew(args.workers, kind=league.state.kind, door=league.folder / "helpers.sock" if args.helpers else None) as crew:
         if not league.state.learners:
             if args.upgrade:

@@ -4,6 +4,7 @@ import random
 import time
 from collections import Counter
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -16,7 +17,7 @@ from training.ratings import rate, table
 from training.rollout import Game, Player, play
 
 torch = pytest.importorskip("torch")
-from training.league import League, Lessons, Plan, State  # noqa: E402
+from training.league import League, Lessons, Plan, State, Teacher  # noqa: E402
 from training.learn import Recipe  # noqa: E402
 from training.rewards import ROUND_STYLES, STYLES  # noqa: E402
 from training.tournament import schedule  # noqa: E402
@@ -563,3 +564,18 @@ def test_training_takes_fewer_steps_and_says_so():
     assert entry["hz"] == 30 and journal.game_of(entry).setup.hz == 30
     del entry["hz"]
     assert journal.game_of(entry).setup.hz == 60  # from before
+
+
+@pytest.mark.parametrize("overlap", [False, True])
+def test_matches_wait_for_those_who_still_learn_unless_rounds_overlap(tmp_path, overlap):
+    league = League(tmp_path, Plan(matches=4, live=1.0, past=0.0, overlap=overlap), Recipe(rounds=1, size=64, taste=0.0), seed=1, kind="assault")
+    league.begin_sides(None, together=True)
+    teacher = Teacher(league)
+    game, mine = league.draw()[0], {x.name: x for x in league.state.learners}
+    teacher._done = {}  # as if they had only just begun
+    found = teacher.ready(game)
+    assert (found is not None) is overlap
+    if overlap:
+        assert found.red.file == mine[game.red.name].file and Path(found.red.file).exists()
+    teacher._done = dict(mine)
+    assert teacher.ready(game) is not None
