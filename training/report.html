@@ -58,10 +58,10 @@ const learners = () => Object.keys(D.lines);
 const clock = s => new Date(1000 * s).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
 
 // ---------- A chart of lines through time ----------
-// series: [name, [[hours, value, how many it is based on], ...]]
+// series: [name, [[hours, value, how many it is based on, how far luck could move it], ...]]. The last two may be left out
 function chart(series, {format = pct, mark = null, W = 340, H = 170, ends = false, low = null, high = null, unit = '', from = 0} = {}) {
   series = series.filter(([n, p]) => p.length && !hidden.has(n)); if (!series.length) return el('p', {textContent:'Nothing yet.'});
-  const vals = series.flatMap(([, p]) => p.map(q => q[1])); if (mark != null) vals.push(mark);
+  const vals = series.flatMap(([, p]) => p.flatMap(q => [q[1] - (q[3] || 0), q[1] + (q[3] || 0)])); if (mark != null) vals.push(mark);
   const L = 40, B = 22, R = ends ? 112 : 10, end = Math.max(0.1, D.hours);
   let lo = Math.min(...vals), hi = Math.max(...vals); const pad = (hi - lo || 0.1) * 0.08; lo = low ?? lo - pad; hi = high ?? hi + pad;
   const span = end - from, x = h => L + (h - from) / span * (W - L - R), y = v => (H - B) - (v - lo) / (hi - lo) * (H - B - 8), s = svg('svg', {viewBox:`0 0 ${W} ${H}`, role:'img', 'aria-label':series.map(([n, p]) => `${n} ${format(p[p.length - 1][1])}`).join(', ')});
@@ -75,6 +75,7 @@ function chart(series, {format = pct, mark = null, W = 340, H = 170, ends = fals
     s.append(svg('line', {x1:x(h), x2:x(h), y1:8, y2:H - B, stroke:'var(--soft)', 'stroke-width':1}));
     if (ends) s.append(svg('text', x(h) < W / 2 ? {x:x(h) + 6, y:H - B - 8} : {x:x(h) - 6, y:H - B - 8, 'text-anchor':'end'}, text));
   }
+  for (const [n, p] of series) if (p.length > 1 && p[0][3] != null) s.append(svg('polygon', {points:[...p.map(q => [q[0], q[1] + q[3]]), ...p.map(q => [q[0], q[1] - q[3]]).reverse()].map(([h, v]) => `${x(h).toFixed(1)},${y(Math.max(lo, Math.min(hi, v))).toFixed(1)}`).join(' '), fill:color(n), opacity:.18}));
   for (const [n, p] of series) p.length > 1 ? s.append(svg('polyline', {points:p.map(q => `${x(q[0]).toFixed(1)},${y(q[1]).toFixed(1)}`).join(' '), fill:'none', stroke:color(n), 'stroke-width':2, 'stroke-linejoin':'round', 'stroke-linecap':'round'}))
     : s.append(svg('circle', {cx:x(p[0][0]), cy:y(p[0][1]), r:4, fill:color(n)}));
   if (ends) {  // names at the ends of the lines that are still going, moved apart if they are close
@@ -88,7 +89,7 @@ function chart(series, {format = pct, mark = null, W = 340, H = 170, ends = fals
     const b = s.getBoundingClientRect(), h = Math.max(from, Math.min(end, from + ((ev.clientX - b.x) / b.width * W - L) / (W - L - R) * span));
     hair.setAttribute('x1', x(h)); hair.setAttribute('x2', x(h)); hair.setAttribute('opacity', .5);
     const near = series.filter(([, p]) => h >= p[0][0] - .15 && h <= p[p.length - 1][0] + .15).map(([n, p]) => [n, p.reduce((a, c) => Math.abs(c[0] - h) < Math.abs(a[0] - h) ? c : a)]).sort((a, b) => b[1][1] - a[1][1]);
-    put(ev.clientX, ev.clientY, [`${h.toFixed(1)} h`, ...near.map(([n, q]) => `${format(q[1])}  ${n}${q[2] ? `, from ${q[2]} ${unit}` : ''}`)].join('\n'));
+    put(ev.clientX, ev.clientY, [`${h.toFixed(1)} h`, ...near.map(([n, q]) => `${format(q[1])}${q[3] ? ` ± ${Math.round(100 * q[3])}` : ''}  ${n}${q[2] ? `, from ${q[2]} ${unit}` : ''}`)].join('\n'));
   };
   hit.addEventListener('pointermove', look); hit.addEventListener('pointerdown', look); hit.addEventListener('pointerleave', () => { hair.setAttribute('opacity', 0); hush(); });
   return s;
@@ -121,6 +122,15 @@ function balance() {
     heat(Object.keys(NAMES).filter(k => arenas[k]?.all), places, (k, a) => { const s = arenas[k]?.[a]; return s && {text:Math.round(100 * s[0]), value:s[0], tip:`${pct(s[0])} ± ${Math.round(100 * s[1])}\n${NAMES[k]} on ${a}\n${s[2]} matches`}; }, split));
 }
 
+function meetings() {
+  const {pairs, moved, stretches, window:count} = D.meetings, [reds, blues] = Object.values(D.sides), rows = reds.flatMap(red => blues.filter(blue => pairs[red]?.[blue]).map(blue => [red, blue, pairs[red][blue]]));
+  const all = rows.flatMap(([, , m]) => m.line.flatMap(q => [q[1] - q[3], q[1] + q[3]])), far = Math.max(.15, ...all.map(v => Math.abs(v - .5)));  // the same scale for all, with even in the middle
+  const verdict = !stretches ? '' : moved ? ' Taken together, these have moved more than luck explains.' : ' Taken together, these have moved no more than luck alone would make them, so do not read much into the wiggles yet.';
+  card('Learned against learned', `Rounds won by the attacker when the newest versions of both meet, so each of them keeps finding answers to the other. Above 50% the attacker is ahead. Each point counts the last ${count} rounds of training, and the shaded band is how far luck could move it.${verdict}`,
+    small(...rows.map(([red, blue, m]) => { const n = `${red} against ${blue}`, q = m.line[m.line.length - 1]; SLOT[n] = SLOT[red];
+      return [n, `Now ${pct(q[1])} ± ${Math.round(100 * q[3])}.${stretches ? m.moved ? ' It has moved more than luck explains.' : ' No clear change so far.' : ''}`, chart([[n, m.line]], {H:150, mark:.5, low:.5 - far, high:.5 + far, unit:'matches'})]; })));
+}
+
 // ---------- The page ----------
 const state = el('span', {className:'state'}), more = el('nav');
 function draw() {
@@ -142,6 +152,7 @@ function draw() {
     ...(sides.length ? [small(...sides.map(([side, names]) => [side, `Against ${side === 'Attackers' ? 'defenders' : 'attackers'} with a script.`, chart(names.map(n => [n, smooth(of(n, 'scripted'))]), {...PAIR(), mark:.5})]))]
       : [el('div', {className:'plot'}, chart(learners().map(n => [n, smooth(of(n, 'scripted'))]), {W, H:W > 600 ? 320 : 260, mark:.5, ends:true}))]));
   if (D.balance?.lines) balance();
+  if (Object.keys(D.meetings?.pairs ?? {}).length) meetings();
   reflexes(D.agents?.reflex);
   const plain = scripted.some(n => n.startsWith('Comet')) ? 'Comet only rushes and shoots: above 50% means that tactics pay. ' : '';
   card(`Share of ${point} won, by opponent`, `${plain}Each point counts at least the last ten rounds of training, so small wiggles are luck.`, small(...scripted.map(o =>

@@ -4,6 +4,7 @@ import random
 import time
 from collections import Counter
 
+import numpy as np
 import pytest
 
 from game.commander.scripted import PERSONALITIES
@@ -428,3 +429,36 @@ def test_tournaments_between_attackers_and_defenders_keep_everyone_on_their_side
     who = [Player("Comet"), Player("Raider", "a.npz"), Player("Hawk-0003", "b.npz")]
     games = schedule(who, ["terraces"], 1, 60.0, 1, only_mixed=True, kind="assault")
     assert {(g.red.name, g.blue.name) for g in games} == {("Raider", "Comet"), ("Raider", "Hawk-0003"), ("Comet", "Hawk-0003")}
+
+
+def _met(won, rounds=40, each=20, red="Raider", blue="Hawk"):
+    """Return matches between two learners, where the attacker wins a round with the chance that ``won`` gives for each round of training."""
+    dice = np.random.default_rng(3)
+    return [{"round": r, "red": {"name": red, "file": f"{red}-{r:04}.npz"}, "blue": {"name": blue, "file": f"{blue}-{r:04}.npz"}, "captures": [a := int(dice.binomial(6, won(r))), 6 - a]}
+            for r in range(1, rounds + 1) for _ in range(each)]
+
+
+def test_the_report_shows_learners_against_each_other():
+    from training import report
+
+    hours = {r: r / 10 for r in range(1, 41)}
+    still, moving = _met(lambda r: 0.5), _met(lambda r: 0.35 + r / 130, blue="Spider")
+    others = [{**e, "blue": other} for e in still[:50] for other in ({"name": "Hawk-3", "file": "x.npz"}, {"name": "Viper defends"})]
+    out = report._meetings(still + moving + others, hours)
+    even, rising = (out["pairs"]["Raider"][n] for n in ("Hawk", "Spider"))
+    assert set(out["pairs"]) == {"Raider"} and set(out["pairs"]["Raider"]) == {"Hawk", "Spider"}, "no older copies, and nobody with a script"
+    assert not even["moved"] and rising["moved"] and out["moved"] and out["stretches"]
+    assert even["line"][0][0] == pytest.approx(0.4) and even["line"][-1][2] == 10 * 20, "from when there are enough matches, over the last ten rounds"
+    assert all(abs(share - 0.5) < 0.1 and 0.01 < margin < 0.08 for _, share, _, margin in even["line"])
+    assert rising["line"][-1][1] - rising["line"][0][1] > 0.15
+    assert not report._meetings(still, hours)["moved"] and report._meetings(still[:20], hours)["pairs"] == {}
+
+
+def test_luck_alone_rarely_counts_as_moving():
+    from training import report
+
+    dice = np.random.default_rng(5)
+    for free in (3, 7, 60):
+        said = np.mean([report._beyond_luck(x, free) for x in dice.chisquare(free, 4000)])
+        assert 0.004 < said < 0.018, (free, said)
+    assert not report._beyond_luck(0.0, 0) and report._beyond_luck(40.0, 7)

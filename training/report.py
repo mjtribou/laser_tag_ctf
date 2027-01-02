@@ -167,6 +167,51 @@ def _gadgets(matches: Sequence[Dict[str, Any]], late: Sequence[Dict[str, Any]], 
     } if any(now.values()) else {}
 
 
+def _beyond_luck(unlike: float, free: int) -> bool:
+    """Return whether groups differ by more than luck explains, all but once in a hundred times. ``unlike`` is their chi-squared (Wilson and Hilferty's rule)."""
+    return free > 0 and ((unlike / free) ** (1 / 3) - 1 + 2 / (9 * free)) / (2 / (9 * free)) ** 0.5 > 2.33
+
+
+def _of_rounds(pairs: Sequence[Sequence[int]]) -> Optional[List[float]]:
+    """Return what share of all rounds the first one won, how unsure that is as whole matches go one way or the other, and how many matches it is from."""
+    a, b = np.array(pairs, float).reshape(-1, 2).T
+    total = float((a + b).sum())
+    if not total:
+        return None
+    share = float(a.sum()) / total
+    return [share, 1.96 * float(((a - share * (a + b)) ** 2).sum()) ** 0.5 / total, len(a)]
+
+
+def _meetings(matches: List[Dict[str, Any]], hours: Dict[int, float]) -> Dict[str, Any]:
+    """Return how each attacker who learns does against each defender who does, the newest of both, through time.
+
+    Both keep changing, so what moves here is who has found an answer to whom. Few
+    matches are behind each point, so it also says how far luck could move it, and
+    whether separate stretches of the training differ by more than that.
+    """
+    found: Dict[Tuple[str, str], Dict[int, List[List[int]]]] = defaultdict(lambda: defaultdict(list))
+    for e in matches:
+        if all(e[side].get("file") and "-" not in e[side]["name"] for side in ("red", "blue")):
+            found[e["red"]["name"], e["blue"]["name"]][e["round"]].append(e["captures"])
+    pairs: Dict[str, Dict[str, Any]] = defaultdict(dict)
+    unlike, free = 0.0, 0
+    for (red, blue), by_round in sorted(found.items()):
+        first, last, line = min(by_round), max(by_round), []
+        for r in range(first, last + 1, max(1, (last - first) // POINTS)):
+            s = _of_rounds([c for q in range(r - WINDOW + 1, r + 1) for c in by_round.get(q, ())])
+            if s and s[2] >= ENOUGH and r in hours:
+                line.append([hours[r], round(s[0], 3), s[2], round(s[1], 3)])
+        stretches = [s for start in range(first, last + 1, WINDOW) if (s := _of_rounds([c for q in range(start, start + WINDOW) for c in by_round.get(q, ())])) and s[2] >= ENOUGH and s[1]]
+        if not line:
+            continue
+        sure = [(1.96 / margin) ** 2 for _, margin, _ in stretches]
+        middle = sum(w * s[0] for w, s in zip(sure, stretches)) / sum(sure) if sure else 0.0
+        apart = sum(w * (s[0] - middle) ** 2 for w, s in zip(sure, stretches))
+        unlike, free = unlike + apart, free + max(0, len(stretches) - 1)
+        pairs[red][blue] = {"line": line, "moved": _beyond_luck(apart, len(stretches) - 1)}
+    return {"pairs": pairs, "moved": _beyond_luck(unlike, free), "stretches": free > 0, "window": WINDOW}
+
+
 # ---------- The agent that robots share ----------
 # By name, where a match says which teams had it. Before there was one for everything, there was one for fights and one for looking.
 AGENTS = {"reflex": "reflexes", "duel": "duels", "fighter": "fighters"}
@@ -299,7 +344,7 @@ def collect(folder: Path, recent: int = RECENT, since: int = 0) -> Dict[str, Any
         "arenas": {n: {a: [round(float(np.mean(v)), 3), len(v)] for a, v in row.items()} for n, row in arenas.items()},
         "agents": {name: agent for name in AGENTS if (agent := _agent(folder, name, matches, hours, since))},
         "sides": {what: [s.name for s in likes.values() if s.side == team] for team, what in enumerate(("Attackers", "Defenders"))} if towns else {},
-        "balance": _balance(matches, hours, since) if towns else {}, "lines": lines, "styles": {s.name: s.about for s in likes.values()},
+        "balance": _balance(matches, hours, since) if towns else {}, "meetings": _meetings(matches, hours) if towns else {}, "lines": lines, "styles": {s.name: s.about for s in likes.values()},
         "captures": round(float(np.mean([sum(e["captures"]) for e in late])), 2) if late else 0,
     }
 
