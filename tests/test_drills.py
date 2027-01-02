@@ -297,3 +297,11 @@ def test_all_kinds_of_practice_come_up():
     dice = random.Random(1)
     drawn = [setup(dice, kind="assault", drills=0.5, moments=drills.Collection(), drill="mixed").drill for _ in range(400)]
     assert {*drawn} == {"", "take", "retake"} and 35 < drawn.count("take") < 65  # "real" needs moments, of which there are none yet
+
+
+@pytest.mark.parametrize("arena", ["terraces", "crossroads"])
+def test_practice_fills_its_time_and_does_not_wait_long(arena):
+    """Modes have rules of their own, which once kept matches for training from being as short and as long as they should be."""
+    for to_win, pauses in ((drills.TO_WIN, False), (4, True)):
+        mode = Match(Setup(arena, "none", "none", per_team=1, to_win=to_win, pauses=pauses)).server.game_mode
+        assert mode.to_win == to_win and (mode.ready_seconds, mode.after_seconds) == (1.0, 0.5) if not pauses else mode.ready_seconds >= 3.0

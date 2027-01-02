@@ -78,8 +78,10 @@ def config(setup: Setup) -> Dict[str, Any]:
     cfg["map"]["file"] = str(ROOT / "configs" / "maps" / f"{setup.arena}.json")
     cfg["server"].update(captures_to_win=setup.to_win, match_restart_seconds=10**9)
     cfg["server"]["bot"].update(fill=True, per_team_target=setup.per_team, commanders={"red": setup.red, "blue": setup.blue})
-    if not setup.pauses:
-        cfg["server"]["rounds"].update(ready_seconds=1.0, after_seconds=0.5)
+    for rules in ("rounds", "assault"):  # the second goes before the first where one team attacks
+        cfg["server"][rules]["to_win"] = setup.to_win
+        if not setup.pauses:
+            cfg["server"][rules].update(ready_seconds=1.0, after_seconds=0.5)
     cfg["server"]["bot"]["names"] = None  # numbers will do
     cfg["server"]["bot"]["reflexes"] = dict(setup.reflexes) if setup.reflexes else None
     if setup.skill is not None:
