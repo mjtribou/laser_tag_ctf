@@ -496,3 +496,24 @@ def test_the_report_tells_who_has_learned():
     then, now = (out["sides"][1][k] for k in ("then", "now"))
     assert then[0][0] == 2.0 and then[-1][0] == 4.0 and now[-1][1] < now[0][1] - 0.05 and abs(then[-1][1] - then[0][1]) < 0.06
     assert report._then_and_now([m for m in matches if "-" not in m["red"]["name"] + m["blue"]["name"]], hours, sides) == {}, "no older copies"
+
+
+def test_only_one_side_learns(tmp_path):
+    """Attackers who look for what beats defenders that stay as they are."""
+    from game.constants import TEAM_RED
+
+    torch.manual_seed(1)
+    first = League(tmp_path / "run", Plan(matches=6), Recipe(rounds=1, size=64), seed=1, kind="assault")
+    first.begin_sides(None, True)
+    league = League(tmp_path / "still", Plan(matches=6, live=1.0, past=0.0, only=TEAM_RED), Recipe(rounds=1, size=64, taste=0.0), seed=1, kind="assault")
+    league.take_over(first.folder, together=True)
+    was = {x.name: x.file for x in league.state.learners}
+    games = league.draw()
+    assert all(g.keep == (TEAM_RED,) and g.red.name in ("Raider", "Legion", "Phantom") and g.blue.file == was[g.blue.name] for g in games)
+    league.round(HereAndNow(4.0, "terraces"))
+    league.learn()
+    now = {x.name: (x.file, x.updates) for x in league.state.learners}
+    assert all(now[n][1] == 1 and now[n][0] != was[n] for n in ("Raider", "Legion", "Phantom"))
+    assert all(now[n] == (was[n], 0) for n in ("Bastion", "Spider", "Hawk"))
+    entries = [{"red": {"name": "Raider"}, "blue": {"name": "Hawk"}, "captures": [3, 1]}, {"red": {"name": "Raider"}, "blue": {"name": "Comet"}, "captures": [0, 4]}]
+    assert league._against_still(entries).startswith("75.0% of 4 rounds")
