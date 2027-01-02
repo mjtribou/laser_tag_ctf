@@ -111,7 +111,7 @@ def test_throws_go_where_they_are_meant_to(arena, run_ticks):
         server._spawn_grenade(me, throw.power)
         grenade = next(iter(server._grenades.values()))
         while server._grenades:
-            end = tuple(grenade["np"].getPos())
+            end = grenade["ball"].at
             run_ticks(server, 1 / 60)
         misses.append(math.dist(end, there))
         hidden += not open_between(nav.solid, nav.cube, eye, (*there[:2], there[2] + 0.9))
@@ -138,7 +138,7 @@ def test_a_bot_throws_as_ordered_and_only_once(arena, run_ticks):
     ends = None
     for _ in range(int(6.0 * 60)):
         run_ticks(server, 1 / 60)
-        ends = next((tuple(g["np"].getPos()) for g in server._grenades.values()), ends)
+        ends = next((g["ball"].at for g in server._grenades.values()), ends)
     assert thrown == [red] and math.dist(ends, (x, y, z)) < 4.0
 
 
@@ -175,7 +175,7 @@ def test_bots_run_from_grenades_of_the_other_team(arena, run_ticks, friendly):
     run_ticks(server, 0.3)
     server._spawn_grenade(server.gs.players[red if friendly else blue], 0.0)
     grenade = next(iter(server._grenades.values()))
-    grenade["np"].setPos(spot[0] + 2.0, spot[1], spot[2] + 0.4)
+    grenade["ball"].at = (spot[0] + 2.0, spot[1], spot[2] + 0.4)
     dodged = False
     while server._grenades:
         run_ticks(server, 1 / 60)
@@ -191,7 +191,7 @@ def test_nobody_leaves_a_capture_that_is_won_first(arena, run_ticks):
     run_ticks(server, 3.0)
     x, y, z = server.mapdata.capture_points[0]
     server._spawn_grenade(server.gs.players[blue], 0.0)
-    next(iter(server._grenades.values()))["np"].setPos(x + 2.0, y, z + 0.5)
+    next(iter(server._grenades.values()))["ball"].at = (x + 2.0, y, z + 0.5)
     run_ticks(server, 2.3)
     assert server.game_mode.result == {"team": TEAM_RED, "why": "capture"}
 

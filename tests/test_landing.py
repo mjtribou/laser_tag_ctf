@@ -92,7 +92,7 @@ def test_a_robot_walks_to_where_it_can_throw_from(gadget):
             if brain.order is not order:
                 brain.follow(order, 0, server.commander_desk.ground)
             match.tick()
-            ends.update({gid: tuple(g["np"].getPos()) for gid, g in server._grenades.items()})
+            ends.update({gid: g["ball"].at for gid, g in server._grenades.items()})
     assert thrown[:1] == [(red.pid, gadget)] and math.dist(ends[min(ends)], spots.places[land]) < 2.5
 
 

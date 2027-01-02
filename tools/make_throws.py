@@ -16,12 +16,10 @@ from typing import List, Tuple
 import numpy as np
 
 from game.gadgets import GADGETS, rules_for
-from game.throw_book import FOLDER, NEAR_ENOUGH, NEVER, Blocks, Book, adjust, book_for, find, page
+from game.throw_book import FOLDER, NEAR_ENOUGH, Blocks, Book, adjust, book_for, find, page
 from game.throwing import RADIUS, Arm
 from training.match import Match, Setup
 from training.plan import KINDS
-
-BESIDE = (0.0, 0.3, 0.3)  # metres from the spot, for trying each of them out
 
 
 def _match(arena: str) -> Match:
@@ -35,11 +33,6 @@ def _ground(match: Match):
 _KNOWN = {}
 
 
-def _blocks(arena: str):
-    nav = _ground(_match(arena)).spots.nav
-    return nav.solid, nav.cube
-
-
 def _rows(job: Tuple[str, float, List[int]]):
     arena, fuse, starts = job
     if arena not in _KNOWN:
@@ -49,46 +42,6 @@ def _rows(job: Tuple[str, float, List[int]]):
     gameplay, places, blocks = _KNOWN[arena]
     arm = Arm({**gameplay, "grenade_fuse": fuse})
     return [(i, *page(*find(arm, blocks, places[i], places), arm.longest)) for i in starts]
-
-
-def _proven(job: Tuple[str, float, Book, List[int]]):
-    """Return which throws from some spots end up in the right place in the real game, also from a little beside the spot."""
-    from tools.throw_trial import throw_it
-
-    arena, fuse, book, starts = job
-    key = arena, "match"
-    if key not in _KNOWN:
-        _KNOWN[key] = _match(arena)
-    match, gadget, dice = _KNOWN[key], next(g for g, f in book.fuses.items() if f == fuse), random.Random(starts[0])
-    spots, arm = _ground(match).spots, Arm(rules_for(match.server.cfg["gameplay"], gadget))
-    out = []
-    for i in starts:
-        good = []
-        for j in np.flatnonzero(book.can[gadget][i]):
-            target = tuple(float(v) for v in spots.places[j])
-            for far in BESIDE:
-                turn = dice.uniform(0.0, 2.0 * math.pi)
-                x, y, z = (float(v) + d for v, d in zip(spots.places[i], (far * math.cos(turn), far * math.sin(turn), 0.0)))
-                found = adjust(arm, spots.nav.solid, spots.nav.cube, (x, y, z + 0.9), target, book.throw(gadget, arm, i, j))
-                if found is None or math.dist(throw_it(match, (x, y, z), found, gadget), (*target[:2], target[2] + RADIUS)) > (NEAR_ENOUGH if not far else 1.5 * NEAR_ENOUGH):
-                    break
-            else:
-                good.append(int(j))
-        out.append((i, good))
-    return out
-
-
-def prove(arena: str, book: Book, pool: ProcessPoolExecutor) -> Book:
-    """Leave out the throws that do not work in the real game, where things bounce."""
-    n, pages = len(book.can[GADGETS[0]]), {}
-    jobs = [(arena, fuse, book, list(range(k, min(n, k + 4)))) for fuse in book.pages for k in range(0, n, 4)]
-    kept = {fuse: np.zeros((n, n), bool) for fuse in book.pages}
-    for (_, fuse, _, _), rows in zip(jobs, pool.map(_proven, jobs)):
-        for i, good in rows:
-            kept[fuse][i, good] = True
-    for fuse, (pitch, power) in book.pages.items():
-        pages[fuse] = np.where(kept[fuse], pitch, NEVER).astype(np.uint8), np.where(kept[fuse], power, 0).astype(np.uint8)
-    return Book(book.mark, book.fuses, pages)
 
 
 def make(arena: str, pool: ProcessPoolExecutor) -> Book:
@@ -132,13 +85,12 @@ def main() -> None:
     parser.add_argument("arenas", nargs="*", default=list(KINDS["assault"].arenas))
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--check", type=int, default=100, metavar="THROWS", help="how many to try out in each town")
-    parser.add_argument("--only-prove", action="store_true", help="only leave out those of the files that do not work")
     parser.add_argument("--only-check", action="store_true", help="use the files that are there")
     args = parser.parse_args()
     for arena in args.arenas or KINDS["assault"].arenas:
         if not args.only_check:
             with ProcessPoolExecutor(args.workers) as pool:
-                book = prove(arena, book_for(arena, *_blocks(arena)) if args.only_prove else make(arena, pool), pool)
+                book = make(arena, pool)
             book.write(FOLDER / f"{arena}.npz")
             print(f"{arena}: " + ", ".join(f"fuse {f:g} s: {100 * (p != 255).mean():.0f}% of all pairs" for f, (p, _) in book.pages.items()), flush=True)
         if args.check:

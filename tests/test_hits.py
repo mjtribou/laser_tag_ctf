@@ -68,7 +68,7 @@ def test_what_a_grenade_costs(costs, alive):
             match.tick()
         server._spawn_grenade(red, 0.0)
         grenade = next(iter(server._grenades.values()))
-        grenade["np"].setPos(blue.x + 1.0, blue.y, blue.z)
+        grenade["ball"].at = (blue.x + 1.0, blue.y, blue.z)
         server._update_grenades()
         assert blue.alive is alive and red.alive
 

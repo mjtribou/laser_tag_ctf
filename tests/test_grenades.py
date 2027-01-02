@@ -1,3 +1,5 @@
+import math
+
 import pytest
 
 
@@ -18,8 +20,8 @@ def setup(make_server, place):
 def _explode_at(server, pids, run_ticks, x):
     server._spawn_grenade(server.gs.players[pids["thrower"]], 0.0)
     grenade = next(iter(server._grenades.values()))
-    grenade["np"].setPos(x, 0.0, 1.3)
-    grenade["node"].setMass(0.0)  # hold it in place
+    grenade["ball"].at = (x, 0.0, 1.3)
+    grenade["ball"].gravity, grenade["ball"].speed = 0.0, (0.0, 0.0, 0.0)  # hold it in place
     run_ticks(server, 0.9)
     assert all(p.alive for p in server.gs.players.values())
     run_ticks(server, 0.2)
@@ -71,8 +73,8 @@ def test_walls_block_the_blast(setup, place, run_ticks, victim_y, z, survives):
     enemy = place(server, pids["enemy"], -15.5, victim_y, settle=0.0)
     server._spawn_grenade(server.gs.players[pids["thrower"]], 0.0)
     grenade = next(iter(server._grenades.values()))
-    grenade["node"].setMass(0.0)
-    grenade["np"].setPos(-25.0, victim_y, z)
+    grenade["ball"].gravity, grenade["ball"].speed = 0.0, (0.0, 0.0, 0.0)
+    grenade["ball"].at = (-25.0, victim_y, z)
     run_ticks(server, 1.1)
     assert not server._grenades
     assert enemy.alive is survives
@@ -89,3 +91,52 @@ def test_low_cover_does_not_protect_an_exposed_head(setup):
 
     server._voxel_query = LowWall()
     assert server._blast_reaches((enemy.x - 2.0, enemy.y, enemy.z), enemy)
+
+
+# ---------- On its way ----------
+def test_it_goes_where_it_was_worked_out_to_go_however_long_a_tick_is(make_server, place, run_ticks):
+    from game.throwing import flight
+
+    ends = []
+    for hz in (60, 30, 20):
+        server = make_server()
+        a = server.add_player("A")
+        place(server, a, -60.0, 0.0, yaw=-60.0, settle=0.3)
+        me = server.gs.players[a]
+        me.pitch_rad = 0.4
+        server._spawn_grenade(me, 0.9)
+        ball, query = next(iter(server._grenades.values()))["ball"], server._voxel_query
+        told = flight(query.solid, query.cube, ball.at, ball.speed, 3.0)[-1]
+        while server._grenades:
+            server._update_grenades(1.0 / hz)
+        assert ball.at == told
+        ends.append(ball.at)
+    assert ends[0] == ends[1] == ends[2]
+
+
+def test_it_goes_through_players_but_not_through_walls(make_server, place):
+    server = make_server()
+    a, b = server.add_player("A"), server.add_player("B")
+    ends = []
+    for away in (2.0, 50.0):
+        place(server, a, -60.0, 0.0, yaw=-90.0, settle=0.0)
+        place(server, b, -60.0 + away, 0.0, settle=0.0)
+        me = server.gs.players[a]
+        me.yaw_rad, me.pitch_rad = -math.pi / 2, 0.0
+        server._spawn_grenade(me, 0.6)
+        ball = next(iter(server._grenades.values()))["ball"]
+        for _ in range(60):
+            server._update_grenades(1.0 / 60.0)
+        ends.append(ball.at)
+        server.clear_grenades()
+    assert ends[0] == ends[1] and ends[0][0] > -55.0
+
+
+def test_it_does_not_start_in_a_wall():
+    from game.throwing import has_room, out_of_hand
+
+    wall = {(1, y, z) for y in range(-3, 3) for z in range(4)}
+    eye, hand = (0.6, 0.5, 1.5), (1.25, 0.5, 1.5)
+    at = out_of_hand(wall, 1.0, eye, hand)
+    assert not has_room(wall, 1.0, hand) and has_room(wall, 1.0, at) and eye[0] < at[0] < 0.81
+    assert out_of_hand(set(), 1.0, eye, hand) == hand

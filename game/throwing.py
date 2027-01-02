@@ -1,11 +1,12 @@
 """Where a grenade goes, and how to throw one so that it ends up in the right place.
 
-A simple stand-in for the physics engine, quick enough to try out many throws.
+The game moves gadgets with this as well, so they land where whoever threw them
+worked out that they would.
 """
 from __future__ import annotations
 
 import math
-from typing import Any, Callable, List, Mapping, NamedTuple, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Collection, List, Mapping, NamedTuple, Optional, Set, Tuple
 
 Cell = Tuple[int, int, int]
 Point = Tuple[float, float, float]
@@ -49,44 +50,84 @@ class Arm:
         return (at[0] + x * AHEAD, at[1] + y * AHEAD, at[2] + self.eyes), (x * across, y * across, speed * math.sin(pitch) + self.lob)
 
 
-def flight(solid: Set[Cell], cube: float, start: Point, speed: Point, seconds: float, gravity: float = 9.81) -> List[Point]:
-    """Follow a grenade through the blocks. It does not bounce, but slides and then rolls on.
+class Ball:
+    """A gadget on its way, in the game and in the minds of those who throw it. Only the blocks of the arena stop it: it goes through players.
 
-    Whatever it runs into takes some of its speed along the surface, too.
+    It does not bounce, but slides and then rolls on. Whatever it runs into takes
+    some of its speed along the surface, too. Steps are always as long, so that
+    it ends up in the same place however often the game looks at it.
     """
-    def inside(x: float, y: float, z: float) -> bool:
-        return z < 0.0 or (math.floor(x / cube), math.floor(y / cube), math.floor(z / cube)) in solid
 
-    def rubbed(along: float, against: float) -> float:
-        """Return the share of its speed ``along`` a surface that is left after hitting it."""
-        return max(ROLLING, 1.0 - SLIDING * abs(against) / along) if along > 1e-6 else 1.0
+    __slots__ = ("solid", "cube", "gravity", "at", "speed", "_rolls_at")
 
-    (x, y, z), (vx, vy, vz) = start, speed
+    def __init__(self, solid: Collection[Cell], cube: float, start: Point, speed: Point, gravity: float = 9.81) -> None:
+        self.solid, self.cube, self.gravity, self.at, self.speed = solid, cube, gravity, start, speed
+        self._rolls_at = math.inf  # the speed at which it stops sliding
+
+    def go(self, steps: int, path: Optional[List[Point]] = None) -> Point:
+        """Go on for some steps, and return where it is then. ``path`` gets all the places on the way."""
+        solid, cube, gravity, floor = self.solid, self.cube, self.gravity, math.floor
+
+        def inside(x: float, y: float, z: float) -> bool:
+            return z < 0.0 or (floor(x / cube), floor(y / cube), floor(z / cube)) in solid
+
+        def rubbed(along: float, against: float) -> float:
+            """Return the share of its speed ``along`` a surface that is left after hitting it."""
+            return max(ROLLING, 1.0 - SLIDING * abs(against) / along) if along > 1e-6 else 1.0
+
+        (x, y, z), (vx, vy, vz), rolls_at = self.at, self.speed, self._rolls_at
+        for _ in range(steps):
+            vz -= gravity * STEP
+            nx, ny, nz = x + vx * STEP, y + vy * STEP, z + vz * STEP
+            if vx and inside(nx + math.copysign(RADIUS, vx), y, z):
+                left = rubbed(math.hypot(vy, vz), vx)
+                nx, vx, vy, vz = x, 0.0, vy * left, vz * left
+            if vy and inside(nx, ny + math.copysign(RADIUS, vy), z):
+                left = rubbed(math.hypot(vx, vz), vy)
+                ny, vy, vx, vz = y, 0.0, vx * left, vz * left
+            if vz > 0.0 and inside(nx, ny, nz + RADIUS):
+                nz, vz = z, 0.0
+            elif vz <= 0.0 and inside(nx, ny, nz - RADIUS):
+                across = math.hypot(vx, vy)
+                if vz < -1.0:  # it has just come down
+                    rolls_at = ROLLING * across
+                    left = rubbed(across, vz)
+                else:
+                    left = max(rolls_at, across - SLIDING * gravity * STEP) / across if across > rolls_at else 1.0
+                vx, vy, vz = vx * left, vy * left, 0.0
+                nz = max(0.0, floor((nz - RADIUS) / cube + 1.0) * cube) + RADIUS
+            x, y, z = nx, ny, nz
+            if path is not None:
+                path.append((x, y, z))
+        self.at, self.speed, self._rolls_at = (x, y, z), (vx, vy, vz), rolls_at
+        return self.at
+
+
+def steps_in(seconds: float) -> int:
+    return int(round(seconds / STEP))
+
+
+def flight(solid: Collection[Cell], cube: float, start: Point, speed: Point, seconds: float, gravity: float = 9.81) -> List[Point]:
+    """Follow a gadget through the blocks. Returns where it is after each step."""
     path = [start]
-    rolls_at = math.inf  # the speed at which it stops sliding
-    for _ in range(int(round(seconds / STEP))):
-        vz -= gravity * STEP
-        nx, ny, nz = x + vx * STEP, y + vy * STEP, z + vz * STEP
-        if vx and inside(nx + math.copysign(RADIUS, vx), y, z):
-            left = rubbed(math.hypot(vy, vz), vx)
-            nx, vx, vy, vz = x, 0.0, vy * left, vz * left
-        if vy and inside(nx, ny + math.copysign(RADIUS, vy), z):
-            left = rubbed(math.hypot(vx, vz), vy)
-            ny, vy, vx, vz = y, 0.0, vx * left, vz * left
-        if vz > 0.0 and inside(nx, ny, nz + RADIUS):
-            nz, vz = z, 0.0
-        elif vz <= 0.0 and inside(nx, ny, nz - RADIUS):
-            across = math.hypot(vx, vy)
-            if vz < -1.0:  # it has just come down
-                rolls_at = ROLLING * across
-                left = rubbed(across, vz)
-            else:
-                left = max(rolls_at, across - SLIDING * gravity * STEP) / across if across > rolls_at else 1.0
-            vx, vy, vz = vx * left, vy * left, 0.0
-            nz = max(0.0, math.floor((nz - RADIUS) / cube + 1.0) * cube) + RADIUS
-        x, y, z = nx, ny, nz
-        path.append((x, y, z))
+    Ball(solid, cube, start, speed, gravity).go(steps_in(seconds), path)
     return path
+
+
+def has_room(solid: Collection[Cell], cube: float, at: Point) -> bool:
+    """Return whether a gadget fits somewhere, and is not stuck in a wall."""
+    x, y, z = at
+    return z >= RADIUS and not any((math.floor((x + dx) / cube), math.floor((y + dy) / cube), math.floor((z + dz) / cube)) in solid
+                                   for dx, dy, dz in ((0.0, 0.0, 0.0), (RADIUS, 0.0, 0.0), (-RADIUS, 0.0, 0.0), (0.0, RADIUS, 0.0), (0.0, -RADIUS, 0.0), (0.0, 0.0, RADIUS), (0.0, 0.0, -RADIUS)))
+
+
+def out_of_hand(solid: Collection[Cell], cube: float, eye: Point, start: Point) -> Point:
+    """Return where a gadget starts: in front of the thrower, or as far that way as there is room before a wall."""
+    for share in (1.0, 0.75, 0.5, 0.25):
+        at = tuple(a + (b - a) * share for a, b in zip(eye, start))
+        if has_room(solid, cube, at):
+            return at
+    return eye
 
 
 def aim(arm: Arm, solid: Set[Cell], cube: float, at: Point, target: Point, reach: float,
@@ -106,7 +147,7 @@ def aim(arm: Arm, solid: Set[Cell], cube: float, at: Point, target: Point, reach
 
     yaw = math.atan2(-(target[0] - at[0]), target[1] - at[1])
     far = math.dist(at[:2], target[:2]) - AHEAD
-    if far <= 0.0:
+    if far <= 0.0 or not has_room(solid, cube, arm.leaves(at, yaw, 0.0, 0.0)[0]):  # or there is a wall right in front
         return None
     best: Optional[Tuple[float, Throw]] = None
     for pitch in PITCHES:

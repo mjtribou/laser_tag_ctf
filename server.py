@@ -30,6 +30,7 @@ from game.bot_skill import BotSkill
 from game.bot_ai import Lookout, SimpleBotBrain, forget_all_enemies, report_enemy, sightings
 from game.bot_coordination import SquadCoordinator
 from game.bot_grenades import Grenade
+from game.throwing import AHEAD, EYES, STEP, Ball, out_of_hand, steps_in
 from game.bot_vision import lookout_spots, open_between
 from game.commander.desk import CommanderDesk
 from game.hearing import Hearing
@@ -68,7 +69,6 @@ from panda3d.bullet import (
     BulletRigidBodyNode,
     BulletBoxShape,
     BulletCapsuleShape,
-    BulletSphereShape,
     ZUp,
 )
 from world.map_adapter import load_map_to_voxels
@@ -703,36 +703,20 @@ class LaserTagServer:
         rules = rules_for_gadget(self.cfg["gameplay"], gadget)
         gid = self._next_gid
         self._next_gid += 1
-        radius = 0.2
-        shape = BulletSphereShape(radius)
-        node = BulletRigidBodyNode(f"grenade-{gid}")
-        node.setMass(1.0)
-        node.addShape(shape)
-        node.setFriction(0.5)
-        node.setRestitution(0.6)
-        node.setIntoCollideMask(MASK_SOLID)
-        np = self._root.attachNewNode(node)
-        # Spawn at eye height and slightly forward to avoid intersecting the player collider.
-        ph = float(self.cfg["gameplay"]["player_height"])  # full height
-        pr = float(self.cfg["gameplay"].get("player_radius", 0.5))
-        eye_z = owner.z + 0.30 * ph
-        # Offset forward in the XY plane (independent of pitch) past player + grenade radius.
-        off_xy = (pr + radius + 0.05)
+        # It starts at eye height, in front of the thrower.
+        eye = (owner.x, owner.y, owner.z + EYES * float(self.cfg["gameplay"]["player_height"]))
         hx, hy = heading_forward_xy(owner.yaw_rad)
-        spawn_x = owner.x + hx * off_xy
-        spawn_y = owner.y + hy * off_xy
-        spawn_z = eye_z
-        np.setPos(spawn_x, spawn_y, spawn_z)
-        self.world.attachRigidBody(node)
+        solid, cube = (self._voxel_query.solid, self._voxel_query.cube) if self._voxel_query is not None else ((), 1.0)
+        start = out_of_hand(solid, cube, eye, (eye[0] + hx * AHEAD, eye[1] + hy * AHEAD, eye[2]))
         fx, fy, fz = forward_vector(owner.yaw_rad, owner.pitch_rad)
         base = float(self.cfg["gameplay"].get("grenade_throw_speed", 15.0))
         max_charge = float(self.cfg["gameplay"].get("grenade_max_charge", 1.5))
         speed = base * min(1.0, power / max_charge)
-        owner_vel = Vec3(owner.vx, owner.vy, owner.vz)
-        node.setLinearVelocity(Vec3(fx*speed, fy*speed, fz*speed + float(self.cfg["gameplay"].get("grenade_lob_speed", 5.0))) + owner_vel)
+        up = float(self.cfg["gameplay"].get("grenade_lob_speed", 5.0))
+        ball = Ball(solid, cube, start, (fx * speed + owner.vx, fy * speed + owner.vy, fz * speed + up + owner.vz), float(self.cfg["gameplay"].get("gravity", 9.81)))
         fuse = float(rules.get("grenade_fuse", 3.0))
         entity = self.ecs.create_entity()
-        self.ecs.add_component(entity, Position(x=spawn_x, y=spawn_y, z=spawn_z))
+        self.ecs.add_component(entity, Position(x=start[0], y=start[1], z=start[2]))
         self.ecs.add_component(
             entity,
             Projectile(
@@ -743,7 +727,7 @@ class LaserTagServer:
                 spawn_time=now(),
             ),
         )
-        self._grenades[gid] = {"owner": owner.pid, "np": np, "node": node, "explode_at": now() + fuse, "entity": entity, "gadget": gadget}
+        self._grenades[gid] = {"owner": owner.pid, "ball": ball, "steps": steps_in(fuse), "waiting": 0.0, "explode_at": now() + fuse, "entity": entity, "gadget": gadget}
         print(f'[grenade] spawn gid={gid} owner={owner.pid} power={power:.2f} {gadget}')
 
     def _blast_reaches(self, origin: Tuple[float, float, float], player: PlayerView) -> bool:
@@ -764,8 +748,6 @@ class LaserTagServer:
     def clear_grenades(self) -> None:
         """Take away those that have not gone off, before a new round."""
         for g in self._grenades.values():
-            self.world.removeRigidBody(g["node"])
-            g["np"].removeNode()
             self.ecs.remove_entity(g["entity"])
         self._grenades.clear()
         self.field.clear()
@@ -779,18 +761,23 @@ class LaserTagServer:
                 seen = g.get("seen")
                 if seen is None:
                     seen = g["seen"] = Grenade(gid, owner.team, owner.pid, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), g["explode_at"], g["gadget"])
-                seen.spot = tuple(float(v) for v in g["np"].getPos())
-                seen.speed = tuple(float(v) for v in g["node"].getLinearVelocity())
+                seen.spot, seen.speed = g["ball"].at, g["ball"].speed
                 out.append(seen)
         return out
 
-    def _update_grenades(self):
+    def _update_grenades(self, dt: float = 0.0):
+        """Move what has been thrown, and see to what goes off. All take the same steps, however long a tick is."""
         radius = float(self.cfg["gameplay"].get("grenade_radius", 5.0))
         tnow = now()
         remove = []
         for gid, g in list(self._grenades.items()):
-            if tnow >= g["explode_at"]:
-                pos = g["np"].getPos()
+            g["waiting"] += dt
+            steps = min(g["steps"], int(g["waiting"] / STEP + 1e-6))
+            if steps:
+                g["ball"].go(steps)
+                g["steps"], g["waiting"] = g["steps"] - steps, g["waiting"] - steps * STEP
+            if g["steps"] <= 0:
+                pos = Point3(*g["ball"].at)
                 self._tell_who_noticed(g, (float(pos.x), float(pos.y), float(pos.z)))
                 if g["gadget"] != BLAST:
                     self._leave(gid, g, (float(pos.x), float(pos.y), float(pos.z)))
@@ -816,8 +803,6 @@ class LaserTagServer:
                         self._handle_player_death(pid, attacker=g["owner"], hit_point=(pl.x, pl.y, pl.z), shot_dir=(dx, dy, dz), cause="grenade", impulse_mult=k)
                         print(f'[grenade] kill gid={gid} victim={pid} by={g["owner"]}')
                 self._recent_explosions.append((tnow, gid, float(pos.x), float(pos.y), float(pos.z)))
-                self.world.removeRigidBody(g["node"])
-                g["np"].removeNode()
                 remove.append(gid)
         self.field.update(list(self.gs.players.values()), self._in_sight, report_enemy)
         for gid in remove:
@@ -844,8 +829,6 @@ class LaserTagServer:
             self.field.add_smoke(gid, (at[0], at[1], floor + 0.3 * float(rules.get("smoke_radius", 4.5))), rules)
         elif g["gadget"] == SENSOR and owner is not None:
             self.field.add_sensor(gid, owner.team, owner.pid, (at[0], at[1], floor + STANDS), rules)
-        self.world.removeRigidBody(g["node"])
-        g["np"].removeNode()
 
     def _in_sight(self, a: Tuple[float, float, float], b: Tuple[float, float, float]) -> bool:
         """Return whether no block is between two places."""
@@ -1092,8 +1075,10 @@ class LaserTagServer:
         np.setPythonTag("kind", "corpse")
         np.setPythonTag("pid", victim_pid)
 
-        self.world.attachRigidBody(rb)
         self._corpse_np[victim_pid] = np
+        if self.headless:
+            return  # nobody sees them fall over
+        self.world.attachRigidBody(rb)
         self._corpse_node[victim_pid] = rb
         self._corpse_until[victim_pid] = death_time + BODY_SECONDS
 
@@ -1182,7 +1167,7 @@ class LaserTagServer:
 
         grenades: List[Dict[str, Any]] = []
         for gid, g in self._grenades.items():
-            pos = g["np"].getPos()
+            pos = Point3(*g["ball"].at)
             owner_pid = g["owner"]
             owner_view = self.player_views.get(owner_pid)
             team = owner_view.team if owner_view else TEAM_RED
@@ -1605,9 +1590,8 @@ class LaserTagServer:
         for system in self._pre_physics_systems:
             system.update(tick_dt)
 
-        # Step Bullet world, split into a few substeps for robust contacts. Only gadgets in the air and
-        # robots falling over need it, and it takes a fifth of the time otherwise.
-        if self._grenades or self._corpse_node:
+        # Step Bullet world, split into a few substeps for robust contacts. Only robots falling over need it.
+        if self._corpse_node:
             substeps = 4
             self.world.doPhysics(tick_dt, substeps, tick_dt / substeps)
 
@@ -1624,7 +1608,7 @@ class LaserTagServer:
         self._dropped_flags_auto_return()
 
         # Grenades use the updated game state
-        self._update_grenades()
+        self._update_grenades(tick_dt)
 
         # Interactions. If two reach for a flag at the same moment, chance decides.
         everyone = list(self.gs.players.values())

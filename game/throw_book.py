@@ -11,13 +11,13 @@ import math
 import zlib
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, Iterable, Mapping, Optional, Sequence, Set, Tuple
+from typing import Iterable, Mapping, Optional, Sequence, Set, Tuple
 
 import numpy as np
 
 from .constants import PLAYER_HEIGHT
 from .gadgets import GADGETS
-from .throwing import RADIUS, ROLLING, SLIDING, STEP, Arm, Cell, Point, Throw, flight
+from .throwing import RADIUS, ROLLING, SLIDING, STEP, Arm, Cell, Point, Throw, flight, has_room, steps_in
 
 FOLDER = Path(__file__).resolve().parents[1] / "configs" / "throws"
 NEAR_ENOUGH = 1.5  # metres from the spot
@@ -53,7 +53,7 @@ def flights(blocks: Blocks, start: np.ndarray, speed: np.ndarray, seconds: float
         safe = np.maximum(along, 1e-6)
         return np.where(along > 1e-6, np.maximum(ROLLING, 1.0 - SLIDING * np.abs(against) / safe), 1.0)
 
-    for _ in range(int(round(seconds / STEP))):
+    for _ in range(steps_in(seconds)):
         vz = vz - gravity * STEP
         nx, ny, nz = x + vx * STEP, y + vy * STEP, z + vz * STEP
         hit = (vx != 0.0) & blocks.inside(nx + np.copysign(RADIUS, vx), y, z)
@@ -112,7 +112,9 @@ def find(arm: Arm, blocks: Blocks, feet: Sequence[float], targets: np.ndarray) -
     score = np.where(sure <= NEAR_ENOUGH, sure + 0.5 * shaky, 1e3 + sure)
     pick = score.argmin(axis=1)
     rows = rows[:, 0]
-    return pitch[rows, pick], power[rows, pick], np.where(shaky[rows, pick] <= 2.5 * NEAR_ENOUGH, sure[rows, pick], 99.0)
+    x, y, z = _leaves(arm, at, yaw, np.zeros(n), np.zeros(n))[0].T
+    walled = np.any([blocks.inside(x + dx, y + dy, z + dz) for dx, dy, dz in RADIUS * np.vstack([np.zeros(3), np.eye(3), -np.eye(3)])], axis=0)
+    return pitch[rows, pick], power[rows, pick], np.where((shaky[rows, pick] <= 2.5 * NEAR_ENOUGH) & ~walled, sure[rows, pick], 99.0)
 
 
 class Book:
@@ -163,6 +165,8 @@ def adjust(arm: Arm, solid: Set[Cell], cube: float, at: Point, target: Point, gu
     goal = (target[0], target[1], target[2] + RADIUS)
     yaw = math.atan2(-(goal[0] - at[0]), goal[1] - at[1])
     pitch, power = guess
+    if not has_room(solid, cube, arm.leaves(at, yaw, 0.0, 0.0)[0]):
+        return None  # there is a wall right in front
     best: Optional[Tuple[float, Throw]] = None
     for _ in range(5):
         start, speed = arm.leaves(at, yaw, pitch, power)
