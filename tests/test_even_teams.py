@@ -9,6 +9,7 @@ from game.bot_skill import BotSkill
 from game.constants import TEAM_BLUE, TEAM_RED
 from game.even_teams import deal, evener_without, gap, rating
 from game.ladder.host import settings
+from game.ladder.levels import levels
 from training.match import Setup, config
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,3 +83,28 @@ def test_the_same_dice_give_the_same_learned_commander():
         return make_commander("learned", rounds=True, side="attack")._dice.random(4).tolist()
 
     assert draws() == draws()
+
+
+def test_a_server_can_have_robots_of_one_level(monkeypatch):
+    import argparse
+    import asyncio
+
+    import server
+
+    found = {}
+
+    class Enough(Exception):
+        pass
+
+    def look(cfg, *rest, **more):
+        found.update(cfg["server"]["bot"]["skill"])
+        raise Enough
+
+    monkeypatch.setattr(server, "LaserTagServer", look)
+    for level in (1, 10):
+        args = argparse.Namespace(config=str(Path(server.__file__).parent / "configs" / "defaults.json"), commanders=None, robot_level=level)
+        with pytest.raises(Enough):
+            asyncio.run(server.main_async(args))
+        assert found["even"] and (found["level"], found["spread"]) == (levels()[level - 1].skill, 0.05)
+        robots = [rating(s) for team in deal(found, {0: [], 1: []}, {0: 5, 1: 5}).values() for s in team]
+        assert abs(sum(robots) / 10 - levels()[level - 1].rating) < 150

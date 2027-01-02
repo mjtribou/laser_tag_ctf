@@ -35,6 +35,7 @@ from game.bot_vision import lookout_spots, open_between
 from game.commander.desk import CommanderDesk
 from game.hearing import Hearing
 from game.even_teams import deal, evener_without, rating as robot_rating
+from game.ladder.levels import levels as ladder_levels
 from game.reflexes import make_reflexes
 from game.ecs import (
     World as ECSWorld,
@@ -1728,6 +1729,8 @@ async def main_async(args, arena: Optional[str] = None, only: bool = True, theme
         cfg["theme"] = theme
     if args.commanders:
         cfg["server"]["bot"]["commanders"] = {"red": args.commanders[0], "blue": args.commanders[-1]}
+    if getattr(args, "robot_level", None):
+        cfg["server"].setdefault("bot", {}).setdefault("skill", {}).update(ladder_levels()[args.robot_level - 1].settings())
     if getattr(args, "learned_robots", False):
         cfg["server"]["bot"]["reflexes"] = {"red": "learned", "blue": "learned"}
     if getattr(args, "code_file", None):
@@ -1807,6 +1810,7 @@ def main():
     ap.add_argument("--map", nargs="+", metavar="NAME", help="arena to play: a name from configs/maps, or a path to a map file. With several, each match is on the next one")
     ap.add_argument("--commanders", nargs="+", metavar="NAME", help="who commands the bots: one for both teams, or red's and then blue's. A name, random, scripted, learned or none")
     ap.add_argument("--learned-robots", action="store_true", help="have the bots choose where to look and how to fight as they have learned to, and not by fixed rules")
+    ap.add_argument("--robot-level", type=int, choices=range(1, len(ladder_levels()) + 1), metavar="1-10", help="how good the bots are, by the levels of the ladder. A mix of middling to good ones if left out")
     ap.add_argument("--theme", nargs="+", metavar="NAME", choices=theme_names(), help="the lighting: %(choices)s. With several, each match has the next one. With several arenas and none given, all of them take turns")
     ap.add_argument("--name", help="what to call this server in lists of servers. The name of the computer if left out")
     ap.add_argument("--port", type=int, help="where to listen, if not on the usual port. For a second server on one computer")
