@@ -7,18 +7,22 @@ Start
 1. Before you extract the zip: right-click it, choose Properties, tick Unblock, OK. Then extract it.
 2. Double-click "Play Laser Tag".
 3. If Windows asks about the network, tick PRIVATE networks and choose Allow. That lets the game find servers near you.
-4. Fill in your name, click a server, then Join. Servers on your own network appear by themselves.
-   Use Add for others, with the address you were given. Some ask for a join code.
+4. Fill in your name and click Play, or Ladder for matches against robots that are about as good as you, alone or
+   with friends. Under Servers you choose another server: those on your own network appear by themselves, and you
+   can add others with the address you were given. Some ask for a join code.
 When a match is over the game goes on to the next arena by itself. The window closes and opens again.
 
 Keys
 Move: W A S D           Jump: Space          Fire: left mouse button
-Grenade: hold and let go of the right mouse button. The longer, the further.
-Walk silently: Shift    Scores: Tab          Sound off and on: M          Quit: Esc
+Gadget: hold and let go of the right mouse button. The longer, the further.
+Blaster for the next round: 1 2 3            Gadget for the next round: 4 5 6
+Walk silently: Shift    Scores: Tab          Sound off and on: M
+Mini map around you: N  Nearer, farther: = - Commander's hints: H         Skip the show: Enter
+Menu with the settings, or to leave the match: Esc
 
 If something is wrong
 - No picture, or words about OpenGL: install the free Microsoft Store app
   "OpenCL, OpenGL, and Vulkan Compatibility Pack" and try again. This is mostly needed on ARM.
-- It is slow: open game\configs\client_settings.json with Notepad. Change "shadows" to false or make "resolution" smaller.
-  Your hat, the volume and the mouse speed are in there, too.
+- It is slow: turn off Shadows in the settings. If that is not enough, open game\configs\client_settings.json with
+  Notepad and make "resolution" smaller.
 - log.txt says everything that happened.
