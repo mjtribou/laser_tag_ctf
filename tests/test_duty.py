@@ -58,7 +58,7 @@ def test_it_knows_when_the_flag_lies_about_and_who_is_on_the_way(raid):
         # Nobody is left without an order, so only new ones count; and then with everyone on the way already
         sure = outputs.clone()
         keep, job = net.layout.slices["keep"], net.layout.slices["job"]
-        sure[..., keep.start + 1] += 50.0
+        sure[..., keep], sure[..., keep.start + 1] = 0.0, 50.0  # however sure the network is itself
         told = b["mates"].clone()
         told[..., 17 : 17 + len(Job)] = 0.0
         told[..., 17 + int(Job.TAKE)] = 1.0
@@ -68,7 +68,7 @@ def test_it_knows_when_the_flag_lies_about_and_who_is_on_the_way(raid):
         told[..., 17 : 17 + len(Job)] = 0.0
         assert neglect(sure, b["is_bot"], told, b["whole"], everyone, net.layout)[0].min() > 0.999
         # The closest robot counts in full, and one far behind it next to nothing
-        sure[..., keep.start + 1] -= 100.0
+        sure[..., keep.start + 1] = -50.0
         sure[..., job] = -50.0
         two = b["is_bot"].sum(1) >= 2
         for who, expected in ((0, 0.0), (1, 1.0)):
