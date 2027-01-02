@@ -57,6 +57,12 @@ const kept = (n, h) => (D.lines[n] || []).filter(p => p.habits?.[h] != null).map
 const learners = () => Object.keys(D.lines);
 const clock = s => new Date(1000 * s).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
 
+const TURN = [['attackers', 'rgb(var(--low))'], ['defenders', 'rgb(var(--high))']];  // who learns, where the sides take turns
+function turnKey() {
+  const item = ([who, paint]) => { const i = el('i'); i.style.borderColor = paint; return el('span', {}, i, `${who} learning`); };
+  return el('div', {className:'legend'}, ...TURN.map(item), el('span', {textContent:`The strip under each chart shows whose turn it was. Now: the ${TURN[D.turns[D.turns.length - 1][1]][0]}.`}));
+}
+
 // ---------- A chart of lines through time ----------
 // series: [name, [[hours, value, how many it is based on, how far luck could move it], ...]]. The last two may be left out
 function chart(series, {format = pct, mark = null, W = 340, H = 170, ends = false, low = null, high = null, unit = '', from = 0} = {}) {
@@ -70,6 +76,11 @@ function chart(series, {format = pct, mark = null, W = 340, H = 170, ends = fals
   if (mark != null) s.append(svg('line', {x1:L, x2:W - R, y1:y(mark), y2:y(mark), stroke:'var(--soft)', 'stroke-dasharray':'4 4'}));
   const every = [.25, .5, 1, 2, 3, 5, 10].find(q => span / q <= (W > 600 ? 9 : 5)) || 20;
   for (let h = Math.ceil(from / every - 1e-9) * every; h <= end + 1e-9; h += every) s.append(svg('text', {x:x(h), y:H - 4, 'text-anchor':h - from > .15 * span ? 'middle' : 'start'}, `${+h.toFixed(2)} h`));
+  const turns = (D.turns ?? []).map(([h, side], i, all) => [Math.max(h, from), all[i + 1]?.[0] ?? end, side]).filter(t => t[1] > t[0]), roomy = turns.length && (x(end) - x(turns[0][0])) / turns.length >= 12;
+  for (const [a, b, side] of turns) {  // who was learning when. With many turns upright lines would hide the rest
+    if (roomy && a > from) s.append(svg('line', {x1:x(a), x2:x(a), y1:8, y2:H - B, stroke:'var(--grid)', 'stroke-width':1}));
+    s.append(svg('rect', {x:x(a), y:H - B, width:Math.max(0, x(b) - x(a)), height:4, fill:TURN[side][1]}));
+  }
   if (ends && D.school) s.append(svg('line', {x1:x(D.school), x2:x(D.school), y1:8, y2:H - B, stroke:'var(--soft)', 'stroke-width':1}), svg('text', {x:x(D.school) + 6, y:H - B - 8}, 'the styles split off'));
   for (const [h, text] of D.marks || []) if (h < end && h > from) {
     s.append(svg('line', {x1:x(h), x2:x(h), y1:8, y2:H - B, stroke:'var(--soft)', 'stroke-width':1}));
@@ -89,7 +100,8 @@ function chart(series, {format = pct, mark = null, W = 340, H = 170, ends = fals
     const b = s.getBoundingClientRect(), h = Math.max(from, Math.min(end, from + ((ev.clientX - b.x) / b.width * W - L) / (W - L - R) * span));
     hair.setAttribute('x1', x(h)); hair.setAttribute('x2', x(h)); hair.setAttribute('opacity', .5);
     const near = series.filter(([, p]) => h >= p[0][0] - .15 && h <= p[p.length - 1][0] + .15).map(([n, p]) => [n, p.reduce((a, c) => Math.abs(c[0] - h) < Math.abs(a[0] - h) ? c : a)]).sort((a, b) => b[1][1] - a[1][1]);
-    put(ev.clientX, ev.clientY, [`${h.toFixed(1)} h`, ...near.map(([n, q]) => `${format(q[1])}${q[3] ? ` ± ${Math.round(100 * q[3])}` : ''}  ${n}${q[2] ? `, from ${q[2]} ${unit}` : ''}`)].join('\n'));
+    const turn = turns.find(t => h >= t[0] && h <= t[1]);
+    put(ev.clientX, ev.clientY, [`${h.toFixed(1)} h${turn ? `, ${TURN[turn[2]][0]} learning` : ''}`, ...near.map(([n, q]) => `${format(q[1])}${q[3] ? ` ± ${Math.round(100 * q[3])}` : ''}  ${n}${q[2] ? `, from ${q[2]} ${unit}` : ''}`)].join('\n'));
   };
   hit.addEventListener('pointermove', look); hit.addEventListener('pointerdown', look); hit.addEventListener('pointerleave', () => { hair.setAttribute('opacity', 0); hush(); });
   return s;
@@ -158,7 +170,8 @@ function draw() {
   const at = scrollY; drawn = D.matches; main.replaceChildren(); hush();
   main.append(el('header', {}, el('div', {className:'head'}, el('h1', {textContent:'Commander training'}), state, more),
     el('p', {textContent:sides.length ? 'One flag, two capture points, no respawns. One team attacks and the other defends, and each side has commanders of its own. They learn by playing the latest and the older ones of the other side, and the scripted commanders.' : ROUNDS ? 'Two flags, two capture points, no respawns. The commanders learn by playing each other, their own older copies and the scripted commanders.' : 'Capture the flag with respawns. The commanders learn by playing each other, their own older copies and the scripted commanders.'}),
-    ...(D.marks ?? []).map(([h, text]) => el('p', {textContent:`Changed after ${h.toFixed(1)} hours: ${text}. The upright line in the charts shows when.`}))));
+    ...(D.marks ?? []).map(([h, text]) => el('p', {textContent:`Changed after ${h.toFixed(1)} hours: ${text}. The upright line in the charts shows when.`})),
+    ...(D.turns?.length ? [turnKey()] : [])));
   tell();
   const best = learners().filter(n => D.styles[n] && of(n, 'scripted').length).map(n => [n, smooth(of(n, 'scripted')).pop()[1]]).sort((a, b) => b[1] - a[1])[0], speed = D.speed.slice(-5).map(p => p[1]);
   const tiles = el('div', {className:'tiles'}); main.append(tiles);

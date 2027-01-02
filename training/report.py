@@ -85,6 +85,24 @@ def _rated(matches: List[Dict[str, Any]], recent: int, scripted: Iterable[str]) 
     return {name: r for (name, age), r in rated.items() if age == 0 and (name in now or len(files[name]) == 1)}
 
 
+def _turns(updates: Sequence[Dict[str, Any]], sides: Sequence[Sequence[str]]) -> List[List[float]]:
+    """Return when each turn at learning began, in hours, and whose it was: 0 for attackers. Empty if they did not take turns."""
+    who: Dict[int, set] = defaultdict(set)
+    hours = {u["round"]: u["hours"] for u in updates}
+    for u in updates:
+        who[u["round"]].update(i for i, names in enumerate(sides) if u["learner"] in names)
+    out: List[List[float]] = []
+    began = 0.0  # a round is listed by when it was over, and the next one begins then
+    for number in sorted(who):
+        if len(who[number]) != 1:
+            return []
+        side = next(iter(who[number]))
+        if not out or out[-1][1] != side:
+            out.append([began, side])
+        began = hours[number]
+    return out if len(out) > 1 else []
+
+
 def _speed(matches: List[Dict[str, Any]], hours: Dict[int, float]) -> List[List[float]]:
     """Return how many matches a minute were played, through time."""
     count: Dict[int, int] = defaultdict(int)
@@ -394,7 +412,7 @@ def collect(folder: Path, recent: int = RECENT, since: int = 0) -> Dict[str, Any
         "agents": {name: agent for name in AGENTS if (agent := _agent(folder, name, matches, hours, since))},
         "sides": {what: [s.name for s in likes.values() if s.side == team] for team, what in enumerate(("Attackers", "Defenders"))} if towns else {},
         "balance": _balance(matches, hours, since) if towns else {}, "meetings": _meetings(matches, hours) if towns else {},
-        "then": _then_and_now(matches, hours, [[s.name for s in likes.values() if s.side == team] for team in (0, 1)]) if towns else {}, "lines": lines, "styles": {s.name: s.about for s in likes.values()},
+        "then": _then_and_now(matches, hours, [[s.name for s in likes.values() if s.side == team] for team in (0, 1)]) if towns else {}, "turns": _turns(updates, [[s.name for s in likes.values() if s.side == team] for team in (0, 1)]) if towns else [], "lines": lines, "styles": {s.name: s.about for s in likes.values()},
         "captures": round(float(np.mean([sum(e["captures"]) for e in late])), 2) if late else 0,
     }
 

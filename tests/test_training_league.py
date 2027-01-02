@@ -579,3 +579,13 @@ def test_matches_wait_for_those_who_still_learn_unless_rounds_overlap(tmp_path, 
         assert found.red.file == mine[game.red.name].file and Path(found.red.file).exists()
     teacher._done = dict(mine)
     assert teacher.ready(game) is not None
+
+
+def test_the_report_says_whose_turn_it_was_to_learn():
+    from training.report import _turns
+
+    sides = [["Raider", "Legion"], ["Hawk"]]
+    updates = [{"round": n, "hours": n / 10, "learner": who} for n, names in enumerate((["Hawk"], ["Hawk"], ["Raider", "Legion"], ["Raider", "Legion"], ["Hawk"]), 1) for who in names]
+    assert _turns(updates, sides) == [[0.0, 1], [0.2, 0], [0.4, 1]]
+    assert _turns(updates[:2], sides) == [] and _turns([], sides) == []
+    assert _turns([*updates, {"round": 5, "hours": 0.5, "learner": "Raider"}], sides) == []  # both at once
