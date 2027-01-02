@@ -39,6 +39,7 @@ class CapturePointMode(GameMode):
         self.phase = "ready"  # then live, over, and at the end of a match complete
         self.ends_at = 0.0  # of this phase
         self.result: Optional[Dict[str, Any]] = None  # of the last round: team, None for a draw, and why
+        self.taken: Optional[int] = None  # the point that decided the last round, if one did
         self.holder: Optional[int] = None  # who is capturing
         self.held = 0.0  # seconds so far
         self.at: Optional[int] = None  # which capture point that is, from 0
@@ -55,7 +56,7 @@ class CapturePointMode(GameMode):
 
     def reset_match(self) -> None:
         super().reset_match()
-        self.round, self.result = 0, None
+        self.round, self.result, self.taken = 0, None, None
         self._get_ready()
 
     def _get_ready(self) -> None:
@@ -113,6 +114,7 @@ class CapturePointMode(GameMode):
 
     def _end(self, team: Optional[int], why: str) -> None:
         self.result = {"team": team, "why": why}
+        self.taken = self.at if why == "capture" else None
         self.phase, self.ends_at = "over", time.time() + self.after_seconds
         self._tell("round_draw" if team is None else "round_win", team=team, why=why, round=self.round)
         if team is None:

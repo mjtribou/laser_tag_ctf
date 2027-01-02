@@ -67,6 +67,9 @@ class Sensor:
     looks_at: float = field(default=0.0, repr=False)  # when it looks next
 
 
+NOTICED = 25.0  # metres at which a robot sees a sensor being put down
+
+
 def smoke_between(a: Sequence[float], b: Sequence[float], middle: Sequence[float], radius: float) -> float:
     """Return how many metres of the way from ``a`` to ``b`` are within a ball."""
     way = [q - p for p, q in zip(a, b)]
@@ -88,8 +91,10 @@ class Field:
         self._now = now
         self.clouds: List[Cloud] = []
         self.sensors: List[Sensor] = []
+        self.noticed: Dict[int, List[Tuple[str, Point]]] = {}  # by team: what the other one has thrown in this round, and where it went off
 
     def clear(self) -> None:
+        self.noticed.clear()
         self.clouds.clear()
         self.sensors.clear()
 
@@ -100,6 +105,10 @@ class Field:
         """Put one down. Everyone has only one at a time, so an earlier one goes."""
         self.sensors = [s for s in self.sensors if s.owner != owner]
         self.sensors.append(Sensor(sid, team, owner, at, self._now() + float(rules.get("sensor_seconds", 30.0)), float(rules.get("sensor_reach", 9.0))))
+
+    def notice(self, team: int, gadget: str, at: Point) -> None:
+        """A team has seen or heard something of the other one's go off."""
+        self.noticed.setdefault(team, []).append((gadget, at))
 
     # ---------- Smoke ----------
     def hides(self, a: Sequence[float], b: Sequence[float]) -> bool:

@@ -39,9 +39,7 @@ def usual_orders(layout: Layout = SPOTS) -> np.ndarray:
 
 def upgrade(weights: Mapping[str, np.ndarray], seed: int = 1, to: Layout = SPOTS) -> Dict[str, np.ndarray]:
     """Return the network for a layout with more to it: SPOTS for one without a map, or for either the one with plans."""
-    if "lob.weight" in weights:
-        return dict(weights)
-    if "plan.weight" in weights:  # from before there were several blasters, or gadgets, or it could say where they go. It picks at random until it has learned more
+    if "plan.weight" in weights:  # or is up to date. From before there were several blasters, or gadgets, or it could say where they go. It picks at random until it has learned more
         return _wider(weights, to)
     if to is not SPOTS:
         return _with_plans(weights if "map1.weight" in weights else upgrade(weights, seed), to)

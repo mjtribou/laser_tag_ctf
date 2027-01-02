@@ -192,7 +192,7 @@ def _ways(move):
             speed, away = math.hypot(p.vx, p.vy), math.dist((e.x, e.y), (p.x, p.y))
             out.append((((e.x - p.x) * p.vx + (e.y - p.y) * p.vy) / max(1e-6, speed * away), speed))
 
-    _play(_both(move=move), 25.0, look)
+    _play(_both(move=move), 70.0, look)  # in less there may be next to nobody to see
     return np.array(out)
 
 

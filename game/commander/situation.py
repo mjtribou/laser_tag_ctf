@@ -76,6 +76,8 @@ class Situation:
     blasters_left: Tuple[int, ...] = ()  # how many robots can have each of game.blasters.BLASTERS; nothing if there is no limit
     sensors: Tuple[Point, ...] = ()  # where our own are
     smoke: Tuple[Point, ...] = ()  # and where anyone's smoke is
+    noticed: Tuple[Tuple[str, Point], ...] = ()  # what the enemy has thrown in this round, as far as the team noticed
+    last_taken: Optional[int] = None  # the capture point that decided the round before this one, if one did
 
     @property
     def bots(self) -> Tuple[Mate, ...]:
@@ -195,4 +197,5 @@ def look(
         tuple(mates), tuple(enemies), any(server.game_mode.may_change_blaster(m.pid) for m in mates if m.ours_to_order),
         server.game_mode.blasters_left(team),
         tuple(ours(*sensor.at) for sensor in server.field.sensors if sensor.team == team), tuple(ours(*cloud.at) for cloud in server.field.clouds),
+        tuple((gadget, ours(*at)) for gadget, at in server.field.noticed.get(team, ())), getattr(server.game_mode, "taken", None),
     )

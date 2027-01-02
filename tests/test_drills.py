@@ -4,6 +4,7 @@ import math
 import random
 from dataclasses import replace
 
+import numpy as np
 import pytest
 
 from game.constants import TEAM_BLUE, TEAM_RED
@@ -234,3 +235,65 @@ def test_a_grenade_that_was_about_to_come_back_still_does(late):
             match.tick()
         match.tick()
         assert all(p.grenades == 1 for p in match.server.gs.players.values() if p.alive)
+
+
+# ---------- Taking a point, and taking it back ----------
+@pytest.mark.parametrize("arena", KINDS["assault"].arenas)
+@pytest.mark.parametrize("drill", ["take", "retake"])
+def test_one_team_has_settled_in_and_the_other_comes(arena, drill):
+    match = Match(_setup(arena, red="Convoy", drill=drill, seconds=90.0, seed=11))
+    server, ground, mode, seen, sizes = match.server, match.server.commander_desk.ground, match.server.game_mode, 0, []
+    spots, there, coming = ground.spots, *((TEAM_BLUE, TEAM_RED) if drill == "take" else (TEAM_RED, TEAM_BLUE))
+    with match.world():
+        while not match.over:
+            if mode.round != seen:
+                seen = mode.round
+                alive = {t: [p for p in server.gs.players.values() if p.team == t and p.alive] for t in (TEAM_RED, TEAM_BLUE)}
+                sizes.append((len(alive[TEAM_RED]), len(alive[TEAM_BLUE])))
+                flag, = server.gs.flags.values()
+                assert not flag.at_base and (flag.carried_by is None or server.gs.players[flag.carried_by].team == TEAM_RED)
+                near = [min(spots.walk[spots.nearest(p), spots.nearest((q.x, q.y, q.z - drills.STAND))] for p in ground.points) for q in alive[there]]
+                assert sum(d <= drills.SETTLED + 2.0 for d in near) >= 0.5 * len(near)
+                everyone = alive[TEAM_RED] + alive[TEAM_BLUE]
+                assert all(math.dist((a.x, a.y, a.z), (b.x, b.y, b.z)) > 0.9 for i, a in enumerate(everyone) for b in everyone[i + 1:])
+                assert min(math.dist((a.x, a.y), (b.x, b.y)) for a in alive[coming] for b in alive[there]) > 3.0
+                assert mode.may_change_blaster(alive[there][0].pid) and all(p.grenades == 1 for p in everyone)
+            match.tick()
+            if mode.phase == "live":
+                assert mode.ends_at - match.clock <= drills.TIMES[drill][1] + 0.1
+    assert len(set(sizes)) >= 2 and any(a != b for a, b in sizes) and all(1 <= n <= 5 for s in sizes for n in s)
+
+
+def test_notes_do_not_go_from_one_exercise_to_the_next():
+    from game.commander.policy import learned
+
+    notes = []
+    for drill in ("take", ""):
+        files = {side: str(next(iter(learned(side=side).values()))) for side in ("attack", "defend")}
+        played = play(Game(_setup("terraces", red=None, blue=None, drill=drill, seconds=100.0), Player("Raider", files["attack"]), Player("Bastion", files["defend"]), keep=(TEAM_RED,)))
+        from game.commander.plans import FINER_NOTES
+
+        assert max(played.traces[TEAM_RED].rounds) > 1
+        notes.append(max(np.abs(v.whole[-FINER_NOTES:]).max() for v in played.traces[TEAM_RED].views))
+    assert notes[0] == 0.0 < notes[1]
+
+
+def test_attacks_on_a_point_are_kept_too(late):
+    kinds = {k: [m for m in late if m["kind"] == k] for k in ("take", "retake", "lost")}
+    assert all(kinds.values())
+    points = Match(Setup("quayside", "none", "none", per_team=1)).server.mapdata.capture_points
+    for kind in ("take", "retake"):
+        for m in kinds[kind]:
+            x, y, _, who = m["flags"][0]
+            assert m["robots"][who][0] == TEAM_RED and min(math.dist((x, y), p[:2]) for p in points) <= drills.ON_ITS_WAY
+    some = drills.Collection()
+    for kind, n in (("take", 200), ("retake", 20), ("lost", 3)):
+        some.add([{**kinds[kind][0], "left": float(i)} for i in range(n)])
+    drawn = [m["kind"] for m in some.draw(random.Random(1), "quayside", 5)]
+    assert drawn.count("take") == drawn.count("retake") == drills.EACH // 2  # and too few of the third
+
+
+def test_all_kinds_of_practice_come_up():
+    dice = random.Random(1)
+    drawn = [setup(dice, kind="assault", drills=0.5, moments=drills.Collection(), drill="mixed").drill for _ in range(400)]
+    assert {*drawn} == {"", "take", "retake"} and 35 < drawn.count("take") < 65  # "real" needs moments, of which there are none yet

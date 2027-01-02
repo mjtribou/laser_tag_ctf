@@ -12,7 +12,7 @@ from game.commander.point_scripted import POINT_PERSONALITIES
 from game.commander.scripted import PERSONALITIES
 from game.commander.spot_features import SPOTS
 
-from .drills import TO_WIN, Collection
+from .drills import MIXED, TIMES, TO_WIN, Collection
 from .match import Setup
 
 SECONDS = 180.0
@@ -63,11 +63,12 @@ def skills(dice: random.Random, uneven: float = 0.08) -> Dict[str, Any]:
 
 
 def setup(dice: random.Random, seconds: float = 0.0, kind: str = "classic", arenas: Sequence[str] = (), drills: float = 0.0,
-          moments: Optional[Collection] = None) -> Setup:
+          moments: Optional[Collection] = None, drill: str = "") -> Setup:
     """Draw up a match. It is as long as is usual for its kind, unless ``seconds`` says otherwise.
 
     ``arenas`` leaves out all others, and ``drills`` is the share of matches that are one:
     from ``moments`` of other matches, if there are enough of them, or around a point if there are no ``moments`` at all.
+    ``drill`` says which, or "mixed" for all of those where one team attacks.
     """
     k = KINDS[kind]
     k = replace(k, arenas={a: k.arenas[a] or 1 for a in arenas}) if arenas else k
@@ -77,6 +78,10 @@ def setup(dice: random.Random, seconds: float = 0.0, kind: str = "classic", aren
     )
     if not drills or dice.random() >= drills:
         return made
+    if drill == "mixed":
+        drill = dice.choices(list(MIXED), list(MIXED.values()))[0]
+    if drill in TIMES:
+        return replace(made, drill=drill, to_win=TO_WIN)
     if moments is None:
         return replace(made, drill="point", to_win=TO_WIN)
     some = moments.draw(dice, made.arena, made.per_team)

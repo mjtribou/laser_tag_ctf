@@ -24,7 +24,7 @@ from game.rewind import SentUpdates
 from game.surface_nav import SurfaceNav
 from game.transform import wrap_pi, deg_to_rad, rad_to_deg, forward_vector, heading_forward_xy
 from game.blasters import BLASTERS, PULSE
-from game.gadgets import BLAST, SENSOR, SMOKE, STANDS, Field, allowed as allowed_gadgets, rules_for as rules_for_gadget
+from game.gadgets import BLAST, SENSOR, SMOKE, STANDS, NOTICED as SENSOR_NOTICED, Field, allowed as allowed_gadgets, rules_for as rules_for_gadget
 from game.bot_names import BotNames
 from game.bot_skill import BotSkill
 from game.bot_ai import Lookout, SimpleBotBrain, forget_all_enemies, report_enemy, sightings
@@ -791,6 +791,7 @@ class LaserTagServer:
         for gid, g in list(self._grenades.items()):
             if tnow >= g["explode_at"]:
                 pos = g["np"].getPos()
+                self._tell_who_noticed(g, (float(pos.x), float(pos.y), float(pos.z)))
                 if g["gadget"] != BLAST:
                     self._leave(gid, g, (float(pos.x), float(pos.y), float(pos.z)))
                     remove.append(gid)
@@ -824,6 +825,15 @@ class LaserTagServer:
             if entity is not None:
                 self.ecs.remove_entity(entity)
             del self._grenades[gid]
+
+    def _tell_who_noticed(self, g: Dict[str, Any], at: Tuple[float, float, float]) -> None:
+        """Blasts and smoke are hard to miss. A sensor is quiet, so somebody has to see it."""
+        owner = self.gs.players.get(g["owner"])
+        if owner is None:
+            return
+        other, above = TEAM_BLUE if owner.team == TEAM_RED else TEAM_RED, (at[0], at[1], at[2] + 0.5)
+        if g["gadget"] != SENSOR or any(p.team == other and p.alive and math.dist((p.x, p.y, p.z), at) < SENSOR_NOTICED and self._in_sight((p.x, p.y, p.z), above) for p in self.gs.players.values()):
+            self.field.notice(other, g["gadget"], at)
 
     def _leave(self, gid: int, g: Dict[str, Any], at: Tuple[float, float, float]) -> None:
         """Turn a gadget that is not for blasting into what it leaves behind."""

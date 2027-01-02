@@ -144,6 +144,9 @@ class Match:
 
         def get_ready() -> None:
             as_usual()
+            for commander in self.server.commander_desk.commanders.values():
+                if hasattr(commander, "forget"):
+                    commander.forget()  # one such round has nothing to do with another, and notes are not to be ignored
             drills.arrange(self)
 
         mode._get_ready = get_ready  # before anyone gets their first orders

@@ -11,6 +11,11 @@ Winning and losing are what they always are, and so is a draw when time runs out
   Where one team attacks it is when the flag has just been lost, or when time is
   running out: then attackers have to do something about it, and seldom learned
   to, as few rounds get that far. ``LateWatcher`` notes those down.
+- "take": attackers with the flag are about to go for a point, and defenders
+  have settled in around it, or are not all there. Seldom as many on both sides.
+- "retake": attackers have settled in around a point with the flag close by,
+  and defenders come from elsewhere. Capturing takes only a few seconds, so this
+  begins before that.
 """
 from __future__ import annotations
 
@@ -28,7 +33,8 @@ from game.ecs import Health, PlayerInfo, Weapon
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .match import Match
 
-DRILLS = ("point", "real")
+DRILLS = ("point", "real", "take", "retake")
+MIXED = {"real": 2, "take": 1, "retake": 1}  # how often each comes up when all of them do, where one team attacks
 SECONDS = 30.0  # a round
 TO_WIN = 99  # as many rounds as fit into the time
 AROUND = 25.0  # metres to walk to the point, for those who defend it
@@ -38,6 +44,13 @@ EVERY = 0.5  # seconds between looks at a match
 BEFORE = (2.0, 6.0)  # seconds before the first robot goes out
 EACH = 12  # moments to begin the rounds of one match from
 LATE = (15.0, 40.0)  # seconds before the end of a round
+TIMES = {"take": (25.0, 60.0), "retake": (20.0, 35.0)}  # seconds that are left
+SETTLED = 16.0  # metres to walk to the point, for those who have settled in around it
+COMING = (18.0, 42.0)  # the same for those who are not there yet
+CLOSE_BY = (6.0, 16.0)  # and for a flag that is about to be captured
+UNSEEN = 12.0  # metres to anyone of the other team, for those who are still coming
+ON_ITS_WAY = 28.0  # metres from a point, as the crow flies, at which an attack on it begins
+COMES_BACK = (1.5, 4.0)  # seconds before a capture begins, to go on from
 LYING = 0.5  # seconds that a flag has been on the floor
 
 Moment = Dict[str, Any]  # numbers and lists only, to be sent and written down
@@ -50,6 +63,8 @@ def attackers(match: "Match") -> int:
 
 def seconds(match: "Match") -> float:
     """Return how long this round may take."""
+    if match.setup.drill in TIMES:
+        return random.Random(f"{match.setup.seed}/{match.server.game_mode.round}/time").uniform(*TIMES[match.setup.drill])
     return _moment(match)["left"] if match.setup.drill == "real" else SECONDS
 
 
@@ -58,6 +73,8 @@ def arrange(match: "Match") -> None:
     if match.setup.drill == "real":
         match.server.game_mode.blasters_fixed = True
         begin(match, _moment(match))
+    elif match.setup.drill in TIMES:
+        _settled_in(match)
     else:
         _around_a_point(match)
 
@@ -172,13 +189,16 @@ class LateWatcher:
     """Looks on while a whole match of attackers and defenders is played, and keeps moments to begin others from.
 
     In each round that is the first time that whoever had the flag has just
-    gone out, and some time shortly before the end, if both teams are still there.
+    gone out, when the flag first gets near a point, shortly before it is first
+    captured there, and some time shortly before the end, if both teams are still there.
     """
 
     def __init__(self, match: "Match") -> None:
         self.moments: List[Moment] = []
         self._match, self._dice = match, random.Random(match.setup.seed)
         self._round, self._late, self._lost, self._holder, self._fell = 0, 0.0, False, None, 0.0
+        self._near, self._held, self._next = False, False, 0.0
+        self._lately: Deque[Tuple[float, Moment]] = deque(maxlen=int(COMES_BACK[1] / EVERY) + 2)
 
     def look(self) -> None:
         """Call it after every tick."""
@@ -188,41 +208,67 @@ class LateWatcher:
             return
         if mode.round != self._round:
             self._round, self._late, self._lost, self._holder, self._fell = mode.round, self._dice.uniform(*LATE), False, None, 0.0
+            self._near, self._held = False, False
+            self._lately.clear()
         flag = next(iter(server.gs.flags.values()))
         if flag.carried_by is not None:
             self._fell = 0.0
         elif self._holder is not None:
             self._fell = now
         self._holder = flag.carried_by
+        self._attack(flag)
         lost = not self._lost and self._fell > 0.0 and now - self._fell >= LYING
         late = self._late > 0.0 and mode.ends_at - now <= self._late
         if not lost and not late:
             return
         self._lost, self._late = self._lost or lost, 0.0 if late else self._late
         if len({p.team for p in server.gs.players.values() if p.alive}) == 2 and mode.ends_at - now > LATE[0] / 2:
-            self.moments.append(note(match))
+            self.moments.append({**note(match), "kind": "lost" if lost else "late"})
+
+    def _attack(self, flag: Any) -> None:
+        """Keep how it was when the flag got near a point, and shortly before it was captured."""
+        match, server, now = self._match, self._match.server, self._match.clock
+        if self._held or flag.carried_by is None or len({p.team for p in server.gs.players.values() if p.alive}) < 2:
+            return
+        if min(math.dist((flag.x, flag.y), p[:2]) for p in server.mapdata.capture_points) > ON_ITS_WAY:
+            return
+        if not self._near:
+            self._near = True
+            self.moments.append({**note(match), "kind": "take"})
+        if server.game_mode.holder is not None:
+            self._held = True
+            fits = [m for when, m in self._lately if COMES_BACK[0] <= now - when <= COMES_BACK[1]]
+            if fits:
+                self.moments.append({**self._dice.choice(fits), "kind": "retake"})
+        elif now >= self._next:
+            self._next = now + EVERY
+            self._lately.append((now, note(match)))
 
 
 class Collection:
-    """The latest moments of a league, by arena and size of team."""
+    """The latest moments of a league, by arena and size of team, and by kind."""
 
     def __init__(self, most: int = 300) -> None:
         self._most = most
-        self._by_size: Dict[Tuple[str, int], Deque[Moment]] = {}
+        self._by_size: Dict[Tuple[str, int], Dict[str, Deque[Moment]]] = {}
 
     def add(self, moments: Sequence[Moment]) -> None:
         for m in moments:
-            self._by_size.setdefault(size_of(m), deque(maxlen=self._most)).append(m)
+            self._by_size.setdefault(size_of(m), {}).setdefault(m.get("kind", ""), deque(maxlen=self._most)).append(m)
 
     def draw(self, dice: random.Random, arena: str, per_team: int) -> Optional[Tuple[Moment, ...]]:
-        """Return moments for a match, or None if there are too few yet. Half of them are turned round, unless only one team attacks."""
-        known = self._by_size.get((arena, per_team), ())
-        if len(known) < 2 * EACH:
+        """Return moments for a match, or None if there are too few yet: as many of each kind. Half of them are turned round, unless only one team attacks."""
+        known = [list(some) for _, some in sorted(self._by_size.get((arena, per_team), {}).items()) if len(some) >= EACH]
+        if sum(map(len, known)) < 2 * EACH:
             return None
-        return tuple(turned(m) if not m.get("sides") and dice.random() < 0.5 else m for m in dice.sample(list(known), EACH))
+        for some in known:
+            dice.shuffle(some)
+        picked = [some[i] for i in range(EACH) for some in known][:EACH]
+        dice.shuffle(picked)
+        return tuple(turned(m) if not m.get("sides") and dice.random() < 0.5 else m for m in picked)
 
     def all(self) -> List[Moment]:
-        return [m for some in self._by_size.values() for m in some]
+        return [m for kinds in self._by_size.values() for some in kinds.values() for m in some]
 
 
 # ---------- Around a point ----------
@@ -253,3 +299,68 @@ def _around_a_point(match: "Match") -> None:
             carrier = players[mine[0]]
             taken.carried_by, taken.at_base, carrier.carrying_flag = carrier.pid, False, key
             taken.x, taken.y, taken.z = carrier.x, carrier.y, carrier.z
+
+
+# ---------- Taking a point, and taking it back ----------
+def _settled_in(match: "Match") -> None:
+    """One team is around a point, and the other on its way there."""
+    server, dice = match.server, random.Random(f"{match.setup.seed}/{match.server.game_mode.round}")
+    ground, players, taking = server.commander_desk.ground, server.gs.players, match.setup.drill == "take"
+    spots, end, most = ground.spots, dice.randrange(2), match.setup.per_team
+    walk, point = spots.walk, spots.nearest(ground.points[end])
+    bases = [spots.nearest(b) for b in ground.bases]
+    there, coming = (TEAM_BLUE, TEAM_RED) if taking else (TEAM_RED, TEAM_BLUE)
+    many = dice.randint(2, most)
+    counts = {coming: many, there: min(most, max(1, many + dice.choice((-2, -1, -1, 0, 0, 0, 1, 1))))}
+
+    around = [int(i) for i in np.flatnonzero(walk[point] <= SETTLED)]
+    elsewhere = [int(i) for i in np.flatnonzero((walk[spots.nearest(ground.points[1 - end])] <= SETTLED) | (walk[bases[TEAM_BLUE]] <= SETTLED)) if walk[point, i] > SETTLED]
+    places: Dict[int, List[int]] = {there: [], coming: []}
+    for _ in range(counts[there]):  # some of the defenders expect them at the other point
+        free = [i for i in (elsewhere if taking and elsewhere and dice.random() < 0.25 else around) if i not in places[there]]
+        places[there].append(dice.choice(free))
+
+    def hidden(i: int) -> bool:
+        return all(spots.see[j, i] <= 0 and np.linalg.norm(spots.places[i] - spots.places[j]) >= UNSEEN for j in places[there])
+
+    far = [int(i) for i in np.flatnonzero((walk[point] >= COMING[0]) & (walk[point] <= COMING[1]))]
+    own = [i for i in far if walk[bases[coming], i] <= walk[bases[there], i] + 10.0] or far  # they are seldom behind the others
+    own = [i for i in own if hidden(i)] or own
+    groups = [dice.choice(own) for _ in range(2 if counts[coming] >= 3 and dice.random() < 0.4 else 1)]
+    for n in range(counts[coming]):
+        free = [i for i in range(len(spots.places)) if i not in places[coming] and i not in places[there]]
+        places[coming].append(min(free, key=lambda i: (not hidden(i), walk[groups[n % len(groups)], i])))
+
+    pids: Dict[int, List[int]] = {}
+    for team in (TEAM_RED, TEAM_BLUE):
+        mine = sorted(pid for pid, p in players.items() if p.team == team)
+        dice.shuffle(mine)
+        pids[team] = mine[:len(places[team])]
+        for pid, spot in zip(mine, places[team]):
+            x, y, z = spots.stand(team, spot)
+            server.move_player(pid, x, y, z + STAND)
+            look = ground.points[end] if team == coming else spots.stand(team, dice.choice([int(i) for i in np.flatnonzero(spots.outlook[spot])] or [point]))
+            yaw = math.atan2(-(look[0] - x), look[1] - y)
+            players[pid].yaw_rad, server.inputs[pid] = yaw, {"yaw": math.degrees(yaw)}
+        for pid in mine[len(pids[team]):]:
+            server.sit_out(pid)
+
+    # The flag is with the attackers: mostly in someone's hands, or else on the floor beside them.
+    (key, flag), = list(server.gs.flags.items())[:1]
+    if taking:
+        where, carried = places[TEAM_RED][0], dice.random() < 0.8
+    else:
+        close = [int(i) for i in np.flatnonzero((walk[point] >= CLOSE_BY[0]) & (walk[point] <= CLOSE_BY[1])) if i not in places[TEAM_RED] and i not in places[TEAM_BLUE]]
+        where, carried = dice.choice(close or [point]), dice.random() < 0.6
+    x, y, z = spots.stand(TEAM_RED, where)
+    if carried:
+        carrier = players[pids[TEAM_RED][0]]
+        server.move_player(carrier.pid, x, y, z + STAND)
+        flag.carried_by, flag.at_base, carrier.carrying_flag = carrier.pid, False, key
+        flag.x, flag.y, flag.z = carrier.x, carrier.y, carrier.z
+    else:
+        server._drop_flag(key, x, y, z + 0.5)
+    # Those who come to take a point back have been told about some of the others. Attackers know less.
+    now = match.clock
+    for team, others, share in ((there, coming, 0.15), (coming, there, 0.3 if taking else 0.6)):
+        remember(team, {pid: ((players[pid].x, players[pid].y, players[pid].z), now - dice.uniform(0.5, 4.0)) for pid in pids[others] if dice.random() < share})

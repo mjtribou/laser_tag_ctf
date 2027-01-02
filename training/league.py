@@ -409,7 +409,7 @@ class League:
             roll, latest = self.dice.random() / self.plan.reflexes if self.plan.reflexes else 1.0, self.state.reflex
             reflexes = ("", "") if roll >= 1.0 else (latest, latest) if roll >= 0.5 else (latest, "") if roll >= 0.25 else ("", latest)
             games.append(Game(setup(self.dice, kind=self.state.kind, arenas=self.plan.arenas, drills=self.plan.drills,
-                                    moments=self.moments if self.plan.drill == "real" else None), *((me, you) if home else (you, me)), keep=keep, reflexes=reflexes, sure=self.plan.sure and any(reflexes)))
+                                    moments=self.moments if self.plan.drill != "point" else None, drill=self.plan.drill), *((me, you) if home else (you, me)), keep=keep, reflexes=reflexes, sure=self.plan.sure and any(reflexes)))
         # The longest first, so that nobody waits for them: they take longer with more robots
         return sorted(games, key=lambda g: (g.setup.arena not in self.kind.lengthy, -g.setup.per_team))
 
@@ -451,7 +451,18 @@ class League:
         state.seconds += waited
         self.save()
         print(f"round {state.round} ({state.stage}, {state.seconds / 3600:.2f} h): {len(entries) / waited * 60:.0f} matches a minute, "
-              + (", ".join(f"{x.name} {self.against_scripted(x):.2f}" for x in state.learners) if self.plan.only is None else self._against_still(entries)), flush=True)
+              + (", ".join(f"{x.name} {self.against_scripted(x):.2f}" for x in state.learners) if self.plan.only is None else self._against_still(entries)) + self._practised(entries), flush=True)
+
+    def _practised(self, entries: List[Dict[str, Any]]) -> str:
+        """Return how attackers did in each kind of practice."""
+        if not self.kind.sides:
+            return ""
+        out = []
+        for drill in DRILLS:
+            won, lost = np.array([e["captures"] for e in entries if e.get("drill") == drill]).reshape(-1, 2).sum(axis=0)
+            if won + lost:
+                out.append(f"{drill} {100 * won / (won + lost):.0f}% of {won + lost}")
+        return "; attackers won in practice: " + ", ".join(out) if out else ""
 
     def _against_still(self, entries: List[Dict[str, Any]]) -> str:
         """Return how those who learn did in a round against those who do not."""
@@ -569,7 +580,7 @@ def main() -> None:
     parser.add_argument("--effort", type=float, default=Recipe.effort, help="what a new order costs, when winning a round is worth 1")
     parser.add_argument("--arenas", default="", help="only play on these, with commas between them")
     parser.add_argument("--drills", type=float, default=Plan.drills, help="share of matches that are short drills, for rounds only")
-    parser.add_argument("--drill", choices=DRILLS, default=Plan.drill, help="which: from moments of its own matches, or around a point")
+    parser.add_argument("--drill", choices=(*DRILLS, "mixed"), default=Plan.drill, help="which: from moments of its own matches, around a point, or, where one team attacks, taking a point and taking it back. Or all but the second")
     parser.add_argument("--reflexes", type=float, default=Plan.reflexes, help="share of matches in which robots learn where to look and how to fight, for rounds only")
     parser.add_argument("--sure", action="store_true", help="have those robots do what they think best instead of trying things out; they do not learn meanwhile")
     parser.add_argument("--seed", type=int, default=1)
@@ -586,6 +597,8 @@ def main() -> None:
         parser.error("--reflexes are for rounds")
     if args.drills and args.kind == "classic":
         parser.error("--drills are for rounds")
+    if args.drill in ("take", "retake", "mixed") and args.kind != "assault":
+        parser.error("That drill is for --kind assault")
     torch.set_num_threads(args.threads)
     torch.manual_seed(args.seed)
     league = League(journal.RUNS / args.run, Plan(matches=args.matches, live=args.live, past=args.past, arenas=arenas, drills=args.drills, drill=args.drill, reflexes=args.reflexes, sure=args.sure, only=next((side for side, name in SIDES.items() if name == args.only), None)), Recipe(rate=args.rate, taste=args.taste, effort=args.effort, duty=args.duty, openness=args.openness), args.seed, args.kind, args.device)
