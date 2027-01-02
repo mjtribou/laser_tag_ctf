@@ -285,3 +285,18 @@ def test_who_wins_from_how_far():
     assert pairs["scatter"]["all"][near] == [0.625, 6]
     assert pairs["scatter"]["all"][far] is None  # it met no longshot there
     assert _by_reach([{"duels": {"scatter>pulse": 3}}]) == {}  # from before distances were kept
+
+
+def test_robots_shoot_scatters_at_any_distance():
+    """How far it is of use is up to the spread."""
+    match, far = Match(Setup("quayside", "Convoy", "Warden", seed=4, seconds=60.0, per_team=5, to_win=9, pauses=False)), []
+    brains, players = match.server.bot_brains, match.server.gs.players
+
+    def look():
+        for pid, brain in brains.items():
+            p = players[pid]
+            if p.alive and p.blaster == SCATTER and brain._may_fire and brain.last_visible:
+                far.append(min((math.dist((p.x, p.y), (players[q].x, players[q].y)) for q in players if players[q].team != p.team and players[q].alive), default=0.0))
+
+    match.run(look)
+    assert max(far) > 20.0

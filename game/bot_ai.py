@@ -343,7 +343,6 @@ ALARM_SECONDS = 3.0  # how long defenders react to an enemy nobody sees any more
 class Handling:
     """How robots use a blaster."""
 
-    reach: float  # metres; from further away it is not worth shooting
     ambush: float = 14.0  # how close enemies may come before an ambush opens fire
     stands: Optional[bool] = None  # whether to stand still for it, or None for as the orders say
     care: float = 1.0  # how far off the aim is while standing, compared with the usual blaster
@@ -352,9 +351,9 @@ class Handling:
 
 
 HANDLING = {
-    PULSE: Handling(math.inf),
-    SCATTER: Handling(13.0, ambush=8.0, stands=False, likes=TIGHT),
-    LONGSHOT: Handling(math.inf, ambush=40.0, stands=True, care=0.45, patient=True, likes=OPEN),
+    PULSE: Handling(),
+    SCATTER: Handling(ambush=8.0, stands=False, likes=TIGHT),
+    LONGSHOT: Handling(ambush=40.0, stands=True, care=0.45, patient=True, likes=OPEN),
 }
 
 
@@ -1482,7 +1481,7 @@ class AStarBotBrain:
             self._aim_point = self._seen_parts[enemy.pid]
             self._aim_rate = self._turn_rate_engaged
             away = math.dist((enemy.x, enemy.y), (me.x, me.y))
-            self._may_fire = away <= min(self._engagement_range, handling(me).reach)
+            self._may_fire = away <= self._engagement_range
             if decision.name == "hold_place" and self.order is not None and self.order.stance is Stance.AMBUSH:
                 self._may_fire = away <= handling(me).ambush or enemy.carrying_flag is not None or _faces(enemy, me)
                 inputs["crouch"] = not self._may_fire
@@ -1720,7 +1719,7 @@ class AStarBotBrain:
         """Return whether to shoot at a place with nobody in sight, which keeps some shots for whoever turns up."""
         order = self.order
         return (order is not None and order.fire is Fire.COVER and order.watch >= 0 and decision.name == "hold_place"
-                and me.shots_remaining > COVER_LEAVES * me.shots_per_mag and math.dist(decision.focus[:2], (me.x, me.y)) <= handling(me).reach)
+                and me.shots_remaining > COVER_LEAVES * me.shots_per_mag)
 
     def _be_on_time(self, ctx: BotContext, decision: BotDecision) -> BotDecision:
         """Set off late if the order says when to arrive. Waiting is safer here than there."""
