@@ -44,7 +44,7 @@ def _look(net: Net, b: Dict[str, torch.Tensor]):
     if isinstance(net, MapNet):
         maps = Maps(*(b[name] for name in Maps._fields))
         reading = net.read(seen, maps, b["actions"][:, 0, PLAN_COLUMN] if "plan" in net.layout.more else None)
-        return *judge_spots(net, reading, maps, b["actions"], b["may_keep"]), reading.values, reading.outputs
+        return *judge_spots(net, reading, maps, b["actions"], b["may_keep"], b["mates"]), reading.values, reading.outputs
     outputs, values = net(seen)
     likely, choice = judge(outputs, b["actions"], b["may_keep"], net.layout)
     return likely, choice, values, outputs

@@ -13,7 +13,7 @@ from game.commander.spots import SpotMap
 
 from .match import Match, Setup
 
-TABLES = ("facts", "near", "sight", "walk", "outlook", "pull")
+TABLES = ("facts", "near", "sight", "walk", "outlook", "pull", "lands")
 
 
 @lru_cache(maxsize=None)
@@ -27,7 +27,7 @@ def pack_maps(views: Sequence[SpotView]) -> Dict[str, Any]:
     out: Dict[str, List[np.ndarray]] = {name: [] for name in TABLES}
     for arena, mirror in seen:
         m = spot_map(arena)
-        for name, table in zip(TABLES, (m.told(mirror), m.near, m.sight, m.walk / m.length, m.outlook, m.pull[[_place(p, mirror) for p in Place]])):
+        for name, table in zip(TABLES, (m.told(mirror), m.near, m.sight, m.walk / m.length, m.outlook, m.pull[[_place(p, mirror) for p in Place]], m.lands)):
             out[name].append(table)
 
     def padded(name: str, missing: float, dtype: Any) -> np.ndarray:

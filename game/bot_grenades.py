@@ -12,6 +12,7 @@ from .bot_vision import open_between
 from .constants import PLAYER_HEIGHT
 from .gadgets import BLAST, GADGETS, SENSOR, SMOKE, rules_for
 from .surface_nav import SurfaceNav
+from .throw_book import adjust
 from .throwing import Arm, Throw, aim, flight
 
 Point = Tuple[float, float, float]
@@ -26,6 +27,8 @@ SAME_SPOT, SAME_TIME = 7.0, 4.0  # one grenade there is enough
 HEARING = 14.0  # metres at which a bot hears a grenade land
 MARGIN = 1.0  # metres it likes to be outside of a blast
 CLEARLY = math.radians(1.5)  # how well it has to be aimed before letting go
+PRACTISED = 0.4  # of their usual error is left for throws that they know by heart
+EXACTLY = math.radians(0.2)  # the same for a throw that somebody worked out
 SLID = 0.25  # metres from where the throw was planned, before it has to be planned again
 FLEEING = 6.0  # metres a second
 SEARCH = 500  # places to look at for shelter
@@ -105,6 +108,7 @@ class Hands:
         self.radius = float(gameplay.get("grenade_radius", 5.0))
         self.throw: Optional[Throw] = None
         self._plan: Tuple[Point, Point, Tuple[float, float, float]] = ((0.0, 0.0, 0.0),) * 3  # from where, at what, and how far off
+        self._guess: Optional[Tuple[float, float]] = None  # the pitch and the power of a throw that works from close by, if there is one
         self._let_go_at = 0.0
         self._think_at = 0.0
         self._noticed: Dict[int, float] = {}
@@ -159,12 +163,17 @@ class Hands:
 
     def prepare(self, me: Any, team: int, target: Point, nav: SurfaceNav, now: float) -> bool:
         """Get ready to throw one at a target, whose feet are given. Returns False if that cannot be done from here."""
-        if not NEAREST <= math.dist((me.x, me.y), target[:2]) <= FARTHEST:
-            return False
+        return NEAREST <= math.dist((me.x, me.y), target[:2]) <= FARTHEST and self._prepare(me, team, target, None, nav, now)
+
+    def lob(self, me: Any, team: int, target: Point, guess: Tuple[float, float], nav: SurfaceNav, now: float) -> bool:
+        """The same for a place that somebody chose, with the pitch and the power that work from close by. It may be any distance away, and round corners."""
+        return self._prepare(me, team, target, guess, nav, now)
+
+    def _prepare(self, me: Any, team: int, target: Point, guess: Optional[Tuple[float, float]], nav: SurfaceNav, now: float) -> bool:
         thrown = _THROWN[team] = [t for t in _THROWN[team] if now - t[0] < SAME_TIME]
         if any(math.dist(spot, target) < SAME_SPOT for _, spot in thrown):
             return False
-        off = math.radians(self.skill.aim_error)
+        off, self._guess = math.radians(self.skill.aim_error) * (PRACTISED if guess is not None else 1.0), guess
         if not self._aim(me, target, (random.gauss(0.0, off), random.gauss(0.0, 0.5 * off), random.gauss(1.0, 0.6 * off)), nav):
             return False
         thrown.append((now, target))
@@ -174,7 +183,10 @@ class Hands:
     def _aim(self, me: Any, target: Point, off: Tuple[float, float, float], nav: SurfaceNav) -> bool:
         here = (me.x, me.y, me.z)
         near = {SMOKE: SMOKE_WITHIN, SENSOR: SENSOR_WITHIN}.get(self.gadget, CLOSE_ENOUGH * self.radius)
-        t = self.throw = aim(self.arm, nav.solid, nav.cube, here, target, near, lambda end: blast_reaches(nav, end, target, self.radius))
+        if self._guess is not None:
+            t = self.throw = adjust(self.arm, nav.solid, nav.cube, here, target, self._guess)
+        else:
+            t = self.throw = aim(self.arm, nav.solid, nav.cube, here, target, near, lambda end: blast_reaches(nav, end, target, self.radius))
         if t is None:
             return False
         self._plan = here, target, off
@@ -190,7 +202,8 @@ class Hands:
         if t is None or now < self._let_go_at:
             return 0.0
         turn = (t.yaw - me.yaw_rad + math.pi) % (2.0 * math.pi) - math.pi
-        if abs(turn) * math.cos(t.pitch) > CLEARLY or abs(t.pitch - me.pitch_rad) > CLEARLY:
+        enough = CLEARLY if self._guess is None else EXACTLY
+        if abs(turn) * math.cos(t.pitch) > enough or abs(t.pitch - me.pitch_rad) > enough:
             return 0.0
         start, target, off = self._plan
         if math.dist(start, (me.x, me.y, me.z)) > SLID:  # it was running when it made up its mind

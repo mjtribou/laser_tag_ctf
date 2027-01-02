@@ -21,14 +21,14 @@ import torch
 
 from game.commander.features import Layout
 from game.commander.orders import Job
-from game.commander.plans import PLAN_COLUMN
+from game.commander.plans import LAND_COLUMN, PLAN_COLUMN
 from game.commander.policy import load, save
 
 from . import journal
 from .crew import Crew
 from .league import League, Plan
 from .learn import Recipe
-from .net import Batch, MapNet, Maps, all_parameters, network, share, spot_chances
+from .net import Batch, MapNet, Maps, all_parameters, landing_chances, network, share, spot_chances
 from .rollout import pack
 
 OWN = 0.7  # share of the time that it learns from what its commander met itself, and not the others
@@ -57,6 +57,8 @@ def unlike(net: MapNet, teacher: MapNet, b: Dict[str, torch.Tensor]) -> Tuple[to
     order = sum((job[..., [int(j) for j in layout.matters[name]]].sum(-1) if name in layout.matters else 1.0) * away[name] for name in away if name != "keep")
     watching = logs["eyes"][..., 1].exp() * their_spots[2].float()
     order = order + job[..., int(Job.GO)] * (apart(their_spots[0], our_spots[0]) + watching * apart(their_spots[1], our_spots[1]))
+    (land, some), (ours_land, _) = (landing_chances(n, r, maps, actions, b["mates"]) for n, r in ((teacher, theirs), (net, ours)))
+    order = order + (actions[..., LAND_COLUMN] >= 0) * some * apart(land, ours_land)
     bots = b["is_bot"].float()
     total = ((b["may_keep"].float() * away["keep"] + new * order) * bots).sum() / bots.sum()
     return total + apart(theirs.plans, ours.plans).mean() / bots.sum(1).mean(), (ours.values - theirs.values).pow(2).mean()

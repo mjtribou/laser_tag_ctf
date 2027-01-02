@@ -13,7 +13,9 @@ import numpy as np
 
 from game.bot_vision import open_between
 from game.constants import CAPTURE_POINT_RADIUS, PLAYER_HEIGHT, TEAM_RED
+from game.gadgets import GADGETS
 from game.shooting import EYE_HEIGHT
+from game.throw_book import book_for
 
 Point = Tuple[float, float, float]
 
@@ -25,6 +27,7 @@ SPOT = 16  # numbers for each spot that stay the same
 FAR = 3.0  # as many lengths of the arena, for places that cannot be reached
 NEAR = 8.0  # metres; neighbours are about this close
 OUTLOOK = 4.0  # metres; watching anything closer makes no sense
+STEPS_ASIDE = 10.0  # metres that a robot may walk to where it can throw something from
 _ENDS = [(6, 7), (8, 9), (10, 11)]  # numbers that are about one end and then the other: flags first
 
 
@@ -55,6 +58,10 @@ class SpotMap:
         portals = [self.nearest(nav.point(c)) for c in nav.portal_cells]
         by_portal = self.walk[:, portals].min(axis=1) if portals else np.full(n, 99.0, np.float32)
         x, y, z = self.places.T
+        self.throws = None if ground.alike else book_for(ground.name, nav.solid, nav.cube)
+        # Where each gadget can be thrown to, from somewhere a few steps from each spot: gadgets x spots x spots.
+        close = (self.walk <= STEPS_ASIDE).astype(np.float32)
+        self.lands = np.stack([close @ self.throws.can[g] > 0 if self.throws is not None else np.zeros((n, n), bool) for g in GADGETS])
         self.facts = np.stack([
             x / self.half, y / self.wide, z / 5.0, self.see.mean(axis=0) * 8.0, self.see_low.mean(axis=0) * 8.0, np.exp(-by_portal / 4.0),
             *(self.walk[self.nearest(flag)] / self.length for flag in flags), *(self.walk[self.nearest(ground.points[e])] / self.length for e in ends),

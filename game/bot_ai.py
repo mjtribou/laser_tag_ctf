@@ -8,6 +8,8 @@ from functools import partial
 from types import SimpleNamespace
 from typing import Any, Dict, Tuple, List, Optional, NamedTuple, Iterable, Sequence
 
+import numpy as np
+
 from .constants import TEAM_RED, TEAM_BLUE, TEAM_NEUTRAL, PLAYER_HEIGHT, PLAYER_RADIUS
 from .bot_coordination import SquadRole
 from .bot_grenades import NEAREST as THROW_NEAREST, SAME_TIME, STANDING, WARM, Hands, forget_grenades
@@ -18,6 +20,7 @@ from .blasters import LONGSHOT, PULSE, SCATTER, USUAL
 from .hearing import Rumour
 from .reflexes import Look, Reflex
 from .commander.orders import Fire, Ground, Job, Order, Stance
+from .commander.spots import STEPS_ASIDE
 from .bot_vision import Clear, best_outlook, eye_of, in_view, open_between, visible_part
 from .surface_nav import ANY, OPEN, RUN_SPEED, TIGHT, SurfaceNav
 from world.map_adapter import TacticalGraph, TacticalNode, TacticalLink
@@ -325,6 +328,10 @@ COVER_LEAVES = 0.4  # of a magazine
 SET_PACE = 0.85  # of running speed, that bots keep up along a way
 PATIENCE = 6.0  # seconds that they wait, for each place they go to
 SMOKE_FROM, SMOKE_FRESH = 18.0, 6.0  # metres to an enemy who may be watching, and seconds since they were seen, for smoke to be worth it
+LOB_WITHIN = 8.0  # seconds to throw something to where the commander wants it, before thinking of something else
+LOB_THINK = 0.15
+LOB_BESIDE = 0.6  # metres from a spot where its throws are worth trying: further off they bounce elsewhere
+LOB_TRIES = 4
 SMOKE_AHEAD = 13.0  # metres in front of the thrower, or half way if that is nearer
 SENSORS_APART = 10.0  # metres
 PEST_WITHIN = 15.0  # metres at which a robot shoots a sensor it sees
@@ -579,6 +586,8 @@ class AStarBotBrain:
         self._told = ""  # the order in words
         self._order_turn = 0  # among bots with the same order
         self._ground: Optional[Ground] = None
+        self._lob: Tuple[Optional[Order], float] = (None, 0.0)  # the last order that said where a gadget should land, and until when to try
+        self._lob_think, self._lob_tries = 0.0, 0
         self.hands = Hands(skill, gameplay) if gameplay is not None else None  # for grenades, if it may use them
         self._field: Any = None  # the smoke and the sensors in the arena
         self.reflex: Optional[Reflex] = None  # to choose where to look and what to do in a fight, if it has learned to
@@ -1431,6 +1440,7 @@ class AStarBotBrain:
         self._update_micro_state(ctx)
 
         decision = self._dodge(ctx) or self._be_on_time(ctx, self._keep_together(ctx, self._evaluate_behaviors(ctx)))
+        decision = self._throw_as_told(ctx, decision)
         self._consider_a_throw(ctx, decision)
         self.last_decision = decision
 
@@ -1548,6 +1558,39 @@ class AStarBotBrain:
         place = self.hands.refuge(me, found, nav, ctx.now, self.mover.path)
         return BotDecision("dodge", 120.0, place, metadata={"tactic": "dodge"}) if place is not None else None
 
+    def _throw_as_told(self, ctx: BotContext, decision: BotDecision) -> BotDecision:
+        """Throw a gadget to where the order says, from here or from a few steps away."""
+        order, hands, me, nav = self.order, self.hands, ctx.me, self.mover.nav
+        if order is None or order.land < 0 or hands is None or nav is None or me.grenades <= 0:
+            return decision
+        if order is not self._lob[0]:
+            self._lob, self._lob_tries = (order, ctx.now + LOB_WITHIN), 0
+        if ctx.now > self._lob[1] or ctx.visible_enemies or decision.name == "dodge" or me.carrying_flag is not None or hands.throw is not None:
+            return decision
+        hands.take(getattr(me, "gadget", hands.gadget))
+        spots, feet = self._ground.spots, (me.x, me.y, me.z - 0.5 * PLAYER_HEIGHT)
+        if spots.throws is None:
+            return decision
+        can, target = spots.throws.can[hands.gadget][:, order.land], tuple(float(v) for v in spots.places[order.land])
+        if ctx.now >= self._lob_think and getattr(me, "on_ground", True):
+            self._lob_think = ctx.now + LOB_THINK
+            away = np.linalg.norm(spots.places - np.array(feet, np.float32), axis=1)
+            self._lob_tries += bool(away.min() < LOB_BESIDE)
+            for i in np.argsort(away)[:2]:
+                guess = spots.throws.throw(hands.gadget, hands.arm, int(i), order.land) if away[i] < LOB_BESIDE else None
+                if guess is not None and hands.lob(me, self.team, target, guess, nav, ctx.now):
+                    return decision
+        here = spots.nearest(feet)
+        aside = np.where(can & (spots.walk[here] <= STEPS_ASIDE + 2.0), spots.walk[here] + (spots.walk[:, order.spot] if order.spot >= 0 else 0.0), np.inf)
+        best = int(np.argmin(aside))
+        if not np.isfinite(aside[best]):
+            return decision  # perhaps further on
+        place = tuple(float(v) for v in spots.places[best])
+        if math.dist(feet, place) < LOB_BESIDE and self._lob_tries > LOB_TRIES:
+            self._lob = (order, -math.inf)  # it does not work after all
+            return decision
+        return BotDecision("throw_from", decision.score, place, metadata={"tactic": "throw_from", "order": self._told})
+
     def _consider_a_throw(self, ctx: BotContext, decision: BotDecision) -> None:
         hands, me, nav = self.hands, ctx.me, self.mover.nav
         if hands is None or nav is None:
@@ -1560,6 +1603,8 @@ class AStarBotBrain:
             return
         if me.carrying_flag is not None and decision.name != "hold_point":
             return
+        if self.order is not None and self.order.land >= 0 and ctx.now <= self._lob[1] and me.carrying_flag is None:
+            return  # it is for something else
         for target in self._worth_a_grenade(ctx, decision):
             if hands.prepare(me, self.team, target, nav, ctx.now):
                 return

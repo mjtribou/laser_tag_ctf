@@ -9,8 +9,9 @@ from torch import nn
 
 from game.commander.features import CLASSIC, Layout
 from game.commander.orders import Job
-from game.commander.plans import ARM_COLUMN, ARMED_COLUMN, ARMS, GADGET_COLUMN, LEFT_COLUMN, NEVER, PLAN_COLUMN, PLANNED_COLUMN, leanings
+from game.commander.plans import AIM_COLUMN, AIM_NEAR, ARM_COLUMN, ARMED_COLUMN, ARMS, GADGET_COLUMN, LAND_COLUMN, LEFT_COLUMN, NEVER, PLAN_COLUMN, PLANNED_COLUMN, READY, leanings
 from game.commander.policy import layers
+from game.gadgets import GADGETS
 from game.commander.spot_features import KEY, SPOT_COLUMN, SPOTS, WATCH_COLUMN
 
 from .upgrade import LOOK_NEARBY, PLAN_NOTHING, usual_orders
@@ -119,8 +120,9 @@ class MapNet(Net):
             self.pull.weight.copy_(torch.tensor([LOOK_NEARBY]))
             self.orders.bias.copy_(torch.from_numpy(usual_orders(layout)))
             if "plan" in layout.more:
-                for part in (self.plan, self.plan_in, self.plan_says, self.arm, self.gadget):
+                for part in (self.plan, self.plan_in, self.plan_says, self.arm, self.gadget, self.lob):
                     part.weight.zero_()
+                self.aimed.weight.fill_(AIM_NEAR)
                 self.plan.bias[0] = PLAN_NOTHING
                 self.plan_says.weight.copy_(torch.from_numpy(leanings()))
 
@@ -145,7 +147,8 @@ class MapNet(Net):
         bots = bots.relu()
         return Reading(self.orders(bots) + says, self.value(self.value1(trunk).relu()).squeeze(-1), self.goto(bots) @ keys + go * way,
                        self.eye(bots) @ keys, getattr(self, "from")(here), keys, plans,
-                       *(getattr(self, name)(bots).log_softmax(-1) if plan is not None else None for name in ("arm", "gadget")))
+                       *(getattr(self, name)(bots).log_softmax(-1) if plan is not None else None for name in ("arm", "gadget")),
+                       self.lob(bots) @ keys if plan is not None else None)
 
 
 class Maps(NamedTuple):
@@ -157,6 +160,7 @@ class Maps(NamedTuple):
     walk: torch.Tensor  # in lengths of the arena
     outlook: torch.Tensor
     pull: torch.Tensor  # arenas x places x spots
+    lands: torch.Tensor  # arenas x gadgets x spots x spots
     which: torch.Tensor  # the arena of each decision
     moving: torch.Tensor  # decisions x spots x numbers
     at: torch.Tensor  # decisions x robots
@@ -172,6 +176,7 @@ class Reading(NamedTuple):
     plans: Optional[torch.Tensor] = None  # decisions x plans, as logarithms
     arms: Optional[torch.Tensor] = None  # decisions x robots x blasters, the same
     gadgets: Optional[torch.Tensor] = None
+    lob: Optional[torch.Tensor] = None  # decisions x robots x spots
 
 
 def spot_chances(net: MapNet, r: Reading, m: Maps, actions: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -184,7 +189,16 @@ def spot_chances(net: MapNet, r: Reading, m: Maps, actions: torch.Tensor) -> Tup
     return (r.goto + net.pull.weight[0, 2] * pull).log_softmax(-1), eye, some
 
 
-def judge_spots(net: MapNet, r: Reading, m: Maps, actions: torch.Tensor, may_keep: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+def landing_chances(net: MapNet, r: Reading, m: Maps, actions: torch.Tensor, mates: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+    """Return how likely each spot is for a gadget to be thrown to, as logarithms, and whether there is any. As in PlanCommander._add_landing."""
+    goal = actions[..., AIM_COLUMN]
+    can = m.lands[m.which.unsqueeze(1), mates[..., -len(GADGETS):].argmax(-1), m.at.clamp(min=0)]
+    some = can.any(-1) & (mates[..., READY] > 0.99) & (m.at >= 0)
+    scores = r.lob + net.aimed.weight[0, 0] * (goal >= 0).unsqueeze(-1) * m.walk[m.which.unsqueeze(1), goal.clamp(min=0)]
+    return scores.masked_fill(~(can | ~some.unsqueeze(-1)), NEVER).log_softmax(-1), some
+
+
+def judge_spots(net: MapNet, r: Reading, m: Maps, actions: torch.Tensor, may_keep: torch.Tensor, mates: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
     """The same as judge, with the spots that were picked."""
     likely, choice = judge(r.outputs, actions, may_keep, net.layout)
     slices, column = net.layout.slices, {name: i for i, name in enumerate(net.layout.slices)}
@@ -213,6 +227,11 @@ def judge_spots(net: MapNet, r: Reading, m: Maps, actions: torch.Tensor, may_kee
         choice = choice - armed * (arms.exp() * arms.clamp(min=-50.0)).sum(-1)
         likely = likely + armed * r.gadgets.gather(-1, actions[..., GADGET_COLUMN:GADGET_COLUMN + 1]).squeeze(-1)
         choice = choice - armed * (r.gadgets.exp() * r.gadgets).sum(-1)
+        land, some = landing_chances(net, r, m, actions, mates)
+        pick = actions[..., LAND_COLUMN]
+        likely = likely + (pick >= 0) * land.gather(-1, pick.clamp(min=0).unsqueeze(-1)).squeeze(-1)
+        throws = chance("grenade", 1) * some * sum(chance("job", int(j)) for j in net.layout.matters["grenade"])
+        choice = choice - OPEN_SPOTS * new * throws * (land.exp() * land.clamp(min=-50.0)).sum(-1)
     return likely, choice
 
 

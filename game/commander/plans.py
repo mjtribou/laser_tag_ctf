@@ -27,10 +27,12 @@ NEVER = -1e9
 PLAN_COLUMN, PLANNED_COLUMN = finer.WATCH_COLUMN + 1, finer.WATCH_COLUMN + 2  # of an action; the second is 1 for the first bot if the plan is new
 ARM_COLUMN, ARMED_COLUMN = PLANNED_COLUMN + 1, PLANNED_COLUMN + 2  # the blaster for each bot, and 1 if it can still get one
 LEFT_COLUMN, GADGET_COLUMN = ARMED_COLUMN + 1, ARMED_COLUMN + 2  # which blasters were left when it was its turn, as the sum of 1, 2 and 4, and its gadget
+LAND_COLUMN, AIM_COLUMN = GADGET_COLUMN + 1, GADGET_COLUMN + 2  # the spot where its gadget should go off, and the one that the robot is going to; NOWHERE for none
+AIM_NEAR = -25.0  # how much less they like to throw things an arena's length from where the robot is going, to begin with
 WHOLE = finer.plain.WHOLE + NOTES + len(PLANS) + 1 + 2 * ARMS + 1 + 4  # the last are what the enemy had in earlier rounds, whether bots can still get blasters, and our sensors and any smoke near both ends
 MATE, ENEMY = finer.MATE + ARMS + len(GADGETS), finer.plain.ENEMY + ARMS
-PLAN_LAYERS = {"arm": (finer.HIDDEN, ARMS), "gadget": (finer.HIDDEN, len(GADGETS)), "plan": (finer.HIDDEN, len(PLANS)), "plan_in": (len(PLANS), finer.HIDDEN), "plan_says": (len(PLANS), sum(finer.HEADS.values()))}
-
+PLAN_LAYERS = {"arm": (finer.HIDDEN, ARMS), "gadget": (finer.HIDDEN, len(GADGETS)), "plan": (finer.HIDDEN, len(PLANS)), "lob": (finer.HIDDEN, finer.KEY), "aimed": (1, 1), "plan_in": (len(PLANS), finer.HIDDEN), "plan_says": (len(PLANS), sum(finer.HEADS.values()))}
+READY = finer.plain.MATE - 3  # the number that says whether a mate has something to throw
 
 
 def see(s: Situation, mirror: bool = False) -> finer.SpotView:
@@ -44,7 +46,14 @@ def see(s: Situation, mirror: bool = False) -> finer.SpotView:
     return replace(view, mates=np.concatenate([view.mates, which(mates), gadgets], axis=1), enemies=np.concatenate([view.enemies, which(s.enemies)], axis=1))
 
 
-LAYOUT = Layout("rounds", 6, finer.HEADS, MATE, ENEMY, WHOLE, see, finer.to_order, finer.plain.to_action, finer.plain.describe,
+def to_order(action: Sequence[int], current: Optional[Order], mirror: bool = False, now: float = 0.0) -> Order:
+    order = finer.to_order(action, current, mirror, now)
+    if action[0] and current is not None:
+        return order
+    return replace(order, land=int(action[LAND_COLUMN])) if order.grenade and action[LAND_COLUMN] >= 0 else order
+
+
+LAYOUT = Layout("rounds", 7, finer.HEADS, MATE, ENEMY, WHOLE, see, to_order, finer.plain.to_action, finer.plain.describe,
                 finer.MATTERS, only_alive=True, more={**finer.MAP_LAYERS, **PLAN_LAYERS})
 
 
@@ -191,3 +200,17 @@ class PlanCommander(SpotCommander):
             likely += logs[np.arange(len(pick)), pick]
             self.gadgets = {pid: GADGETS[i] for pid, i in zip(pids, pick)}
         return np.concatenate([actions, more], axis=1), likely
+
+    def _add_landing(self, actions: np.ndarray, likely: np.ndarray, view: finer.SpotView, lob: np.ndarray, spots: Any) -> Tuple[np.ndarray, np.ndarray]:
+        """Add where each gadget that is to be thrown should go off: somewhere that this robot can throw it to."""
+        n, column = len(actions), {name: i for i, name in enumerate(finer.HEADS)}
+        job, end = actions[:, column["job"]], actions[:, column["end"]]
+        newest = view.foes[int(np.argmax(view.fresh))] if len(view.foes) else finer.NOWHERE
+        goal = np.select([job == int(Job.GO), job == int(Job.TAKE), job == int(Job.HUNT)], [actions[:, finer.SPOT_COLUMN], view.flags[np.minimum(end, 1)], np.full(n, newest)], finer.NOWHERE)
+        can = spots.lands[view.mates[:n, -len(GADGETS):].argmax(axis=1), view.at[:n]]
+        throws = (actions[:, 0] == 0) & (actions[:, column["grenade"]] == 1) & np.isin(job, finer.MATTERS["grenade"]) & can.any(axis=1) & (view.mates[:n, READY] > 0.99)
+        scores = lob + self.weights["aimed.weight"][0, 0] * np.where(goal >= 0, 1.0, 0.0)[:, None] * spots.walk[goal] / spots.length
+        logs = _log_shares(np.where(can | ~throws[:, None], scores, NEVER) / max(self.warmth, 1e-3))
+        pick = np.argmax(logs - np.log(-np.log(self._dice.random(logs.shape) * (1 - 2e-12) + 1e-12)), axis=1)
+        more = np.stack([np.where(throws, pick, finer.NOWHERE), goal], axis=1)
+        return np.concatenate([actions, more], axis=1), likely + np.where(throws, logs[np.arange(n), pick], 0.0)

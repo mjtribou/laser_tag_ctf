@@ -2,7 +2,7 @@
 
     python -m training.upgrade configs/commanders/rounds/Viper.npz upgraded/Viper.npz
 
-With --plans it also gets plans, and a choice of blasters and gadgets. That is what the game
+With --plans it also gets plans, a choice of blasters and gadgets, and says where those should land. That is what the game
 needs of its own commanders, so those from before either can be brought up to date.
 
 It plays almost as before: the new parts say nothing yet, and it mostly gives
@@ -19,7 +19,7 @@ import numpy as np
 from game.commander.desk import LIKED
 from game.commander.features import Layout
 from game.commander.point_features import POINTS
-from game.commander.plans import LAYOUT, PLAN_LAYERS, PLANS, leanings
+from game.commander.plans import AIM_NEAR, LAYOUT, PLANS, leanings
 from game.commander.point_ground import Place
 from game.commander.policy import layers, read, save
 from game.commander.spot_features import SPOTS
@@ -39,12 +39,10 @@ def usual_orders(layout: Layout = SPOTS) -> np.ndarray:
 
 def upgrade(weights: Mapping[str, np.ndarray], seed: int = 1, to: Layout = SPOTS) -> Dict[str, np.ndarray]:
     """Return the network for a layout with more to it: SPOTS for one without a map, or for either the one with plans."""
-    if "gadget.weight" in weights:
+    if "lob.weight" in weights:
         return dict(weights)
-    if "arm.weight" in weights:
-        return _wider(weights, to, {"gadget": None})
-    if "plan.weight" in weights:
-        return _with_blasters(weights, to)
+    if "plan.weight" in weights:  # from before there were several blasters, or gadgets, or it could say where they go. It picks at random until it has learned more
+        return _wider(weights, to)
     if to is not SPOTS:
         return _with_plans(weights if "map1.weight" in weights else upgrade(weights, seed), to)
     dice, old, out = np.random.default_rng(seed), layers(POINTS), {}
@@ -62,29 +60,26 @@ def upgrade(weights: Mapping[str, np.ndarray], seed: int = 1, to: Layout = SPOTS
     return out
 
 
-def _wider(weights: Mapping[str, np.ndarray], layout: Layout, new: Mapping[str, object]) -> Dict[str, np.ndarray]:
-    """Make room for what a layout has more: the ``new`` layers, and numbers that go into others. These come last, and count for nothing yet."""
+def _wider(weights: Mapping[str, np.ndarray], layout: Layout) -> Dict[str, np.ndarray]:
+    """Make room for what a layout has more: new layers, and numbers that go into others. These come last, and count for nothing yet."""
     out = {k: np.array(v) for k, v in weights.items()}
     for name, (into, to) in layers(layout).items():
         w = np.zeros((to, into), np.float32)
-        if name in new:
+        if f"{name}.weight" not in out:
             out[f"{name}.weight"], out[f"{name}.bias"] = w, np.zeros(to, np.float32)
         elif w.shape != out[f"{name}.weight"].shape:
             before = out[f"{name}.weight"]
             w[:before.shape[0], :before.shape[1]] = before
             out[f"{name}.weight"] = w
+    if "aimed.weight" not in weights:
+        out["aimed.weight"][0, 0] = AIM_NEAR
     return out
 
 
 def _with_plans(weights: Mapping[str, np.ndarray], layout: Layout) -> Dict[str, np.ndarray]:
-    out = _wider(weights, layout, PLAN_LAYERS)
+    out = _wider(weights, layout)
     out["plan.bias"][0], out["plan_says.weight"] = PLAN_NOTHING, leanings()
     return out
-
-
-def _with_blasters(weights: Mapping[str, np.ndarray], layout: Layout) -> Dict[str, np.ndarray]:
-    """For commanders from before there were several blasters. They pick them at random until they have learned more."""
-    return _wider(weights, layout, {"arm": None, "gadget": None})
 
 
 def with_likes(weights: Mapping[str, np.ndarray], part: str) -> Dict[str, np.ndarray]:

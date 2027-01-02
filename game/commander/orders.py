@@ -80,6 +80,7 @@ class Order:
     watch: int = -1  # which spot to keep an eye on from there
     at: float = 0.0  # when to arrive, by the game's clock; 0 for as soon as possible
     fire: Fire = Fire.FREE
+    land: int = -1  # the spot where its gadget should go off; -1 for wherever suits it
 
     def __str__(self) -> str:
         what = f"go to {place_name(self.place)}" if self.job is Job.GO else self.job.name.lower()
@@ -88,7 +89,7 @@ class Order:
     @property
     def extras(self) -> str:
         fire = {Fire.CLOSE: ", fire when close", Fire.HOLD: ", hold fire", Fire.COVER: ", covering fire"}.get(self.fire, "")
-        return ((", grenade first" if self.grenade else "") + (", together" if self.together else "")
+        return (((f", gadget to {self.land}" if self.land >= 0 else ", grenade first") if self.grenade else "") + (", together" if self.together else "")
                 + (f", watching {self.watch}" if self.watch >= 0 else "") + (", on time" if self.at else "") + fire)
 
 
