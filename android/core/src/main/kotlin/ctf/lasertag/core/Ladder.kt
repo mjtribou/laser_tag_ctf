@@ -192,7 +192,7 @@ class Lobby(private val host: String, private val port: Int, private val secret:
     }
 
     private fun words(value: Any?) = value.asList().filterIsInstance<String>().filter { it.isNotEmpty() && it.length < 20 }
-    private fun words(m: Map<String, Any?>) = m["names"].asMap().let { NameWords(words(it["first"]).ifEmpty { listOf("Brave") }, words(it["last"]).ifEmpty { listOf("Badger") }) }.also { names = it }
+    private fun words(m: Map<String, Any?>) = m["names"].asMap().let { NameWords(words(it["first"]).ifEmpty { listOf("Sgt") }, words(it["last"]).ifEmpty { listOf("Spike") }) }.also { names = it }
     private fun last(m: Map<String, Any?>) = if (m.isEmpty()) null else LastMatch(m.int("won"), m.int("lost"), Standing.parse(m["before"].asMap()), Standing.parse(m["after"].asMap()))
     private fun party(m: Map<String, Any?>) = if (m.isEmpty()) null else Party(m.text("code"), m["members"].asList().map { it.asMap() }.map { Member(it.text("name", "?"), it.bool("you")) }, m.bool("busy"))
 

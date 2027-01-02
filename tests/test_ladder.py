@@ -151,11 +151,11 @@ def test_names_are_only_made_of_words_from_the_list(tmp_path):
     lists = acc.names()
     assert len(set(lists["first"])) * len(set(lists["last"])) > 2000
     assert all(acc.fitting(acc.draw_name()) for _ in range(50))
-    assert not any(map(acc.fitting, ("Peter Pan", "", None, 5, "Brave", "Brave Badger Fox", "brave badger")))
+    assert not any(map(acc.fitting, ("Peter Pan", "", None, 5, "Sgt", "Sgt Spike Rex", "sgt spike")))
     book = acc.Accounts(str(tmp_path / "p.db"))
     assert acc.fitting(book.open("b" * 32, "a" * 64, "Something rude").name)
     with pytest.raises(ValueError):
-        book.open("b" * 32, "not a digest", "Brave Badger")
+        book.open("b" * 32, "not a digest", "Sgt Spike")
 
 
 def test_level_ratings_can_be_found_from_results():

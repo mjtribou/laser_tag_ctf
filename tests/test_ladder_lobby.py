@@ -40,7 +40,7 @@ class Device:
             if not kinds or message["type"] in kinds:
                 return message
 
-    async def come_in(self, name="Brave Badger", young=False, lie=False):
+    async def come_in(self, name="Sgt Spike", young=False, lie=False):
         self.reader, self.writer = await asyncio.open_connection("127.0.0.1", self.port, limit=2**20)
         await self.say(type="ladder", who=sec.label(self.secret))
         asked = await self.hear("question")
@@ -86,17 +86,17 @@ def test_a_player_comes_back_and_nobody_else_gets_in(tmp_path):
     async def story(lobby, port):
         me = Device(port)
         home = await me.come_in(young=True)
-        assert home["you"]["name"] == "Brave Badger" and home["you"]["young"] and home["you"]["league"] == "Bronze" and home["last"] is None
+        assert home["you"]["name"] == "Sgt Spike" and home["you"]["young"] and home["you"]["league"] == "Bronze" and home["last"] is None
         assert home["you"]["rating"] == round(levels()[0].rating) and home["you"]["guess"]
         await me.say(type="rename", name="Something Rude")
-        assert (await me.hear("home"))["you"]["name"] == "Brave Badger"
-        await me.say(type="rename", name="Clever Otter")
-        assert (await me.hear("home"))["you"]["name"] == "Clever Otter"
+        assert (await me.hear("home"))["you"]["name"] == "Sgt Spike"
+        await me.say(type="rename", name="Cpl Pickles")
+        assert (await me.hear("home"))["you"]["name"] == "Cpl Pickles"
         again = Device(port, sec.write_code(me.secret))
-        assert (await again.come_in())["you"]["name"] == "Clever Otter"
+        assert (await again.come_in())["you"]["name"] == "Cpl Pickles"
         assert (await me.hear("gone"))["type"] == "gone"  # one device at a time
         assert (await again.come_in(lie=True)) == {"type": "sorry", "why": "account"}
-        assert (await Device(port).come_in("Tiny Yeti"))["you"]["name"] == "Tiny Yeti"
+        assert (await Device(port).come_in("Pvt Yeti"))["you"]["name"] == "Pvt Yeti"
         await again.come_in()
         await again.say(type="forget")
         await again.hear("forgotten")
@@ -115,7 +115,7 @@ def test_a_match_changes_what_is_known_about_a_player(tmp_path):
         go = await me.hear("go", "sorry", patience=60.0)
         assert go["type"] == "go"
         other = Device(port)
-        await other.come_in("Tiny Yeti")
+        await other.come_in("Pvt Yeti")
         await other.say(type="play")
         assert (await other.hear("sorry", "wait")) == {"type": "sorry", "why": "full"}  # there is room for one match
         assert (await Device(port).play({**go, "ticket": "guess"}))[0] == {"type": "refused", "why": "code"}
@@ -124,7 +124,7 @@ def test_a_match_changes_what_is_known_about_a_player(tmp_path):
         welcome, last = await me.play(go)
         assert welcome["type"] == "welcome" and welcome["team"] == (0 if go["attack"] else 1)
         mine = next(p for p in last["players"] if p["pid"] == welcome["pid"])
-        assert mine["name"] == "Brave Badger" and len(last["players"]) == 10 and all(p["rating"] for p in last["players"])
+        assert mine["name"] == "Sgt Spike" and len(last["players"]) == 10 and all(p["rating"] for p in last["players"])
         home = await me.hear("home", patience=20.0)
         now = lobby.accounts.find(sec.label(me.secret))
         assert now.rounds >= 1 and now.skill != before.skill and home["last"]["won"] + home["last"]["lost"] == now.rounds == home["you"]["rounds"]
@@ -137,14 +137,14 @@ def test_a_match_changes_what_is_known_about_a_player(tmp_path):
 def test_friends_play_together(tmp_path):
     async def story(lobby, port):
         parent, child, late = Device(port), Device(port), Device(port)
-        await parent.come_in("Wise Owl")
-        await child.come_in("Tiny Yeti", young=True)
-        await late.come_in("Quick Fox")
+        await parent.come_in("Cmdr Rex")
+        await child.come_in("Pvt Yeti", young=True)
+        await late.come_in("Cpt Hammer")
         await parent.say(type="group")
         code = (await parent.hear("home"))["group"]["code"]
         await child.say(type="join", code=" " + code.lower())
         group = (await child.hear("home"))["group"]
-        assert [m["name"] for m in group["members"]] == ["Wise Owl", "Tiny Yeti"] and [m["you"] for m in group["members"]] == [False, True]
+        assert [m["name"] for m in group["members"]] == ["Cmdr Rex", "Pvt Yeti"] and [m["you"] for m in group["members"]] == [False, True]
         await late.say(type="join", code="NOPE")
         assert (await late.hear("sorry"))["why"] == "group"
         await child.say(type="play")
@@ -155,7 +155,7 @@ def test_friends_play_together(tmp_path):
         (a, last), (b, _) = await asyncio.gather(parent.play(one), child.play(two))
         assert a["team"] == b["team"] and len(last["players"]) == 10
         assert (await parent.hear("home", patience=20.0))["last"] is not None
-        for d, n in ((parent, "Wise Owl"), (child, "Tiny Yeti")):
+        for d, n in ((parent, "Cmdr Rex"), (child, "Pvt Yeti")):
             assert lobby.accounts.find(sec.label(d.secret)).rounds >= 1
 
     with_lobby(tmp_path, story)
@@ -165,10 +165,10 @@ def test_robots_have_the_levels_that_were_chosen(monkeypatch, run_ticks, clock):
     from pathlib import Path
 
     monkeypatch.chdir(Path(__file__).resolve().parents[1])
-    match = LadderMatch({"port": 0, "map": "saltmarket", "team": 1, "people": [{"player": 5, "name": "Tiny Yeti", "ticket": "t", "shown": {"rating": 777, "guess": True}}], "mates": [2, 2, 3, 3], "foes": [1, 1, 1, 2, 2]})
+    match = LadderMatch({"port": 0, "map": "saltmarket", "team": 1, "people": [{"player": 5, "name": "Pvt Yeti", "ticket": "t", "shown": {"rating": 777, "guess": True}}], "mates": [2, 2, 3, 3], "foes": [1, 1, 1, 2, 2]})
     assert match._let_in({"ticket": "nope"}, "x") is None and match._let_in({}, "x") is None
     pid = match._let_in({"ticket": "t"}, "x")
-    assert match.gs.players[pid].name == "Tiny Yeti" and match._let_in({"ticket": "t"}, "x") is None
+    assert match.gs.players[pid].name == "Pvt Yeti" and match._let_in({"ticket": "t"}, "x") is None
     run_ticks(match, 0.5)
 
     def found(team):

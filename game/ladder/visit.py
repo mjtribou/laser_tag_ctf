@@ -92,7 +92,7 @@ class Visit:
 
     def some_names(self, n: int) -> List[str]:
         """Return a few names to choose from. Nobody can have any other than such."""
-        first, last = self.words.get("first") or ["Brave"], self.words.get("last") or ["Badger"]
+        first, last = self.words.get("first") or ["Sgt"], self.words.get("last") or ["Spike"]
         return list(dict.fromkeys(f"{random.choice(first)} {random.choice(last)}" for _ in range(n)))
 
     # ---------- Talking to the lobby ----------
