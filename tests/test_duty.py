@@ -17,9 +17,14 @@ from training.taste import neglect  # noqa: E402
 
 @pytest.fixture(scope="module")
 def raid():
-    """Return what the learned attackers in the game did in a match, and their weights."""
+    """Return what the learned attackers in the game did in some matches, and their weights. The flag lies about in only half of all matches, so it takes a few."""
     file = FOLDER / "attack" / "Raider.npz"
-    traces = [play(Game(Setup("quayside", seed=seed, seconds=150.0, per_team=5, to_win=9, pauses=False), Player("Raider", str(file)), Player("Warden"), keep=(0,))).traces[0] for seed in (1, 2, 3)]
+    traces, lying = [], 0
+    for seed in range(4, 24):
+        traces.append(play(Game(Setup("quayside", seed=seed, seconds=150.0, per_team=5, to_win=9, pauses=False), Player("Raider", str(file)), Player("Warden"), keep=(0,))).traces[0])
+        lying += (pack(traces[-1:])["whole"][:, int(FlagState.LOOSE)] > 0.5).sum()
+        if len(traces) >= 3 and lying >= 15:
+            break
     return load(file)[0], traces
 
 

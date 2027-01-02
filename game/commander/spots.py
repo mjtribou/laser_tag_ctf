@@ -58,7 +58,7 @@ class SpotMap:
         portals = [self.nearest(nav.point(c)) for c in nav.portal_cells]
         by_portal = self.walk[:, portals].min(axis=1) if portals else np.full(n, 99.0, np.float32)
         x, y, z = self.places.T
-        self.throws = None if ground.alike else book_for(ground.name, nav.solid, nav.cube)
+        self.throws = None if ground.alike else book_for(ground.name, nav.solid, nav.cube, self.places)
         # Where each gadget can be thrown to, from somewhere a few steps from each spot: gadgets x spots x spots.
         close = (self.walk <= STEPS_ASIDE).astype(np.float32)
         self.lands = np.stack([close @ self.throws.can[g] > 0 if self.throws is not None else np.zeros((n, n), bool) for g in GADGETS])

@@ -96,6 +96,7 @@ def test_client_connects_plays_and_draws_the_world(tmp_path):
     assert _spread(seen["block_wall"]) > 0.01, "blocks have no texture"
 
 
+@pytest.mark.timeout(240)  # it takes over a minute, and longer on a busy computer
 def test_the_client_goes_on_to_the_next_arena_with_the_server(tmp_path):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -112,7 +113,7 @@ def test_the_client_goes_on_to_the_next_arena_with_the_server(tmp_path):
             _wait_for_port(port, server)
             client = subprocess.run(
                 ["xvfb-run", "-a", sys.executable, "tests/client_follow_driver.py", str(port), str(config), "3", str(tmp_path / "seen.jsonl")],
-                cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=80,
+                cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=150,
             )
         finally:
             server.kill()

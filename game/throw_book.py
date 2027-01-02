@@ -154,10 +154,15 @@ def _read(name: str) -> Optional[Book]:
         return Book(int(data["mark"]), {g: float(f) for g, f in zip(GADGETS, data["gadgets"])}, pages)
 
 
-def book_for(name: str, solid: Iterable[Cell], cube: float) -> Optional[Book]:
-    """Return the throws of an arena, or None if there are none for it as it is now."""
+def mark_of(blocks: Blocks, places: np.ndarray) -> int:
+    """Return a number that is another one for other blocks or other spots, or the same in another order."""
+    return zlib.crc32(np.rint(np.asarray(places, np.float64) * 100.0).astype(np.int32).tobytes(), blocks.mark)
+
+
+def book_for(name: str, solid: Iterable[Cell], cube: float, places: np.ndarray) -> Optional[Book]:
+    """Return the throws between the spots of an arena, or None if there are none for it as it is now."""
     book = _read(name)
-    return book if book is not None and book.mark == Blocks(solid, cube).mark else None
+    return book if book is not None and book.mark == mark_of(Blocks(solid, cube), places) else None
 
 
 def adjust(arm: Arm, solid: Set[Cell], cube: float, at: Point, target: Point, guess: Tuple[float, float], within: float = NEAR_ENOUGH) -> Optional[Throw]:

@@ -421,7 +421,7 @@ class LaserTagServer:
             run_speed=float(gameplay.get("run_speed", 7.0)),
             path=self.mapdata.path,
         )
-        self.nav.limit_to(self.mapdata.places())
+        self.nav.limit_to(self.mapdata.places(), Path(self.map_file).stem)
         self.mapdata.surface_nav = self.nav
         self._kill_z = min(z for _, _, z in solid_voxels) * cube_size - 8.0
 

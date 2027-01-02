@@ -14,6 +14,7 @@ from typing import Any, Callable, Dict, Generator, Iterable, List, NamedTuple, O
 
 import numpy as np
 
+from game import route_book
 from game.arena_path import ArenaPath
 
 Cell = Tuple[int, int, int]  # x, y, and the height of the floor stood on
@@ -37,6 +38,7 @@ DETOUR = {TIGHT: 0.8, OPEN: 0.6}  # how much further it goes for that, at most, 
 # Above 1, searches head for the goal more directly, for a slightly longer route.
 EAGERNESS = 1.3
 SEARCH_GAP = 0.012  # seconds between turns at searching, so that no tick has to do two
+NOWHERE = 255  # on a sign, where there is no way
 TURN_CELLS = 1500  # places looked at in one turn, about 5 ms; long searches take several
 
 
@@ -82,15 +84,18 @@ class SurfaceNav:
         self._searched_at = -math.inf
         self._walks: Dict[Tuple[Cell, Cell], bool] = {}
         self._links: List[List[Tuple[int, float, str]]] = []  # filled in by _prepare
+        self._into: Optional[List[List[Tuple[int, float, int]]]] = None  # the same backwards, once it is needed
         self._routes: "OrderedDict[Tuple[Cell, Cell, int, int], List[Step]]" = OrderedDict()
-        # For each base, lane and liking, the best next move from everywhere.
-        self._ways_home: Dict[Tuple[Cell, int, int], List[Optional[Tuple[int, str]]]] = {}
+        # For each place that is asked for a lot, lane and liking: the best next move from everywhere, as a number in _links.
+        self._signs: Dict[Tuple[Cell, int, int], Sequence[int]] = {}
+        self._signs_home: Dict[Tuple[Cell, int, int], Sequence[int]] = {}  # those to the bases alone
+        self._reached: List[int] = []  # where the signs for each place are
+        self.asked: Optional[Dict[Cell, int]] = None  # how often each place was, for those who want to know
         self._made: Optional[Tuple[Any, List[Tuple[Tuple[Cell, Cell, int, int], List[Step]]]]] = None  # by make_once
 
     def start_afresh(self) -> None:
         """Forget the routes found so far, so that a new match does not depend on the last one."""
         self._routes.clear()
-        self._walks.clear()
         self._searched_at = -math.inf
 
     def make_once(self, make: Callable[[], Any]) -> Any:
@@ -98,17 +103,24 @@ class SurfaceNav:
 
         The routes that were known afterwards are known again each time, as bots
         do not have to search for those. So a match does not depend on the last one.
+        It is made without the book of routes, as commanders and throws go by the
+        numbers of the spots, which must not change with it.
         """
         if self._made is None:
-            self._made = make(), list(self._routes.items())
+            signs, self._signs = self._signs, self._signs_home
+            try:
+                self._made = make(), list(self._routes.items())
+            finally:
+                self._signs = signs
         made, routes = self._made
         self._routes = OrderedDict(routes)
         return copy.copy(made)
 
-    def limit_to(self, starts: Iterable[Sequence[float]]) -> None:
+    def limit_to(self, starts: Iterable[Sequence[float]], name: str = "") -> None:
         """Only treat places that can be reached from ``starts`` as destinations.
 
         Also works out the ways back to each start, as they are asked for all the time.
+        ``name`` is that of the arena, if there may be a book with its routes.
         """
         homes = [cell for cell in (self.nearest(s) for s in starts) if cell is not None]
         todo = list(homes)
@@ -122,7 +134,13 @@ class SurfaceNav:
         self._reachable = seen
         self._prepare()
         self._moves.clear()  # searches use the links made from them, and hardly anything else asks
-        self._find_ways_home(homes)
+        self._reached = [0] * len(self._ids)
+        for number, cell in enumerate(sorted(seen)):
+            self._reached[self._index[cell]] = number
+        signs = route_book.signs_for(name, self) if name else {}
+        self._signs_home = {(home, *wishes): row for home in homes for wishes, row in
+                            (((w, signs[(home, *w)]) for w in self._costs) if (home, 0, ANY) in signs else self.signs_to(home).items())}
+        self._signs = {**signs, **self._signs_home}
 
     @property
     def reachable(self) -> Set[Cell]:
@@ -322,10 +340,13 @@ class SurfaceNav:
         if a is None or b is None:
             return []
         key = (a, b, lane, likes)
+        if self.asked is not None:
+            self.asked[b] = self.asked.get(b, 0) + 1
         steps = self._routes.get(key)
         if steps is None:
-            if (b, lane, likes) in self._ways_home:
-                steps = self._smooth(a, self._way_home(a, b, lane, likes))
+            signs = self._signs.get((b, lane, likes))
+            if signs is not None:
+                steps = self._smooth(a, self._follow(signs, a, b))
             else:
                 steps = yield from self._search(a, b, lane, likes)
             self._routes[key] = steps
@@ -334,41 +355,40 @@ class SurfaceNav:
         self._routes.move_to_end(key)
         return steps
 
-    def _find_ways_home(self, homes: Iterable[Cell]) -> None:
-        """Search backwards from each base, once, to know the best move from every place."""
-        into: List[List[Tuple[int, float, Tuple[int, str]]]] = [[] for _ in self._ids]
-        moves: Dict[Tuple[int, str], Tuple[int, str]] = {}  # each only once, as all the ways home are made of the same ones
-        for here, links in enumerate(self._links):
-            for after, cost, kind in links:
-                into[after].append((here, cost, moves.setdefault((after, kind), (after, kind))))
-        for home in homes:
-            for wishes, dearer in self._costs.items():
-                best = [math.inf] * len(into)
-                onward: List[Optional[Tuple[int, str]]] = [None] * len(into)
-                last = self._index[home]
-                best[last] = 0.0
-                queue = [(0.0, last)]
-                while queue:
-                    left, here = heapq.heappop(queue)
-                    if left > best[here]:
-                        continue
-                    for before, cost, move in into[here]:
-                        total = left + cost * dearer[before]
-                        if total < best[before]:
-                            best[before] = total
-                            onward[before] = move
-                            heapq.heappush(queue, (total, before))
-                self._ways_home[(home, *wishes)] = onward
+    def signs_to(self, goal: Cell) -> Dict[Tuple[int, int], bytes]:
+        """Search backwards from a place, to know the best move towards it from every other. By lane and liking."""
+        into = self._into
+        if into is None:
+            into = self._into = [[] for _ in self._ids]
+            for here, links in enumerate(self._links):
+                for number, (after, cost, _) in enumerate(links):
+                    into[after].append((here, cost, number))
+        last, out, standing = self._index[goal], {}, [self._index[cell] for cell in sorted(self._reachable)]
+        for wishes, dearer in self._costs.items():
+            best, signs = [math.inf] * len(into), [NOWHERE] * len(into)
+            best[last] = 0.0
+            queue = [(0.0, last)]
+            while queue:
+                left, here = heapq.heappop(queue)
+                if left > best[here]:
+                    continue
+                for before, cost, number in into[here]:
+                    total = left + cost * dearer[before]
+                    if total < best[before]:
+                        best[before], signs[before] = total, number
+                        heapq.heappush(queue, (total, before))
+            out[wishes] = bytes(signs[i] for i in standing)
+        return out
 
-    def _way_home(self, start: Cell, home: Cell, lane: int, likes: int) -> List[Tuple[Cell, str]]:
-        onward = self._ways_home[home, lane, likes]
-        legs, here, last = [], self._index[start], self._index[home]
+    def _follow(self, signs: Sequence[int], start: Cell, goal: Cell) -> List[Tuple[Cell, str]]:
+        links, ids, reached = self._links, self._ids, self._reached
+        legs, here, last = [], self._index[start], self._index[goal]
         while here != last:
-            move = onward[here]
-            if move is None:
+            number = signs[reached[here]]
+            if number == NOWHERE:
                 return []
-            here, kind = move
-            legs.append((self._ids[here], kind))
+            here, _, kind = links[here][number]
+            legs.append((ids[here], kind))
         return legs
 
     def take_turn(self, now: float) -> bool:
@@ -413,6 +433,7 @@ class SurfaceNav:
     def _prepare(self) -> None:
         """Work out every move once, so that searching is only looking things up."""
         self._ids = list(self.cells)
+        self._into = None
         index = {cell: i for i, cell in enumerate(self._ids)}
         self._index = index
         ends = [self.point(cell) for cell in self._portals]

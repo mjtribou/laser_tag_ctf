@@ -16,7 +16,7 @@ from typing import List, Tuple
 import numpy as np
 
 from game.gadgets import GADGETS, rules_for
-from game.throw_book import FOLDER, NEAR_ENOUGH, Blocks, Book, adjust, book_for, find, page
+from game.throw_book import FOLDER, NEAR_ENOUGH, Blocks, Book, adjust, book_for, find, mark_of, page
 from game.throwing import RADIUS, Arm
 from training.match import Match, Setup
 from training.plan import KINDS
@@ -53,7 +53,7 @@ def make(arena: str, pool: ProcessPoolExecutor) -> Book:
     for (_, fuse, _), rows in zip(jobs, pool.map(_rows, jobs)):
         for i, pitch, power in rows:
             pages[fuse][0][i], pages[fuse][1][i] = pitch, power
-    return Book(Blocks(spots.nav.solid, spots.nav.cube).mark, {g: round(Arm(rules_for(gameplay, g)).fuse, 2) for g in GADGETS}, pages)
+    return Book(mark_of(Blocks(spots.nav.solid, spots.nav.cube), spots.places), {g: round(Arm(rules_for(gameplay, g)).fuse, 2) for g in GADGETS}, pages)
 
 
 def check(arena: str, count: int, seed: int = 1) -> List[Tuple[float, float]]:
@@ -62,7 +62,7 @@ def check(arena: str, count: int, seed: int = 1) -> List[Tuple[float, float]]:
 
     match, dice = _match(arena), random.Random(seed)
     spots = _ground(match).spots
-    book = book_for(arena, spots.nav.solid, spots.nav.cube)
+    book = book_for(arena, spots.nav.solid, spots.nav.cube, spots.places)
     out = []
     while len(out) < count:
         gadget = dice.choice(GADGETS)

@@ -30,7 +30,7 @@ from game.blasters import BLASTERS
 from game.bot_vision import eye_of, open_between
 from game.commander.orders import Fire, Job, Stance
 from game.constants import PLAYER_HEIGHT, TEAM_BLUE, TEAM_RED
-from game.shooting import distance_to_wall
+from game.shooting import EYE_HEIGHT, distance_to_wall
 
 VERSION = 1
 FILE = Path(__file__).resolve().parents[1] / "configs" / "reflexes" / "rounds.npz"
@@ -147,11 +147,14 @@ IN_VIEW, WHOM = 9, 10  # columns of ``foes``: whether it can be shot at, and is 
 SAME = LISTS["move"]  # column of ``moves``: what it is doing already
 _AROUND = np.concatenate([np.arange(ME_ALONE)] + [ME_ALONE + SECTORS * i + (-np.arange(SECTORS)) % SECTORS for i in range(2)])
 
+_SIGNS = {name: np.ones(many, np.float32) for name, many in WIDTH.items()}
+for _name, _columns in LEFT.items():
+    _SIGNS[_name][list(_columns)] = -1.0
+
 
 def mirrored(name: str, rows: Any) -> Any:
     """Return what the same scene looks like with left and right swapped. For numpy or torch."""
-    sign = np.ones(rows.shape[-1], np.float32)
-    sign[list(LEFT[name])] = -1.0
+    sign = _SIGNS[name]
     if not isinstance(rows, np.ndarray):
         import torch
 
@@ -181,6 +184,11 @@ class Surroundings:
             self._known[cell] = self._look_round(cell)
         return self._known[cell]
 
+    def prepare(self, nav: Any) -> None:
+        """Look round from everywhere that a robot can stand, for when there is time beforehand."""
+        for x, y, floor in nav.reachable:
+            self.at(((x + 0.5) * nav.cube, (y + 0.5) * nav.cube, floor * nav.cube + 0.5 * PLAYER_HEIGHT + EYE_HEIGHT * PLAYER_HEIGHT))
+
     def _look_round(self, cell: Tuple[int, int, int]) -> Tuple[np.ndarray, List[Tuple[float, float, float]]]:
         middle = (np.array(cell[:2]) + 0.5) * self._cube
         spots = middle + self._along[None, :, None] * self._ways[:, None, :]
@@ -205,6 +213,13 @@ class Surroundings:
             if len(corners) < CORNERS and all(math.dist((x, y), c[:2]) >= APART for c in corners):
                 corners.append((x, y, depth))
         return far.astype(np.float32), corners
+
+
+def surroundings_in(nav: Any) -> Surroundings:
+    """Return those of an arena, which are kept with it, for both teams and for later matches."""
+    if getattr(nav, "surroundings", None) is None:
+        nav.surroundings = Surroundings(nav)
+    return nav.surroundings
 
 
 # ---------- The network ----------
@@ -248,8 +263,19 @@ def _layer(w: Weights, name: str, x: np.ndarray) -> np.ndarray:
     return x @ w[f"{name}.weight"].T + w[f"{name}.bias"]
 
 
+def _bent(x: np.ndarray) -> np.ndarray:
+    return np.maximum(x, 0.0, out=x)
+
+
+def _both(name: str, rows: np.ndarray) -> np.ndarray:
+    """Return rows and their mirror image."""
+    out = np.empty((2, *rows.shape), np.float32)
+    out[0], out[1] = rows, mirrored(name, rows)
+    return out
+
+
 def _pool(rows: np.ndarray) -> np.ndarray:
-    return np.concatenate([rows.mean(1), rows.max(1)], -1) if rows.shape[1] else np.zeros((len(rows), 2 * SMALL), np.float32)
+    return np.concatenate([np.add.reduce(rows, 1) / rows.shape[1], np.maximum.reduce(rows, 1)], -1)
 
 
 def run(w: Weights, scene: Scene) -> Scores:
@@ -257,20 +283,26 @@ def run(w: Weights, scene: Scene) -> Scores:
 
     It looks at the scene and its mirror image, and takes the average. So left and right are the same to it.
     """
-    both = Scene(*(np.stack([rows, mirrored(name, rows)]) for name, rows in zip(Scene._fields, scene)))
-    parts = [np.maximum(_layer(w, "me", both.me), 0.0)] + [_pool(np.maximum(_layer(w, name, getattr(both, name)), 0.0)) for name in ("mates", "foes")]
-    trunk = np.maximum(_layer(w, "trunk", np.concatenate(parts, -1)), 0.0)
-    trunk = np.maximum(_layer(w, "trunk2", trunk), 0.0)
+    nobody = np.zeros((2, 2 * SMALL), np.float32)
+    foes = _both("foes", scene.foes)
+    parts = [_bent(_layer(w, "me", _both("me", scene.me))), _pool(_bent(_layer(w, "mates", _both("mates", scene.mates)))) if len(scene.mates) else nobody,
+             _pool(_bent(_layer(w, "foes", foes))) if len(scene.foes) else nobody]
+    trunk = _bent(_layer(w, "trunk2", _bent(_layer(w, "trunk", np.concatenate(parts, -1)))))
 
     def beside(name: str, rows: np.ndarray) -> np.ndarray:
-        return np.maximum(_layer(w, name, np.concatenate([rows, np.broadcast_to(trunk[:, None], (*rows.shape[:2], LARGE))], -1)), 0.0)
+        """Return a layer that sees each row beside the trunk. What comes of the trunk is the same for all rows, so that is worked out once."""
+        weight, many = w[f"{name}.weight"], rows.shape[2]
+        return _bent(rows @ weight[:, :many].T + (trunk @ weight[:, many:].T + w[f"{name}.bias"])[:, None])
 
-    lists = {name: _layer(w, f"{name}_score", beside(name, rows))[..., 0].mean(0) + rows[0, :, :LEANS[f"{name}_lean"]] @ w[f"{name}_lean"]
-             for name, rows in (("look", both.looks), ("move", both.moves), ("throw", both.throws)) if rows.shape[1]}
-    foes = beside("target", both.foes)
-    lists["target"] = _layer(w, "target_score", foes)[..., 0].mean(0) + scene.foes[:, WHOM] * w["target_lean"][0]
-    value = _layer(w, "value", np.maximum(_layer(w, "value1", trunk), 0.0))
-    return Scores(lists, _layer(w, "trigger", foes).mean(0)[:, :TRIGGERS_IN_USE], {name: _layer(w, name, trunk).mean(0) for name in PLAIN}, float(value.mean()))
+    lists = {name: _layer(w, f"{name}_score", beside(name, _both(f"{name}s", rows)))[..., 0].mean(0) + rows[:, :LEANS[f"{name}_lean"]] @ w[f"{name}_lean"]
+             for name, rows in (("look", scene.looks), ("move", scene.moves), ("throw", scene.throws)) if len(rows)}
+    lists["target"], triggers = np.zeros(0, np.float32), np.zeros((0, TRIGGERS_IN_USE), np.float32)
+    if len(scene.foes):
+        each = beside("target", foes)
+        lists["target"] = _layer(w, "target_score", each)[..., 0].mean(0) + scene.foes[:, WHOM] * w["target_lean"][0]
+        triggers = _layer(w, "trigger", each).mean(0)[:, :TRIGGERS_IN_USE]
+    value = _layer(w, "value", _bent(_layer(w, "value1", trunk)))
+    return Scores(lists, triggers, {name: _layer(w, name, trunk).mean(0) for name in PLAIN}, float(value.mean()))
 
 
 def save(path: Path, weights: Mapping[str, np.ndarray], about: Mapping[str, Any]) -> None:
@@ -325,9 +357,7 @@ class Reflexes:
     def __init__(self, weights: Weights, nav: Any, seed: Optional[int] = None, warmth: float = 1.0, parts: Collection[str] = IN_USE) -> None:
         self.weights, self.warmth, self.nav, self.parts = weights, warmth, nav, frozenset(parts)
         self.dice = np.random.default_rng(seed)
-        if getattr(nav, "surroundings", None) is None:
-            nav.surroundings = Surroundings(nav)  # kept with the arena, for the other team and for later matches
-        self.surroundings: Surroundings = nav.surroundings
+        self.surroundings = surroundings_in(nav)
         self.fighting: Dict[int, Tuple[float, int]] = {}  # by robot, when it last had an enemy in view, and whom it shot at
         self.note: Optional[Callable[..., None]] = None  # told of every choice, for learning
 

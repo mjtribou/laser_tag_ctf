@@ -1,10 +1,17 @@
 """Finding routes over ledges, gaps, launch pads and portals."""
+import copy
 import math
+import random
+from collections import OrderedDict
 from types import SimpleNamespace
 
-from game import surface_nav
+import pytest
+
+from game import route_book, surface_nav
 from game.bot_movement import RouteFollower
 from game.surface_nav import SurfaceNav
+from training.match import Match, Setup
+from training.plan import KINDS
 
 
 def _floor(x0, x1, y0=0, y1=5, top=0):
@@ -146,3 +153,50 @@ def test_ways_home_are_ready_and_no_longer_than_a_search():
         assert home and math.dist(home[-1].pos, base) < 0.1
     assert ready.route_length(away, ready.route(away, base)) <= searched.route_length(away, searched.route(away, base)) + 1.0
     assert ready.route(base, base) == []
+
+
+# ---------- Books with routes ----------
+@pytest.mark.parametrize("town", KINDS["assault"].arenas)
+def test_the_books_with_routes_fit_the_towns_and_lead_there(town):
+    """If this fails after changing a town or how robots move: python -m tools.make_routes"""
+    nav = Match(Setup(town, seed=1, seconds=10.0, per_team=1)).server.nav
+    goals = sorted({goal for goal, _, _ in nav._signs})
+    assert len(goals) >= 500, "the book is not for this town as it is now"
+    searched = copy.copy(nav)
+    searched._signs, searched._routes = {}, OrderedDict()
+    dice, places = random.Random(3), sorted(nav.reachable)
+    for _ in range(60):
+        start, goal, lane, likes = nav.point(dice.choice(places)), nav.point(dice.choice(goals)), dice.choice((-1, 0, 1)), dice.choice((-1, 0, 1))
+        try:
+            next(nav.search(start, goal, lane, likes))
+            raise AssertionError("it should not need searching for")
+        except StopIteration as found:
+            steps = found.value
+        by_search = searched.route(start, goal, lane, likes)
+        assert bool(steps) == bool(by_search)
+        if steps:
+            assert steps[-1].pos == pytest.approx(goal)
+    assert nav.signs_to(goals[7]) == {(lane, likes): bytes(row) for (goal, lane, likes), row in nav._signs.items() if goal == goals[7]}
+
+
+def test_a_book_for_another_arena_is_not_used(tmp_path, monkeypatch):
+    nav = _big_hall()
+    nav.limit_to([(2.5, 30.5, 0)])
+    here = nav.cell_at((100.5, 12.5, 0))
+    monkeypatch.setattr(route_book, "FOLDER", tmp_path)
+    route_book.write(tmp_path / "hall.npz", nav, {here: nav.signs_to(here)})
+    same, other = _big_hall(), _big_hall()
+    same.limit_to([(2.5, 30.5, 0)], "hall")
+    assert (here, 0, 0) in same._signs
+    other.cells.remove(sorted(other.cells)[500])
+    other.limit_to([(2.5, 30.5, 0)], "hall")
+    assert (here, 0, 0) not in other._signs
+    route_book._read.cache_clear()
+
+
+def test_what_is_made_once_does_not_go_by_the_book():
+    """The numbers of the spots hang on some routes, and throws and commanders on those numbers."""
+    nav = copy.copy(Match(Setup("saltmarket", seed=1, seconds=10.0, per_team=1)).server.nav)
+    nav._made, known = None, []
+    nav.make_once(lambda: known.append(len(nav._signs)))
+    assert known == [len(nav._signs_home)] and len(nav._signs) > 10 * known[0]

@@ -39,9 +39,10 @@ def test_every_town_has_throws_that_belong_to_it(arena):
 
 
 def test_another_arena_has_none_of_them(town):
-    nav = _spots(town).nav
-    assert book_for("terraces", nav.solid, nav.cube) is not None
-    assert book_for("terraces", set(list(nav.solid)[1:]), nav.cube) is None and book_for("nowhere", nav.solid, nav.cube) is None
+    nav, places = _spots(town).nav, _spots(town).places
+    assert book_for("terraces", nav.solid, nav.cube, places) is not None
+    assert book_for("terraces", set(list(nav.solid)[1:]), nav.cube, places) is None and book_for("nowhere", nav.solid, nav.cube, places) is None
+    assert book_for("terraces", nav.solid, nav.cube, places[::-1]) is None  # the same spots with other numbers
 
 
 def test_many_flights_are_the_same_as_one_at_a_time(town):
